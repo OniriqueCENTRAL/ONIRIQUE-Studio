@@ -106,6 +106,8 @@ pub struct FlTheme {
     /// Lemon Studio's own key (`COLORS_KEY`, ignored by FL): the theme is a skin's own colours, the Lemon or Citrus
     /// theme (spec: ui/theme-presets.md §B).
     pub colors: Option<crate::Design>,
+    /// An ONIRIQUE theme (`OniriqueColors=1`, ignored by FL): laid over the brand colours on either skin.
+    pub onirique: bool,
 }
 
 /// The key that makes a theme file a skin's own colours: `LemonStudioColors=Lemon` or `=Citrus`. FL ignores it and
@@ -171,6 +173,7 @@ impl FlTheme {
             back_mode: num("backmode").unwrap_or(2.0) as i32,
             back_color: col("backcolor"),
             back_picture: kv.get("backpicfilename").cloned().unwrap_or_default(),
+            onirique: num("oniriquecolors").is_some_and(|v| v != 0.0),
             colors: kv.get(&COLORS_KEY.to_ascii_lowercase()).and_then(|v| crate::Design::parse(v)),
         }
     }

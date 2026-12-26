@@ -70,6 +70,10 @@ struct Shell {
     unmax: Option<((i32, i32), i32)>,
     /// A tick or mouse input left damage that is not painted yet: `about_to_wait` asks for the frame (see `FRAME`).
     pending: bool,
+    /// That damage answers an input: its frame comes sooner than an animation's (`input_pace`).
+    answer: bool,
+    /// When the app last ticked.
+    ticked: Instant,
     /// When the last frame was painted (finished presenting), and when its paint started.
     painted: Instant,
     frame_start: Instant,
@@ -146,6 +150,12 @@ fn frame_interval(mhz: Option<u32>) -> Duration {
 /// ui/settings-choices.md "Display: Smoothing, Animation refresh rate, Transparent menus and windows (2026-10-16)").
 fn paced(frame: Duration, animating: bool) -> Duration {
     if animating { frame.max(smooth::frame_cap()) } else { frame }
+}
+
+/// The time from one frame's start to the next while they answer the mouse, the wheel or a key: two to a refresh, so
+/// that what the display shows next is half a refresh old at most, whatever animates.
+fn input_pace(frame: Duration) -> Duration {
+    frame / 2
 }
 
 /// Shortest idle time after a frame. Windows hands out a window's WM_PAINT ahead of its child windows' and ahead of
@@ -344,6 +354,16 @@ fn draw_border(buf: &mut [u32], w: usize, h: usize, (l, t, r, b): (u32, u32, u32
 }
 
 impl Shell {
+    /// The mouse moved: a frame soon if that changed anything.
+    fn answered(&mut self) {
+        if self.app.has_damage() {
+            (self.pending, self.answer) = (true, true);
+            if let Some(log) = &mut self.frames {
+                log.input.get_or_insert(Instant::now());
+            }
+        }
+    }
+
     /// Motion of the held cursor (`lock`), in physical pixels: the virtual position follows it, and the hidden cursor is
     /// held at the anchor. Held in a detached window, the motion goes to that window's surface.
     fn held_motion(&mut self, delta: (f64, f64)) {
@@ -358,7 +378,7 @@ impl Shell {
         if self.lock_on.is_some_and(|w| self.app.detached_dirty(w)) {
             window.request_redraw();
         }
-        self.pending = true;
+        (self.pending, self.answer) = (true, true);
     }
 
     /// A touch screen's finger or pen plays the left mouse button: the first one down moves the pointer there and
@@ -527,9 +547,16 @@ impl Shell {
     /// watchdog wake while a modal loop holds up winit's (`held`, see `stall`).
     fn step(&mut self, el: &ActiveEventLoop, held: bool) {
         // Animate while playing; otherwise repaint a few times a second (peaks, clock).
-        let ms = if self.app.animating() { 16 } else { 100 };
+        // Fades, eased scrolls and menus at the display's own rate, the playhead and the meters at 60 a second.
+        let every = if self.app.gliding() {
+            paced(self.frame, true)
+        } else if self.app.animating() {
+            FRAME
+        } else {
+            Duration::from_millis(100)
+        };
         let now = Instant::now();
-        let mut wake = now + Duration::from_millis(ms);
+        let mut wake = now + every;
         // Unsaved changes were answered (or there were none): the window closes.
         if self.app.want_exit {
             el.exit();
@@ -568,7 +595,13 @@ impl Shell {
             }
             menu_bar::update(views::menus::bar_model(&self.app.state));
         }
-        self.pending |= self.app.tick();
+        // A mouse sending a thousand moves a second doesn't tick the app as often.
+        if now >= self.ticked + IDLE || held {
+            self.ticked = now;
+            self.pending |= self.app.tick();
+        } else {
+            wake = wake.min(self.ticked + IDLE);
+        }
         self.sync_detached(el);
         // The startup splash: the opened project's loading moves its gauge on; once the main window has shown and
         // nothing is loading, it finishes. It is dropped when it has faded away.
@@ -599,9 +632,10 @@ impl Shell {
         // winit stops dispatching after each frame and comes back here: asking for the next frame at once would keep
         // our WM_PAINT pending forever while playing, and the plugin windows would never paint (see `FRAME`).
         if self.pending {
-            let next = (self.frame_start + paced(self.frame, self.app.animating())).max(self.painted + IDLE);
+            let pace = if self.answer { input_pace(self.frame) } else { paced(self.frame, self.app.animating()) };
+            let next = (self.frame_start + pace).max(self.painted + IDLE);
             if now >= next {
-                self.pending = false;
+                (self.pending, self.answer) = (false, false);
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
@@ -750,6 +784,10 @@ impl ApplicationHandler for Shell {
             layout::save_main(m);
         }
         layout::save(&self.app.state);
+        // Gone at once: closing a project's plugins can take seconds.
+        if let Some(window) = &self.window {
+            window.set_visible(false);
+        }
         // Stopped by a signal with changes unsaved: nobody was asked, so they go to a backup.
         #[cfg(unix)]
         if stop_signal::asked() && self.app.unsaved() {
@@ -825,7 +863,7 @@ impl ApplicationHandler for Shell {
         if let Some(log) = &mut self.frames {
             let input = matches!(
                 event,
-                WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. }
+                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. }
             );
             if input && log.input.is_none() {
                 log.input = Some(Instant::now());
@@ -893,7 +931,7 @@ impl ApplicationHandler for Shell {
                 let (mx, my) = self.to_app(&window, position.x, position.y);
                 self.app.mouse_move(mx, my);
                 self.sync_cursor(&window);
-                self.pending |= self.app.has_damage();
+                self.answered();
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if state == ElementState::Pressed {
@@ -983,7 +1021,7 @@ impl ApplicationHandler for Shell {
                     let at = (f64::from(x) * k + f64::from(self.inset.0), f64::from(y) * k + f64::from(self.inset.1));
                     let _ = window.set_cursor_position(winit::dpi::PhysicalPosition::new(at.0, at.1));
                 }
-                self.pending = true;
+                (self.pending, self.answer) = (true, true);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
@@ -1788,8 +1826,8 @@ fn attach_console() {
 #[cfg(target_os = "linux")]
 fn name_audio_streams() {
     let names = [
-        ("PIPEWIRE_ALSA", "{ application.name = \"Lemon Studio\" node.description = \"Lemon Studio\" application.icon-name = \"lemonstudio\" }"),
-        ("PULSE_PROP", "application.name='Lemon Studio' application.icon_name=lemonstudio"),
+        ("PIPEWIRE_ALSA", "{ application.name = \"ONIRIQUE Studio\" node.description = \"ONIRIQUE Studio\" application.icon-name = \"lemonstudio\" }"),
+        ("PULSE_PROP", "application.name='ONIRIQUE Studio' application.icon_name=lemonstudio"),
     ];
     for (var, value) in names {
         if std::env::var_os(var).is_none() {
@@ -1832,15 +1870,15 @@ pub fn run() {
     mix_threads::start(&os_app::settings_file::store());
     // A render without a window (FILE > Export audio from the command line, `render`).
     if args.first().map(String::as_str) == Some("--render") {
-        std::process::exit(render::cli(&args[1..]));
+        os_host::guard::end(render::cli(&args[1..]));
     }
     if args.iter().any(|a| a == "--screenshot") {
         screenshot(&args);
-        return;
+        os_host::guard::end(0);
     }
     // The control plane's socket (spec: roadmap/control-plane.md): beside the window, or without one.
     let control = control::server::Flags::take(&mut args).unwrap_or_else(|e| {
-        eprintln!("Lemon Studio: {e}");
+        eprintln!("ONIRIQUE Studio: {e}");
         std::process::exit(2);
     });
     let level = control.level.unwrap_or(control::Level::Edit);
@@ -1901,7 +1939,7 @@ pub fn run() {
                     server.token = control.token.clone();
                 }
                 let m = format!("Control plane: {}", server.describe());
-                eprintln!("Lemon Studio: {m}");
+                eprintln!("ONIRIQUE Studio: {m}");
                 app.listen(server);
                 m
             }
@@ -1942,6 +1980,8 @@ pub fn run() {
         grab: None,
         unmax: None,
         pending: false,
+        answer: false,
+        ticked: Instant::now(),
         painted: Instant::now(),
         frame_start: Instant::now(),
         frame: FRAME,
@@ -1967,6 +2007,7 @@ pub fn run() {
     // The app's plugin instances are destroyed here, on this (UI) thread, as far as the engine has let go of them.
     drop(shell);
     plugins::sweep_retired();
+    os_host::guard::end(0);
 }
 
 #[cfg(test)]
@@ -1983,6 +2024,7 @@ mod tests {
         assert_eq!(frame_interval(Some(1_000_000)), IDLE);
         assert_eq!(frame_interval(None), FRAME);
         assert_eq!(frame_interval(Some(0)), FRAME);
+        assert_eq!(input_pace(frame_interval(Some(60_000))), Duration::from_millis(8), "an input's frame doesn't wait a refresh");
     }
 
     /// Animation refresh rate: while something animates, frames come no closer than the display's refresh

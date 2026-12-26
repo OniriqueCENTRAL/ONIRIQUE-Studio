@@ -662,10 +662,11 @@ mod win {
         BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
-        ShowWindow, TranslateMessage, UpdateLayeredWindow, MA_NOACTIVATE, MSG, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CLOSE, WM_DESTROY, WM_MOUSEACTIVATE, WM_TIMER,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumThreadWindows, GetClassNameW, GetMessageW, IsWindowVisible, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+        ShowWindow, TranslateMessage, UpdateLayeredWindow, MA_NOACTIVATE, MSG, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CLOSE, WM_DESTROY, WM_MOUSEACTIVATE, WM_TIMER,
         WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
 
@@ -702,6 +703,9 @@ mod win {
         bitmap: HBITMAP,
         bits: *mut u32,
         size: (i32, i32),
+        /// The interface's thread, and whether a plugin asks something there.
+        ui: u32,
+        asked: bool,
     }
 
     impl Drop for State {
@@ -725,12 +729,39 @@ mod win {
     pub fn open(shared: Arc<Shared>) -> Option<Window> {
         let hwnd = Arc::new(AtomicIsize::new(0));
         let h = hwnd.clone();
-        std::thread::Builder::new().name("splash".into()).spawn(move || run(shared, &h)).ok()?;
+        // SAFETY: no arguments.
+        let ui = unsafe { GetCurrentThreadId() };
+        std::thread::Builder::new().name("splash".into()).spawn(move || run(shared, &h, ui)).ok()?;
         Some(Window { hwnd })
     }
 
+    /// Whether a window that is not the program's own is open on thread `ui`: a plugin being loaded asks something (its
+    /// licence, a missing file) and waits for the answer.
+    pub(super) fn asked(ui: u32) -> bool {
+        unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> i32 {
+            let mut name = [0u16; 64];
+            // SAFETY: called by the system for a live window, with the flag `asked` passes.
+            unsafe {
+                if IsWindowVisible(hwnd) == 0 {
+                    return 1;
+                }
+                let n = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+                // winit's.
+                if matches!(String::from_utf16_lossy(&name[..n]).as_str(), "Window Class" | "Winit Thread Event Target") {
+                    return 1;
+                }
+                *(found as *mut bool) = true;
+            }
+            0
+        }
+        let mut found = false;
+        // SAFETY: the callback only runs during the call.
+        unsafe { EnumThreadWindows(ui, Some(look), &mut found as *mut bool as LPARAM) };
+        found
+    }
+
     /// The splash thread: makes the window, then animates it until it is closed or has gone.
-    fn run(shared: Arc<Shared>, hwnd_out: &AtomicIsize) {
+    fn run(shared: Arc<Shared>, hwnd_out: &AtomicIsize, ui: u32) {
         // SAFETY: plain Win32 calls on this thread's own window and GDI objects; the structs are zeroed C structs.
         unsafe {
             // The primary monitor, in physical px: winit made the process per-monitor DPI aware when the event loop
@@ -764,7 +795,7 @@ mod win {
             };
             let mut bits = std::ptr::null_mut();
             let bitmap = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
-            let state = State { shared: shared.clone(), anim: Anim::default(), painter, start: Instant::now(), dc, bitmap, bits: bits.cast(), size: (w, h) };
+            let state = State { shared: shared.clone(), anim: Anim::default(), painter, start: Instant::now(), dc, bitmap, bits: bits.cast(), size: (w, h), ui, asked: false };
             if dc.is_null() || bitmap.is_null() || bits.is_null() {
                 return;
             }
@@ -825,6 +856,13 @@ mod win {
         let gone = STATE.with(|s| {
             let mut s = s.borrow_mut();
             let Some(st) = s.as_mut() else { return false };
+            // Out of the way of a plugin's question, which it would cover.
+            let asked = asked(st.ui);
+            if asked != st.asked {
+                st.asked = asked;
+                // SAFETY: the splash thread's own window.
+                unsafe { ShowWindow(hwnd, if asked { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
+            }
             let (progress, what, done) = st.shared.feed();
             let Some(look) = st.anim.frame(st.start.elapsed().as_secs_f32(), progress, &what, done) else {
                 st.shared.gone.store(true, Ordering::Release);
@@ -1220,22 +1258,30 @@ mod tests {
         (c.red(), c.green(), c.blue())
     }
 
+    /// How many pixels have the colour of slice `slice`.
+    fn count(pm: &Pixmap, slice: usize) -> usize {
+        let f = SLICE_FILLS[slice];
+        let c = ((f >> 16) as u8, (f >> 8) as u8, f as u8);
+        pm.pixels().iter().filter(|p| (p.red(), p.green(), p.blue()) == c).count()
+    }
+
     /// A nightly's splash is the Nightly logo: a night sky and a moon on the record half, the same lemon.
     #[test]
     fn the_nightly_splash_is_the_nightly_logo() {
         let mut lemon = Painter::with_face(1.0, &FACE).unwrap();
         let mut night = Painter::with_face(1.0, &NIGHTLY_FACE).unwrap();
-        // The record, away from the stars: black to grey on one, indigo on the other.
+        // The record, away from the stars: dried blood on one, indigo on the other.
         let at = (700.0, 300.0);
         let (r, g, b) = logo_pixel(&mut lemon, at);
-        assert!(r == g && g == b, "{r} {g} {b}");
+        assert!(r > g + 10 && r > b + 10, "{r} {g} {b}");
         let (r, g, b) = logo_pixel(&mut night, at);
         assert!(b > r + 20 && b > g + 20, "{r} {g} {b}");
         // The moon, on the label.
         assert_eq!(logo_pixel(&mut night, (560.0, 470.0)), (0xf6, 0xf2, 0xdf));
-        // A slice of the lemon: the same in both.
-        let at = (450.0, 700.0);
-        assert_eq!(logo_pixel(&mut night, at), logo_pixel(&mut lemon, at));
+        // The slices: the same in both.
+        let look = Look { alpha: 1.0, scale: 1.0, progress: 1.0, light: 0.0, angle: 0.0, caption: String::new() };
+        let (a, b) = (count(lemon.paint(&look), 0), count(night.paint(&look), 0));
+        assert!(a > 200 && a.abs_diff(b) < a / 4, "{a} {b}");
     }
 
     /// "Show startup splash screen" (spec: ui/settings-choices.md "Miscellaneous: naming, detached plugins and
@@ -1343,16 +1389,14 @@ mod tests {
             let (below, above) = (rgba(cx, cy + r + gap).3, rgba(cx, cy - r - gap).3);
             assert!(below > above && above > 0, "a soft shadow falling down, scale {scale}: {below} vs {above}");
             assert_eq!(rgba(w - 1, cy).3, 0, "it fades out before the window's edge, scale {scale}");
-            // The gauge at a quarter: the lower right slice filled, the upper left one still empty.
-            let (x1, y1) = at(scale, 602.0, 691.0);
-            let (x4, y4) = at(scale, 272.0, 410.0);
-            assert_eq!(rgba(x1, y1), (0xff, 0xe0, 0x66, 0xff), "slice 1 filled, scale {scale}");
-            let empty = mix(SLICE_FILLS[3], EMPTY.0, EMPTY.1);
-            let e = rgba(x4, y4);
-            assert_eq!((u32::from(e.0) << 16) | (u32::from(e.1) << 8) | u32::from(e.2), empty, "slice 4 empty, scale {scale}");
+            // The gauge at a quarter: the first slice in its colour and none of the last; all four at the end.
+            let some = (200.0 * scale * scale) as usize;
             let full = p.paint(&look(1.0, 0.0)).clone();
-            let c = full.pixel(x4 as u32, y4 as u32).unwrap().demultiply();
-            assert_eq!((c.red(), c.green(), c.blue()), (0xff, 0xf1, 0xb8), "slice 4 filled at the end, scale {scale}");
+            let (first, last) = (count(&px, 0), count(&px, 3));
+            assert!(first > some && last * 3 < count(&full, 3), "a quarter, scale {scale}: {first} {last} of {}", count(&full, 3));
+            for slice in 0..4 {
+                assert!(count(&full, slice) > some, "slice {slice} filled at the end, scale {scale}: {}", count(&full, slice));
+            }
             // The groove light: the record brighter along the wedge (pointing up and right, clear of the record's
             // windows), and as it was 30 degrees off it.
             let lit = p.paint(&look(0.25, 1.0)).clone();
@@ -1369,6 +1413,26 @@ mod tests {
             let ty = cy + r + ((CAPTION_GAP + CAPTION_H / 2.0) * scale) as usize;
             assert_eq!(rgba(cx, ty).3, 0xff, "the status line, scale {scale}");
             assert_eq!(rgba(cx - r, ty).3, 0, "clear beside it, scale {scale}");
+        }
+    }
+
+    /// A plugin's window on the interface's thread is seen (the splash hides for it), a hidden one is not.
+    #[cfg(windows)]
+    #[test]
+    fn a_plugins_question_is_seen() {
+        use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP};
+        let class: Vec<u16> = "Static\0".encode_utf16().collect();
+        let none = std::ptr::null_mut();
+        // SAFETY: a window of this thread, off the screen.
+        unsafe {
+            let ui = GetCurrentThreadId();
+            let w = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class.as_ptr(), class.as_ptr(), WS_POPUP, -32000, -32000, 10, 10, none, none, none, std::ptr::null());
+            assert!(!w.is_null() && !win::asked(ui));
+            ShowWindow(w, SW_SHOWNOACTIVATE);
+            assert!(win::asked(ui));
+            DestroyWindow(w);
+            assert!(!win::asked(ui));
         }
     }
 

@@ -342,8 +342,8 @@ pub fn name_button(c: &mut Canvas, t: &Palette, r: Rect, col: Option<Color>, foc
         // A colour tab at the left edge.
         c.fill_rrect(Rect::new(r.x + 3.0, r.y + 5.0, 3.0, r.h - 10.0), 1.5, col.mix(Color::rgb(0xffffff), 0.25));
     }
-    // White on the focused face; dark when a light theme makes the face light.
-    if focused { os_theme::fl::readable(Color::rgb(0xffffff), face_c, 0.45) } else { t.name_text }
+    // White on the focused face; the theme's text when a light theme makes the face light.
+    if !focused { t.name_text } else if face_c.hsl().2 > 0.6 { t.text } else { Color::rgb(0xffffff) }
 }
 
 /// A small control box (rack mixer-track and loop boxes, pattern length).
@@ -536,12 +536,12 @@ pub fn lemon_mark(c: &mut Canvas, cx: f32, cy: f32, s: f32, col: Color) {
 /// A plugin wordmark: the lemon mark and "LEMON" small in lemon above `name` large and grey, right-aligned at
 /// `right` (or left-aligned at `right` when `left`). `top` = top of the small line.
 pub fn wordmark(c: &mut Canvas, x: f32, top: f32, left: bool, name: &str, big: Font, small: Font) {
-    let (wn, ws) = (spaced_width(c, big, name, 3.0), spaced_width(c, small, "LEMON", 3.0));
+    let (wn, ws) = (spaced_width(c, big, name, 3.0), spaced_width(c, small, "BRAISE", 3.0));
     let lh_s = c.line_height(small);
     let x0 = if left { x } else { x - wn };
     let sx = if left { x0 + 12.0 } else { (x - ws).max(x0 + 12.0) };
     lemon_mark(c, sx - 8.0, top + lh_s / 2.0, 4.5, brand::MAIN);
-    spaced(c, small, sx, top, brand::MAIN, "LEMON", 3.0);
+    spaced(c, small, sx, top, brand::MAIN, "BRAISE", 3.0);
     spaced(c, big, x0, top + lh_s - 2.0, plug::WORDMARK, name, 3.0);
 }
 

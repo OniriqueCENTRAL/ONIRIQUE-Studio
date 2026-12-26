@@ -5,7 +5,7 @@
 //! The equivalence harness (specs: roadmap/control-plane.md part 2, "Method"). It drives the app without a window the
 //! way a user does (clicks, double clicks, right clicks, drags, the wheel and keys, on what the frame shows) and after
 //! every step writes down a fingerprint of what the step may change: the project, the project state the interface
-//! holds, what `.lemon` would store, the undo history, whether the engine holds the project as it is, and whether the
+//! holds, what `.onir` would store, the undo history, whether the engine holds the project as it is, and whether the
 //! step left something to save. A trace (a project, its inputs and the fingerprints) recorded on one build is replayed on another: the
 //! first step whose fingerprint differs names the input that behaves differently.
 //!
@@ -97,11 +97,12 @@ fn project_part(p: &os_model::Project) -> os_model::Project {
     p.groups.clear();
     for c in &mut p.channels {
         (c.rack.locked, c.rack.zipped, c.rack.group) = (false, false, None);
-        // Lemon Studio's own (the `lemon` part compares them, as `.lemon` stores them).
+        // Lemon Studio's own (the `lemon` part compares them, as `.onir` stores them).
         c.lemon_icon = None;
     }
     for m in &mut p.mixer {
-        (m.slot_names, m.slot_colors, m.slot_icons, m.lemon_icon) = Default::default();
+        let new = os_model::MixerTrack::new(m.index);
+        (m.slot_names, m.slot_colors, m.slot_icons, m.lemon_icon) = (new.slot_names, new.slot_colors, new.slot_icons, None);
     }
     for q in &mut p.patterns {
         (q.loops, q.loop_mode) = (Vec::new(), None);
@@ -129,7 +130,7 @@ fn project_hash(p: &os_model::Project) -> u64 {
         }
     }
     out.push_str(&text[from..]);
-    // The fields step 5 added for what `.lemon` keeps, as `project_part` leaves them: out of the text, as before them.
+    // The fields step 5 added for what `.onir` keeps, as `project_part` leaves them: out of the text, as before them.
     let ten = ["None"; 10].join(", ");
     let out = out.replace(&format!(", slot_names: [{ten}], slot_colors: [{ten}], slot_icons: [{ten}], lemon_icon: None"), "").replace(", lemon_icon: None", "");
     // Step 5 renamed a pattern's `loop_off` (cleared above) to `loop_mode`: the text keeps the name it was recorded with.

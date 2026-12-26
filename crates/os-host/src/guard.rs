@@ -236,21 +236,30 @@ pub fn tripped() -> bool {
 /// plugin files (a stopped plugin's code never runs again); otherwise it exits normally.
 pub fn exit(code: i32) -> ! {
     if tripped() {
-        use std::io::Write as _;
-        let _ = std::io::stdout().flush();
-        let _ = std::io::stderr().flush();
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-            // SAFETY: ends this process.
-            unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
-        }
-        // SAFETY: ends this process, without running exit handlers or library destructors.
-        #[cfg(unix)]
-        unsafe {
-            libc::_exit(code)
-        };
+        end(code);
     }
+    std::process::exit(code)
+}
+
+/// Ends the process with `code` at once, without unloading plugin files. Windows stops every other thread before it
+/// calls the libraries' exit code, and some plugins wait there for a thread of their own: the process would stay for
+/// ever, without a window and with all its memory.
+pub fn end(code: i32) -> ! {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: ends this process.
+        unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+    }
+    // SAFETY: ends this process, without running exit handlers or library destructors.
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(code)
+    };
+    #[allow(unreachable_code)]
     std::process::exit(code)
 }
 

@@ -314,7 +314,7 @@ mod tests {
                 continue;
             }
             if *name == crate::plugins::LEMON_DROP {
-                assert_eq!(drop_gain_of(b.state.session.plugins.state(key(k))), Some(42), "Lemon Drop kept its state");
+                assert_eq!(drop_gain_of(b.state.session.plugins.state(key(k))), Some(42), "Braise Drop kept its state");
                 continue;
             }
             assert_eq!(b.state.session.plugins.param_value(key(k), set[k].0), Some(set[k].1), "{name} kept its setting");
@@ -628,8 +628,8 @@ mod tests {
             state: eq.clone(),
         };
         let slot = |r: &PluginRef| Some(SlotPlugin { id: os_model::Id::NONE, name: WRAPPER.into(), state: wrapper::encode(None, r) });
-        a.state.session.project.get_mut().mixer[2].slots[0] = slot(&saved_as("vst2", LEMON_EQ, "Lemon EQ.dll"));
-        a.state.session.project.get_mut().mixer[3].slots[0] = slot(&saved_as("clap", LEMON_EQ, "Lemon EQ.clap"));
+        a.state.session.project.get_mut().mixer[2].slots[0] = slot(&saved_as("vst2", LEMON_EQ, "Braise EQ.dll"));
+        a.state.session.project.get_mut().mixer[3].slots[0] = slot(&saved_as("clap", LEMON_EQ, "Braise EQ.clap"));
         let row = crate::projects::add_plugin_channel(a.state.session.project.get_mut(), WRAPPER);
         a.state.session.project.get_mut().channels[row].plugin_state = Some(wrapper::encode(None, &saved_as("vst2", "Nowhere", "Nowhere.dll")));
         a.sync_wrapped();

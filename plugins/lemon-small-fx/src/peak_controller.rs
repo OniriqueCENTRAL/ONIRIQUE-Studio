@@ -98,9 +98,9 @@ const CONTROLS: [Control; 12] = [
 ];
 
 pub const SPEC: &Spec = &Spec {
-    name: "Lemon Peak Controller",
+    name: "Braise Peak Controller",
     word: "PEAK CONTROLLER",
-    about: "Lemon Studio's peak controller",
+    about: "ONIRIQUE Studio's peak controller",
     settings: &SETTINGS,
     version: None,
     any_version: false,

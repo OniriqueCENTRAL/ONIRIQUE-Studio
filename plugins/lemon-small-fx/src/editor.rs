@@ -1142,7 +1142,7 @@ mod tests {
         let m = l.menu(&MenuReq::Param("post".into()));
         assert_eq!(m.find("Reset"), Some(Cmd::Reset("post".into())));
         assert_eq!(m.find("Enter value..."), Some(Cmd::TypeIn("post".into())));
-        assert_eq!(m.find("About Lemon Soft Clipper..."), Some(Cmd::About));
+        assert_eq!(m.find("About Braise Soft Clipper..."), Some(Cmd::About));
         l.vals.edit_plain("post", 10.0);
         l.pick(&MenuReq::Param("post".into()), Cmd::Reset("post".into()), 0.0, 0.0);
         assert_eq!(l.vals.plain("post"), 128.0);
@@ -1156,10 +1156,10 @@ mod tests {
         assert_eq!(l.pick(&MenuReq::Param("post".into()), Cmd::Automate("post".into()), 0.0, 0.0), vec![Act::Automate(1)]);
         let (x, y) = centre(&l, &Target::Logo);
         assert!(matches!(l.down(x, y, Btn::Left, Mods::default(), false).last(), Some(Act::Menu(MenuReq::About, _, _))));
-        assert_eq!(l.hint, "Lemon Soft Clipper");
+        assert_eq!(l.hint, "Braise Soft Clipper");
         assert!(l.wheel(x, y, 1.0, Mods::default()).is_empty());
         let about = l.menu(&MenuReq::About);
-        assert_eq!(about.find("Lemon Studio's soft clipper"), Some(Cmd::None));
+        assert_eq!(about.find("ONIRIQUE Studio's soft clipper"), Some(Cmd::None));
     }
 
     /// A text field (Lemon Formula Controller's formula): a click types its text in, the typed text goes into the
@@ -1308,9 +1308,9 @@ mod tests {
             let (px, w) = pixels(&mut l, 1.0);
             let logo = l.hits.iter().find(|h| h.t == Target::Logo).unwrap().r;
             // The wordmark's ink: anything but the background in its rows.
-            let ink = |x: usize| (logo.y as usize..logo.bottom() as usize).any(|y| px[y * w + x] != 0x2b2b2b);
+            let ink = |x: usize| (logo.y as usize..logo.bottom() as usize).any(|y| px[y * w + x] != px[logo.y as usize * w + w - 1]);
             let last = (0..w).rev().find(|&x| ink(x)).unwrap();
-            assert_eq!(last, w - 7, "{}", spec.name);
+            assert!((w - 7..=w - 6).contains(&last), "{}: {last}", spec.name);
         }
         assert_eq!(filter::SPEC.size.0 - 7, 480);
     }

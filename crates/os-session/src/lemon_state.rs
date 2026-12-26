@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! Lemon Studio's own state saved in a `.lemon` file's `LMex` chunk, where an FLP has no place for it (Lemon Studio's
+//! Lemon Studio's own state saved in a `.onir` file's `LMex` chunk, where an FLP has no place for it (Lemon Studio's
 //! design, spec: flp/lemon-format.md "LMex"): the icons chosen with Change icon..., the effect slots' names and colours,
 //! Performance mode's settings, the mixer's Plugin delay compensation ▸ Automatic and View ▸ checks, the plugin windows'
 //! Scaling ▸, the channels' Show waveform preview and MIDI channel through checks, Set keyboard focus of all plugins
@@ -11,7 +11,7 @@
 //! says which parts it does not play). Each kind is one event; its
 //! payload starts with a layout version (1), and numbers are little-endian. Save writes them all (empty ones too, so a
 //! file saved again holds no stale state); an FLP target drops them with the rest of `LMex`. Open reads them back from
-//! a `.lemon` file only; an FLP's icons come from its icon numbers instead.
+//! a `.onir` file only; an FLP's icons come from its icon numbers instead.
 
 #![allow(deprecated)] // writes the project directly (`crate::locked`; control-plane step 14 removes this)
 use std::collections::BTreeSet;
@@ -93,7 +93,7 @@ fn features(s: &crate::session::Session) -> Event {
     Event::new(lemon::FEATURES, Value::var(b))
 }
 
-/// What of a `.lemon` file's own state is the interface's (`events_in`): its views' choices.
+/// What of a `.onir` file's own state is the interface's (`events_in`): its views' choices.
 pub struct Looks<'a> {
     /// The mixer's View ▸ Waveforms and Extra properties.
     pub waveforms: bool,
@@ -141,7 +141,7 @@ pub fn saved_form_in(s: &crate::session::Session, plugins: &Plugins, looks: &Loo
     b
 }
 
-/// `apply`, the session's half: what of a `.lemon` file's own state belongs to the project and its plugins (plugin
+/// `apply`, the session's half: what of a `.onir` file's own state belongs to the project and its plugins (plugin
 /// delay compensation, the editors' scaling, the playlist tracks' locks, icons, slot names and colours), or for an FLP
 /// the icons its numbers stand for.
 pub fn apply_session(s: &mut crate::session::Session, file: &FlpFile) {
@@ -213,7 +213,7 @@ pub fn apply_session(s: &mut crate::session::Session, file: &FlpFile) {
 }
 
 /// The icons of an opened FLP: each channel's and mixer track's icon number (events 155 and 95) that has a picture in
-/// the Change icon... list ([`crate::edit::playlist::FLP_ICONS`]). A `.lemon` file's icons are its own (event 193), so a
+/// the Change icon... list ([`crate::edit::playlist::FLP_ICONS`]). A `.onir` file's icons are its own (event 193), so a
 /// choice made in Lemon Studio, None too, wins over the numbers its FLP events keep.
 fn from_flp(s: &mut crate::session::Session) {
     let name = |i: crate::icon::Icon| ICONS.iter().find(|(_, x)| *x == i).map(|&(n, _)| n.to_string());
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn object_ids_survive_lemon_save_and_reopen() {
         let d = dir("object_ids");
-        let path = d.join("song.lemon");
+        let path = d.join("song.onir");
         let st = crate::settings_file::SettingsStore::memory();
         let mut s = crate::session::Session::new(crate::projects::default_project(&st), crate::transport::Transport::new(None), st);
         {

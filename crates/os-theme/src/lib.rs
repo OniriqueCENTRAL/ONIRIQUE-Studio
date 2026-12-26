@@ -372,6 +372,15 @@ impl Palette {
     pub fn tx(&self, hex: u32) -> Color {
         self.xf.text(Color::rgb(hex))
     }
+    /// A level meter's colour: a skin's own (bone, then amber from "Yellow from"), else the measured green and orange.
+    pub fn meter(&self, high: bool, hex: u32) -> Color {
+        match (self.xf.design.is_some(), high) {
+            (true, false) => self.meter_low,
+            (true, true) => self.meter_high,
+            (false, false) => self.a(hex),
+            (false, true) => self.h(hex),
+        }
+    }
     pub fn led(&self, hex: u32) -> Color {
         self.xf.mute(Color::rgb(hex))
     }
@@ -477,7 +486,7 @@ impl Theme {
     /// Serialize as a theme file listing every token.
     pub fn to_text(&self) -> String {
         let mut s = format!(
-            "# Lemon Studio theme: {}\nhue = {}\nsaturation = {}\nlightness = {}\n",
+            "# ONIRIQUE Studio theme: {}\nhue = {}\nsaturation = {}\nlightness = {}\n",
             self.name, self.adjust.hue, self.adjust.saturation, self.adjust.lightness
         );
         for name in Palette::NAMES {

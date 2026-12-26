@@ -334,7 +334,7 @@ pub fn renumber(s: &mut crate::session::Session, m: &dyn Fn(u16) -> u16, from: u
     follow_places(s, &|t| Some(m(t)), &|t, k| Some((m(t), k)));
     let mut map = Vec::new();
     for t in &old {
-        for k in 0..10u8 {
+        for k in 0..os_model::SLOTS as u8 {
             map.push(((t.index, k), (m(t.index), k)));
         }
     }
@@ -358,7 +358,7 @@ pub fn delete_track_in(s: &mut crate::session::Session, n: u16) -> Option<String
         c.mixer_track = 0;
     }
     s.project.get_mut().remap_link_mixers(|t| (t != n).then_some(t));
-    for k in 0..10 {
+    for k in 0..os_model::SLOTS as u8 {
         s.fx_requests.push(FxReq::Delete { track: n, slot: k });
     }
     // The hidden last track stays last; the default track comes before it (spec: flp/events/mixer.md "The last track").
@@ -390,7 +390,7 @@ pub fn delete_track_in(s: &mut crate::session::Session, n: u16) -> Option<String
     follow_places(s, &|t| (t != n).then(|| m(t)), &|t, k| (t != n).then(|| (m(t), k)));
     let mut map = Vec::new();
     for t in n + 1..hidden {
-        for k in 0..10u8 {
+        for k in 0..os_model::SLOTS as u8 {
             map.push(((t, k), (t - 1, k)));
         }
     }
@@ -414,14 +414,14 @@ pub fn remove_tracks_in(s: &mut crate::session::Session, gone: &[u16]) -> std::c
     }
     let m = |t: u16| new_of.get(&t).copied();
     for &t in gone {
-        for slot in 0..10 {
+        for slot in 0..os_model::SLOTS as u8 {
             s.fx_requests.push(FxReq::Delete { track: t, slot });
         }
     }
     let mut map = Vec::new();
     for (&o, &n) in &new_of {
         if o != n {
-            map.extend((0..10u8).map(|slot| ((o, slot), (n, slot))));
+            map.extend((0..os_model::SLOTS as u8).map(|slot| ((o, slot), (n, slot))));
         }
     }
     s.fx_requests.push(FxReq::Remap(map));

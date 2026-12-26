@@ -27,7 +27,7 @@ fn module(name: &str) -> Option<Arc<Module>> {
 }
 
 fn sampler() -> Option<(Arc<Module>, os_host::SharedPlugin)> {
-    let m = module("Lemon Sampler")?;
+    let m = module("Braise Sampler")?;
     let p = m.clone().create(&m.plugins()[0].id).expect("create");
     Some((m, p))
 }
@@ -85,16 +85,16 @@ fn finds_bundles_and_single_file_modules() {
 
 #[test]
 fn lists_instrument_and_effect_classes() {
-    let Some(m) = module("Lemon Sampler") else { return };
+    let Some(m) = module("Braise Sampler") else { return };
     let d = &m.plugins()[0];
     assert_eq!(m.plugins().len(), 1);
-    assert_eq!(d.name, "Lemon Sampler");
+    assert_eq!(d.name, "Braise Sampler");
     assert!(d.is_instrument(), "{:?}", d.features);
     // Its FUID string spells "LemonStudioSmplr" in hex (the module lays the GUID out so that it reads in order).
     assert_eq!(d.uid(), "vst3:4C656D6F6E53747564696F536D706C72");
     assert!(!d.vendor.is_empty() && !d.version.is_empty());
-    assert_eq!(d.path, bundle("Lemon Sampler").unwrap());
-    let Some(eq) = module("Lemon Parametric EQ") else { return };
+    assert_eq!(d.path, bundle("Braise Sampler").unwrap());
+    let Some(eq) = module("Braise Parametric EQ") else { return };
     assert!(eq.plugins()[0].is_effect(), "{:?}", eq.plugins()[0].features);
 }
 
@@ -252,7 +252,7 @@ fn host_objects_follow_the_interfaces() {
 /// An effect in a mixer slot: the default EQ passes the sound through; the main level raises it.
 #[test]
 fn hosts_an_effect() {
-    let Some(m) = module("Lemon Parametric EQ") else { return };
+    let Some(m) = module("Braise Parametric EQ") else { return };
     let shared = m.clone().create(&m.plugins()[0].id).unwrap();
     let mut p = shared.lock().unwrap();
     assert!(p.activate(48000));
@@ -282,7 +282,7 @@ fn automation_is_sample_accurate() {
     use os_engine::HostedEffect;
     use os_host::Plugin as _;
     use vst3_sys::vst::{IParamValueQueue, IParameterChanges};
-    let Some(m) = module("Lemon Parametric EQ") else { return };
+    let Some(m) = module("Braise Parametric EQ") else { return };
     let mut p = Plugin::new(&m, &m.plugins()[0].id).unwrap();
     assert!(p.activate(48000));
     let index = (0..p.param_count()).find(|&i| p.param_info(i).is_some_and(|i| i.name == "Main level")).expect("main level") as u32;
@@ -333,7 +333,7 @@ fn engine_plays_a_pattern() {
     }
     let ch = os_model::Channel {
         id: os_model::Id::NONE,
-        index: 0, kind: os_model::ChannelKind::Plugin, name: None, plugin: Some("Lemon Sampler".into()), plugin_state: None, color: None,
+        index: 0, kind: os_model::ChannelKind::Plugin, name: None, plugin: Some("Braise Sampler".into()), plugin_state: None, color: None,
         enabled: true, volume: 0.78125, pan: 0.0, pitch_cents: 0, mixer_track: 0, sample_path: None,
         layer_children: vec![], envelopes: Default::default(), rack: Default::default(), misc: Default::default(), sound: Default::default(),
         lemon_icon: None,
@@ -369,7 +369,7 @@ fn mono_portamento_glides_through_the_tuning_expression() {
     let misc = os_model::ChannelMisc { mono: true, porta: true, slide: 1.0, ..Default::default() };
     let ch = os_model::Channel {
         id: os_model::Id::NONE,
-        index: 0, kind: os_model::ChannelKind::Plugin, name: None, plugin: Some("Lemon Sampler".into()), plugin_state: None, color: None,
+        index: 0, kind: os_model::ChannelKind::Plugin, name: None, plugin: Some("Braise Sampler".into()), plugin_state: None, color: None,
         enabled: true, volume: 0.78125, pan: 0.0, pitch_cents: 0, mixer_track: 0, sample_path: None,
         layer_children: vec![], envelopes: Default::default(), rack: Default::default(), misc, sound: Default::default(),
         lemon_icon: None,
@@ -625,6 +625,44 @@ mod separate {
         p.idle();
         assert_eq!(p.latency(), 32);
         assert_eq!(probe.logged("comp.set_active"), ["comp.set_active 1", "comp.set_active 0", "comp.set_active 1"]);
+    }
+
+    /// A plug-in that tells its state's latency only once audio ran through it: a block of silence does it on idle,
+    /// after the restart the state asked for, and none when the engine ran it meanwhile.
+    #[test]
+    fn a_latency_known_after_the_first_block_is_taken_without_playing() {
+        let probe = Arc::new(Probe::default());
+        let (_m, mut p) = instance(&probe);
+        assert!(p.activate(48000));
+        let saved = p.save_state().unwrap();
+        probe.latency.store(2670, Ordering::Release);
+        probe.settled.store(112, Ordering::Release);
+        assert!(p.load_state(&saved));
+        p.idle();
+        assert_eq!(p.latency(), 2670, "the restart comes first");
+        p.idle();
+        p.idle();
+        assert_eq!(p.latency(), 112);
+        let blocks = probe.contexts.lock().unwrap().len();
+        p.idle();
+        assert!(p.load_state(&saved));
+        let (mut l, mut r) = ones(32);
+        p.process_fx(48000, &mut l, &mut r);
+        p.idle();
+        p.idle();
+        assert_eq!(probe.contexts.lock().unwrap().len(), blocks + 1, "the engine's block only");
+    }
+
+    /// A plug-in that asks for a latency restart at every activation is activated once, not on every idle.
+    #[test]
+    fn a_latency_request_at_activation_does_not_loop() {
+        let probe = Arc::new(Probe::default());
+        let (_m, mut p) = instance(&probe);
+        probe.asks.store(true, Ordering::Release);
+        assert!(p.activate(48000));
+        p.idle();
+        p.idle();
+        assert_eq!(probe.logged("comp.set_active"), ["comp.set_active 1"]);
     }
 
     #[test]
@@ -1164,7 +1202,7 @@ mod window {
     #[test]
     #[ignore = "shows an offscreen window"]
     fn editor_shots() {
-        for (name, setup) in [("Lemon Sampler", true), ("Lemon Parametric EQ", false)] {
+        for (name, setup) in [("Braise Sampler", true), ("Braise Parametric EQ", false)] {
             let Some(m) = module(name) else { continue };
             let shared = m.clone().create(&m.plugins()[0].id).unwrap();
             let mut p = shared.lock().unwrap();

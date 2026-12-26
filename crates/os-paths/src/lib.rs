@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 
 /// The folder's own name inside the platform's per-user settings folder.
-const APP: &str = "Lemon Studio";
+const APP: &str = "ONIRIQUE Studio";
 /// Its name before the rename to Lemon Studio (`legacy_dir`).
 const LEGACY: &str = "OpenStudio";
 
@@ -35,7 +35,7 @@ pub fn legacy_dir() -> Option<PathBuf> {
     if var("OPENSTUDIO_USER_DIR").is_some() {
         return None;
     }
-    platform_dir().map(|d| d.join(LEGACY))
+    None
 }
 
 /// A file or folder inside [`user_dir`].

@@ -7,13 +7,16 @@
 //! out on GitHub: the releases (the site has no changelog of its own and links to them too), bug reports and the
 //! source code. Diagnostics writes a report instead (`crate::diagnostics`).
 
-pub const WEBSITE_URL: &str = "https://getlemonstudio.app/";
+pub const WEBSITE_URL: &str = "https://github.com/OniriqueCENTRAL/ONIRIQUE-Studio";
+/// Where ONIRIQUE STREAM is had (Settings > Stream).
+pub const SESSION_URL: &str = "https://onirique.store/session";
+pub const STREAM_URL: &str = "https://onirique.store/boutique";
 pub const HELP_INDEX_URL: &str = "https://getlemonstudio.app/wiki/";
 pub const SHORTCUTS_URL: &str = "https://getlemonstudio.app/wiki/reference/keyboard-shortcuts/";
 pub const TROUBLESHOOTING_URL: &str = "https://getlemonstudio.app/wiki/reference/troubleshooting/";
-pub const WHATS_NEW_URL: &str = "https://github.com/ItsAlphaNeon/Lemon-Studio/releases";
-pub const REPORT_BUG_URL: &str = "https://github.com/ItsAlphaNeon/Lemon-Studio/issues/new/choose";
-pub const SOURCE_CODE_URL: &str = "https://github.com/ItsAlphaNeon/Lemon-Studio";
+pub const WHATS_NEW_URL: &str = "https://github.com/OniriqueCENTRAL/ONIRIQUE-Studio/releases";
+pub const REPORT_BUG_URL: &str = "https://github.com/OniriqueCENTRAL/ONIRIQUE-Studio/issues";
+pub const SOURCE_CODE_URL: &str = "https://github.com/OniriqueCENTRAL/ONIRIQUE-Studio";
 
 /// HELP ▸ Tutorials ▸, as (entry, page): the wiki's pages for starting out, in the order it gives them.
 pub const TUTORIALS: [(&str, &str); 5] = [
@@ -30,35 +33,35 @@ pub const PLUGINS_URL: &str = "https://getlemonstudio.app/wiki/plugins/";
 /// The wiki's page on each of Lemon Studio's own plugins that can sit in a mixer slot, as (plugin, page under
 /// `PLUGINS_URL`).
 const PLUGIN_PAGES: [(&str, &str); 29] = [
-    ("Lemon Sampler", "instruments/lemon-sampler"),
-    ("Lemon Trio", "instruments/lemon-trio"),
+    ("Braise Sampler", "instruments/lemon-sampler"),
+    ("Braise Trio", "instruments/lemon-trio"),
     ("Citrus", "instruments/citrus"),
     ("Smith", "instruments/smith"),
-    ("Lemon Slicer", "instruments/lemon-slicer"),
-    ("Lemon Drum Sampler", "instruments/lemon-drum-sampler"),
-    ("Lemon SoundFont Player", "instruments/lemon-soundfont-player"),
-    ("Lemon Parametric EQ", "effects/lemon-parametric-eq"),
+    ("Braise Slicer", "instruments/lemon-slicer"),
+    ("Braise Drum Sampler", "instruments/lemon-drum-sampler"),
+    ("Braise SoundFont Player", "instruments/lemon-soundfont-player"),
+    ("Braise Parametric EQ", "effects/lemon-parametric-eq"),
     ("Pulp Filter", "effects/pulp-filter"),
     ("Press", "effects/press"),
-    ("Lemon Limiter", "effects/lemon-limiter"),
-    ("Lemon Reverb", "effects/lemon-reverb"),
-    ("Lemon Delay", "effects/lemon-delay"),
-    ("Lemon Soft Clipper", "effects/lemon-soft-clipper"),
-    ("Lemon Fast Distortion", "effects/lemon-fast-distortion"),
-    ("Lemon Balance", "effects/lemon-balance"),
-    ("Lemon Stereo Enhancer", "effects/lemon-stereo-enhancer"),
-    ("Lemon Transient Processor", "effects/lemon-transient-processor"),
-    ("Lemon Chorus", "effects/lemon-chorus"),
-    ("Lemon Stereo Shaper", "effects/lemon-stereo-shaper"),
-    ("Lemon Filter", "effects/lemon-filter"),
-    ("Lemon Flanger", "effects/lemon-flanger"),
-    ("Lemon Phaser", "effects/lemon-phaser"),
-    ("Lemon Vocoder", "effects/lemon-vocoder"),
-    ("Lemon Drop", "effects/lemon-drop"),
-    ("Lemon Peak Controller", "controllers/lemon-peak-controller"),
-    ("Lemon Formula Controller", "controllers/lemon-formula-controller"),
+    ("Braise Limiter", "effects/lemon-limiter"),
+    ("Braise Reverb", "effects/lemon-reverb"),
+    ("Braise Delay", "effects/lemon-delay"),
+    ("Braise Soft Clipper", "effects/lemon-soft-clipper"),
+    ("Braise Fast Distortion", "effects/lemon-fast-distortion"),
+    ("Braise Balance", "effects/lemon-balance"),
+    ("Braise Stereo Enhancer", "effects/lemon-stereo-enhancer"),
+    ("Braise Transient Processor", "effects/lemon-transient-processor"),
+    ("Braise Chorus", "effects/lemon-chorus"),
+    ("Braise Stereo Shaper", "effects/lemon-stereo-shaper"),
+    ("Braise Filter", "effects/lemon-filter"),
+    ("Braise Flanger", "effects/lemon-flanger"),
+    ("Braise Phaser", "effects/lemon-phaser"),
+    ("Braise Vocoder", "effects/lemon-vocoder"),
+    ("Braise Drop", "effects/lemon-drop"),
+    ("Braise Peak Controller", "controllers/lemon-peak-controller"),
+    ("Braise Formula Controller", "controllers/lemon-formula-controller"),
     ("Tesla", "tools/tesla"),
-    ("Lemon Container", "tools/lemon-container"),
+    ("Braise Container", "tools/lemon-container"),
 ];
 
 /// A plugin menu's Help for Lemon Studio's own plugin `name`: its page in the wiki, or the wiki's overview of them if
@@ -111,7 +114,7 @@ mod tests {
             ("Troubleshooting", super::TROUBLESHOOTING_URL),
             ("Report a bug", super::REPORT_BUG_URL),
             ("What's new", super::WHATS_NEW_URL),
-            ("Lemon Studio website", super::WEBSITE_URL),
+            ("ONIRIQUE Studio website", super::WEBSITE_URL),
         ] {
             assert!(works(HELP_MENU, item_at(HELP_MENU, at(label)).unwrap()));
             app.menu_item(HELP_MENU, at(label));

@@ -163,9 +163,9 @@ const CONTROLS: [Control; 17] = [
 ];
 
 pub const SPEC: &Spec = &Spec {
-    name: "Lemon Vocoder",
+    name: "Braise Vocoder",
     word: "VOCODER",
-    about: "Lemon Studio's vocoder",
+    about: "ONIRIQUE Studio's vocoder",
     settings: &SETTINGS,
     version: None,
     any_version: false,

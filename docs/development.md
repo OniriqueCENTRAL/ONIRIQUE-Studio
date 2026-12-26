@@ -18,14 +18,14 @@ plugins with `cargo run -p bundle-plugins -- --install`.
 Open a project directly by passing its path:
 
 ```bash
-cargo run -p lemonstudio --release -- path/to/project.lemon
+cargo run -p lemonstudio --release -- path/to/project.onir
 ```
 
 The render that `FILE > Export audio` does also runs without a window, hosting the same plugins the app would and without
 opening an audio device:
 
 ```bash
-cargo run -p lemonstudio --release -- --render path/to/project.lemon out.wav [--rate 48000] [--seconds 30] [--from TICK] [--builtin-only]
+cargo run -p lemonstudio --release -- --render path/to/project.onir out.wav [--rate 48000] [--seconds 30] [--from TICK] [--builtin-only]
 ```
 
 `--builtin-only` hosts only Lemon Studio's own plugins, for a render that is the same on every machine.
@@ -80,7 +80,7 @@ client; clients can be limited to reading or to proposing changes the user accep
 [control-plane.md](control-plane.md).
 
 ```bash
-cargo run -p lemonstudio --release -- --control /tmp/lemon.sock path/to/project.lemon
+cargo run -p lemonstudio --release -- --control /tmp/lemon.sock path/to/project.onir
 ```
 
 ## Command-line tools

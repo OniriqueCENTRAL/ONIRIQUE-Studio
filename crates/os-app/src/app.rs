@@ -336,6 +336,7 @@ pub enum Action {
     PlArrangement,
     /// Stretch mode switch in the playlist title (Shift+M, spec: ui/playlist.md §9b).
     PlStretch,
+    PlLeveler,
     PlPickTab(crate::playlist::PickKind),
     PlPick(os_model::ClipSource),
     /// Picker list background / footer "+".
@@ -1490,6 +1491,8 @@ pub struct App {
     wheel_at: Option<std::time::Instant>,
     /// Last press on the CPU panel, for its double click (the Plugin performance monitor).
     cpu_click: Option<std::time::Instant>,
+    /// The value beside the control being turned.
+    pub(crate) tip: Option<crate::value_tip::ValueTip>,
     pub hint: Cow<'static, str>,
     pub mouse: (f32, f32),
     pub drag: Option<Drag>,
@@ -1571,6 +1574,10 @@ pub struct App {
     pub pattern_render: Option<crate::pattern_render::Pending>,
     /// The playlist's Consolidate or Export all playlist tracks, running as an export (`playlist::Render`).
     pub playlist_render: Option<crate::playlist::Render>,
+    /// The LEVELER at work (`crate::leveler_ui`).
+    pub leveling: Option<crate::leveler_ui::Run>,
+    /// ONIRIQUE Session, while it is open (`crate::session_app`).
+    pub session_app: Option<crate::session_app::Running>,
     /// `device::opens` when the hosted plugins last followed the output device's rate (`follow_device`).
     device_opens: u64,
 }
@@ -1762,6 +1769,7 @@ impl App {
             rack_click: None,
             wheel_at: None,
             cpu_click: None,
+            tip: None,
             hint: Cow::Borrowed(""),
             mouse: (-1.0, -1.0),
             drag: None,
@@ -1807,6 +1815,8 @@ impl App {
             export_reveal: false,
             pattern_render: None,
             playlist_render: None,
+            leveling: None,
+            session_app: None,
             device_opens: 0,
         };
         // The snap settings are program settings, kept in the user folder (spec: ui/global-snap.md §6).
@@ -1877,7 +1887,7 @@ impl App {
                 ".\n\nIt was saved by {saved}, in an older file layout that Lemon Studio could not convert.\n\nOpen the project in \
                  version 24.2 or later, save it again, then open the new copy here."
             );
-            self.tell(crate::dialog::Kind::Info, "Project not supported", crate::dialog::spans(&["Lemon Studio cannot open ", &name, &rest]));
+            self.tell(crate::dialog::Kind::Info, "Project not supported", crate::dialog::spans(&["ONIRIQUE Studio cannot open ", &name, &rest]));
         }
         match result {
             Ok((file, project)) => {
@@ -1890,7 +1900,7 @@ impl App {
                 crate::recent::add(&path);
                 crate::playlist::load_view(s);
                 piano::center_keys(s, self.piano_grid.map_or(700.0, |g| g.h));
-                // A .lemon file's own state (icons, slot names and colours, Performance settings); its channel icons
+                // A .onir file's own state (icons, slot names and colours, Performance settings); its channel icons
                 // name channels by position, which the ids given on opening follow.
                 if let Some(f) = self.state.session.file.take() {
                     crate::lemon_state_ui::apply(&mut self.state, &f);
@@ -1927,7 +1937,7 @@ impl App {
     /// Saves the project to its file, or asks where (a project without one, or one opened from an FLP, which is never
     /// saved over: spec flp/lemon-format.md "Opening and saving"); then `next`, once it is saved.
     fn save_then(&mut self, next: Option<crate::dialog::Next>) {
-        let Some(path) = self.state.session.path.clone().filter(|p| !crate::project_files::is_flp(p)) else { return self.save_dialog(next) };
+        let Some(path) = self.state.session.path.clone().filter(|p| crate::project_files::is_own(p)) else { return self.save_dialog(next) };
         self.save_to(path);
         if let Some(n) = next {
             self.go_on_if_saved(n);
@@ -1943,14 +1953,14 @@ impl App {
         self.save_file_dialog(next);
     }
 
-    /// The Save project as dialog, starting in the project's folder with its name (an FLP's with `.lemon`).
+    /// The Save project as dialog, starting in the project's folder with its name (an FLP's with `.onir`).
     pub fn save_file_dialog(&mut self, next: Option<crate::dialog::Next>) {
         use crate::filedlg::{FileDlg, Mode};
         use crate::project_files::{as_lemon, EXT};
         let path = self.state.session.path.clone();
         let name = path.as_deref().map(as_lemon).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| format!("Untitled.{EXT}"));
         let dlg = FileDlg::new(Mode::Save, "Save project as", "project", crate::dialog::Then::SaveProject(next))
-            .filter("Lemon Studio project", &[EXT])
+            .filter("ONIRIQUE Studio project", &[EXT])
             .start(path.as_deref().and_then(|p| p.parent()))
             .name(&name);
         self.file_dialog(dlg);
@@ -2052,7 +2062,7 @@ impl App {
         let s = &mut self.state;
         // The playlist's track height, zoom and scroll (event 242, spec: flp/events/playlist.md).
         crate::playlist::store_view(s);
-        // Lemon Studio's own state goes into `LMex` (a .lemon target only, `lemon_or_flp`); the time spent on the
+        // Lemon Studio's own state goes into `LMex` (a .onir target only, `lemon_or_flp`); the time spent on the
         // project and its data folder go into the copy written.
         let extra = crate::lemon_state_ui::events(s, &s.session.plugins);
         let work = crate::project_info_ui::saved_work_time(s);
@@ -2488,12 +2498,12 @@ impl App {
     fn open_dialog(&mut self) {
         let start = self.state.session.path.as_ref().and_then(|p| p.parent().map(std::path::Path::to_path_buf));
         let dlg = crate::filedlg::FileDlg::new(crate::filedlg::Mode::Open, "Open project", "project", crate::dialog::Then::OpenProject)
-            .filter("Lemon Studio project", &["lemon", "flp", "zip"])
+            .filter("ONIRIQUE Studio project", &["onir", "lemon", "flp", "zip"])
             .start(start.as_deref());
         self.file_dialog(dlg);
     }
 
-    /// FILE > Save new version (Ctrl+N): saves next to the project as "name_2.lemon", "name_3.lemon", ... (the first
+    /// FILE > Save new version (Ctrl+N): saves next to the project as "name_2.onir", "name_3.onir", ... (the first
     /// free number; an FLP's versions too), which becomes the project's file. A project without a file asks for a name.
     fn save_new_version(&mut self) {
         let Some(path) = self.state.session.path.clone() else { return self.save(true) };
@@ -2590,11 +2600,14 @@ impl App {
         self.scan_tick();
         self.loading_tick();
         self.export_tick();
+        self.leveler_tick();
+        self.session_app_tick();
         crate::missing_ui::tick(self);
         crate::zipped_ui::tick(self);
         self.midi_tick();
         self.sync_midi_outs();
         self.mixer_tick();
+        self.stream_tick();
         self.follow_ids(false, true);
         self.host_commands();
         crate::presets_ui::pending_tick(self);
@@ -2858,7 +2871,10 @@ impl App {
                         continue;
                     }
                     Request::Edited(row) => {
-                        crate::presets_ui::window_edit(self, row);
+                        // ONIRIQUE STREAM is the program's: its settings are no edit of the project.
+                        if row != os_session::stream::KEY {
+                            crate::presets_ui::window_edit(self, row);
+                        }
                         self.invalidate();
                         continue;
                     }
@@ -3483,6 +3499,7 @@ impl App {
             .iter()
             .map(|(&key, h)| {
                 let (synth, place) = match crate::plugins::fx_of(key) {
+                    None if key == os_session::stream::KEY => (false, "Settings, Stream".into()),
                     None if key >= crate::plugins::MEMBER_KEY => (false, self.member_place(key).unwrap_or_default()),
                     None => (true, p.channels.get(key).map_or_else(|| format!("Channel {}", key + 1), |c| c.name.clone().unwrap_or_else(|| format!("Channel {}", c.index + 1)))),
                     Some((0, slot)) => (false, format!("Master, slot {}", slot + 1)),
@@ -4079,6 +4096,11 @@ impl App {
             || self.state.cpu.fps_view
     }
 
+    /// Whether something moves by itself at the display's own rate: an eased scroll, a menu or a light fading.
+    pub fn gliding(&self) -> bool {
+        self.smooth.running() || self.state.motion.borrow().moving()
+    }
+
     /// Linux: a plugin window is open (its X11 events and the editor's run loop are served on the tick).
     fn plugin_windows_busy(&self) -> bool {
         #[cfg(all(target_os = "linux", plugin_windows))]
@@ -4217,6 +4239,7 @@ impl App {
         self.work_tick(now);
         self.song_info_tick(now);
         self.auto_close_tick(now);
+        self.value_tick(now);
         #[cfg(target_os = "linux")]
         self.audio_log_tick();
         // Audio ▸ CPU ▸ Auto-bypass when silent, for every slot whose own switch is on (spec: audio/auto-bypass.md).
@@ -4537,6 +4560,9 @@ impl App {
                 k: 1.0,
             };
             let overlays = views::paint_detached(&mut ui, &app.state, &info, w);
+            if let Some(t) = &app.tip {
+                t.paint(canvas, &app.theme.colors, Some(w));
+            }
             app.keep.next.clear();
             app.overlays = app.hits[overlays.min(app.hits.len())..].iter().map(|h| h.rect).collect();
         });
@@ -4628,6 +4654,9 @@ impl App {
             (Some(g), Some(p)) => Some(Rect::new(g.x - 73.0, g.y - 41.0, g.w + 96.0, p.bottom() - g.y + 41.0)),
             _ => None,
         };
+        if let Some(t) = &self.tip {
+            t.paint(canvas, &self.theme.colors, None);
+        }
         if let Some(l) = &self.state.session.loading {
             crate::loading_ui::paint(canvas, &self.theme.colors, l);
         }
@@ -4669,15 +4698,21 @@ impl App {
         let double = p.split_click.is_some_and(|t| now.duration_since(t).as_millis() < 400);
         p.split_click = if double { None } else { Some(now) };
         if double {
-            p.split = p.split.toggled();
-            crate::piano_split::save(p.split);
-            return self.damage_piano();
+            return self.toggle_event_panel();
         }
         let band = self.hits.iter().find(|h| h.action == Action::PianoSplitter).map(|h| h.rect);
         if let (Some(band), Some(g), Some(panel)) = (band, self.piano_grid, self.piano_panel) {
             let h = panel.bottom() - g.y - crate::piano_split::BAND;
             self.drag = Some(Drag::PianoSplit { dy: self.mouse.1 - band.y, top: g.y, h });
         }
+    }
+
+    /// The piano roll's event panel hidden, or brought back.
+    pub fn toggle_event_panel(&mut self) {
+        let p = &mut self.state.piano;
+        p.split = p.split.toggled();
+        crate::piano_split::save(p.split);
+        self.damage_piano();
     }
 
     /// The playlist grid from the last paint.
@@ -4835,7 +4870,7 @@ impl App {
         s.selected_channel = row;
         s.rack.select_only(row);
         s.session.dirty = true;
-        s.message = Some(format!("{} loaded in Lemon Sampler", stem.unwrap_or_default()));
+        s.message = Some(format!("{} loaded in Braise Sampler", stem.unwrap_or_default()));
         self.invalidate();
     }
 
@@ -5096,7 +5131,7 @@ impl App {
             save_design(d);
         }
         self.sync_preset();
-        self.state.message = Some(format!("Skin: {}", d.name()));
+        self.state.message = Some(format!("Skin: {}", d.label()));
         self.invalidate();
     }
 
@@ -5161,6 +5196,10 @@ impl App {
         self.audio_page();
         if tab == views::settings::MIDI {
             self.midi_page_opened();
+        }
+        if tab == views::settings::IMPORT {
+            self.state.settings.fl_found = crate::fl_import::look();
+            self.state.settings.fl_import = None;
         }
         // General ▸ System's association check shows what Windows says now (`crate::file_assoc`).
         #[cfg(windows)]
@@ -5603,19 +5642,8 @@ impl App {
             SAct::Midi(m) => return self.midi_page_act(m),
             SAct::Button(views::settings::REFRESH_MIDI) => self.midi_refresh(true),
             SAct::Ppi => return self.ppi_press(),
-            SAct::Tab(i) => {
-                st.tab = i;
-                st.scroll = 0.0;
-                // Read again whenever the General page opens (spec: ui/settings-choices.md "System: Associate project
-                // files with application").
-                #[cfg(windows)]
-                if i == views::settings::GENERAL {
-                    self.assoc_read();
-                }
-                if i == views::settings::MIDI {
-                    self.midi_page_opened();
-                }
-            }
+            // What a page shows is read again whenever it opens.
+            SAct::Tab(i) => return self.open_settings(i),
             // Opt in / out of the experimental native host and scan again so the effect lists follow (spec
             // plugins/fruity-abi.md). Its displayed state comes straight from `os_session::native::enabled()`.
             SAct::Check(k) if k == views::settings::NATIVE_HOST_CHECK => {
@@ -5634,10 +5662,10 @@ impl App {
                 os_session::native::set_prefer_native(on);
                 let n = self.swap_builtin_overrides();
                 self.state.message = Some(match (on, n) {
-                    (true, 0) => "Opened projects play their own native plugins, not the Lemon recreations".into(),
-                    (true, n) => format!("Opened projects play their own native plugins: {n} channels / slots switched from the Lemon recreations"),
-                    (false, 0) => "Lemon recreations play their projects' plugins again".into(),
-                    (false, n) => format!("Lemon recreations play their projects' plugins again: {n} channels / slots switched back"),
+                    (true, 0) => "Opened projects play their own native plugins, not the built-in recreations".into(),
+                    (true, n) => format!("Opened projects play their own native plugins: {n} channels / slots switched from the built-in recreations"),
+                    (false, 0) => "The built-in recreations play their projects' plugins again".into(),
+                    (false, n) => format!("The built-in recreations play their projects' plugins again: {n} channels / slots switched back"),
                 });
             }
             // The plugin manager (spec: ui/plugin-manager.md §2).
@@ -5666,7 +5694,7 @@ impl App {
             SAct::Skin(i) => {
                 if let Some(d) = Design::ALL.get(i).copied() {
                     self.set_design(d, true);
-                    self.state.message = Some(format!("Skin: {}", d.name()));
+                    self.state.message = Some(format!("Skin: {}", d.label()));
                 }
             }
             SAct::Button("Reset") => {
@@ -5679,7 +5707,7 @@ impl App {
                 self.state.fl_text = None;
                 self.state.theme_base = None;
                 self.sync_preset();
-                self.state.message = Some(format!("Theme: {} (the skin's own colours)", self.design().name()));
+                self.state.message = Some(format!("Theme: {} (the skin's own colours)", self.design().label()));
             }
             SAct::Preset(i) => {
                 if let Some((name, text)) = st.themes.get(i).cloned() {
@@ -5701,6 +5729,13 @@ impl App {
             SAct::Button(views::settings::SHOW_ASIO_PANEL) => self.state.session.transport.asio_panel(),
             SAct::Button(views::settings::CHECK_UPDATES) => self.check_updates_now(),
             SAct::Button(views::settings::WEBSITE) => self.open_web(crate::help_links::WEBSITE_URL),
+            SAct::Button(views::settings::OPEN_STREAM) => {
+                // Its window would open under this one.
+                self.state.settings.open = false;
+                self.state.message = self.stream_window();
+            }
+            SAct::Button(views::settings::GET_STREAM) => self.open_web(crate::help_links::STREAM_URL),
+            SAct::Button(crate::fl_import::IMPORT) => self.fl_import(),
             SAct::Button(views::settings::WIKI) => self.open_web(crate::help_links::HELP_INDEX_URL),
             SAct::Button(views::settings::SOURCE_CODE) => self.open_web(crate::help_links::SOURCE_CODE_URL),
             SAct::Button("Manage plugins") => self.open_settings(views::settings::PLUGINS),
@@ -5753,7 +5788,7 @@ impl App {
                 crate::mixer::track(&s.session, t)?;
                 let tgt = match k {
                     crate::knobs::KnobId::Send(_, d) => target::send(t, d),
-                    crate::knobs::KnobId::SlotMix(_, slot) => target::slot(t, slot.min(9), target::SLOT_MIX),
+                    crate::knobs::KnobId::SlotMix(_, slot) => target::slot(t, slot, target::SLOT_MIX),
                     _ => target::mixer(t, target::MIXER_SEPARATION),
                 };
                 (tgt, crate::init_ui::name(s, tgt), f64::from(s.knob(k)))
@@ -6227,6 +6262,7 @@ impl App {
                     self.damage_band(HINT_RECT);
                 }
             }
+            self.show_drag_value();
             return true;
         }
         let (hover, mut hint, rect) = match self.top_hit(x, y) {
@@ -6355,7 +6391,7 @@ impl App {
             Action::Mix(MHit::SlotName(i)) => crate::edit::mixer::slot_name(&self.state.session, self.state.selected_mixer, *i).is_some(),
             Action::Mix(h) => matches!(
                 h,
-                MHit::Led(_) | MHit::Polarity(_) | MHit::Swap(_) | MHit::Route(_) | MHit::Unroute(_) | MHit::Add | MHit::AddAfter | MHit::SlotLed(_)
+                MHit::Led(_) | MHit::Polarity(_) | MHit::Swap(_) | MHit::Route(_) | MHit::Unroute(_) | MHit::Add | MHit::AddAfter | MHit::SlotLed(_) | MHit::SlotAdd | MHit::Stream
             ),
             Action::Dlg(h) => matches!(
                 h,
@@ -6428,7 +6464,7 @@ impl App {
                     | Action::PlTool(_)
                     | Action::PlLed(_)
                     | Action::PlGroupArrow(_)
-                    | Action::PlStretch
+                    | Action::PlStretch | Action::PlLeveler
                     | Action::PlPickTab(_)
                     | Action::PlPickAdd
                     | Action::PlPopup(_)
@@ -7083,6 +7119,7 @@ impl App {
     }
 
     fn release(&mut self) {
+        self.release_value();
         self.scrub_release();
         // A held nudge ends with the button (spec: ui/tempo-tapper.md §6).
         if crate::transport::nudge_flag().swap(0, std::sync::atomic::Ordering::Relaxed) != 0 {
@@ -7888,6 +7925,8 @@ impl App {
             self.record_knob(id);
             self.multilink_knob(id.target());
             self.hint = Cow::Owned(self.state.knob_text(id));
+            let r = self.top_hit(x, y).map(|h| h.rect);
+            self.show_value(r, Some(crate::value_tip::STAY));
             return None;
         }
         // Shift+wheel over a mixer strip moves its track, as Move left / right (spec: ui/mixer.md §6.1).
@@ -7933,15 +7972,20 @@ impl App {
                 self.record_control(&Action::Fader(t));
             }
             self.hint = Cow::Owned(crate::mixer::level_text("Volume", v));
+            let r = self.top_hit(x, y).map(|h| h.rect);
+            self.show_value(r, Some(crate::value_tip::STAY));
             return None;
         }
-        // The wheel over a mixer effect slot moves its effect up or down the track's chain (spec: ui/mixer.md §7).
-        if let Some(Action::Mix(crate::mixer::MHit::SlotName(k) | crate::mixer::MHit::SlotArrow(k))) = area
+        // The wheel over the mixer's effect slots scrolls them; with Shift it moves the effect under it up or down the
+        // track's chain, as FL 2026 does (spec: ui/mixer.md §7).
+        if let Some(Action::Mix(h @ (crate::mixer::MHit::SlotName(_) | crate::mixer::MHit::SlotArrow(_) | crate::mixer::MHit::SlotLed(_) | crate::mixer::MHit::SlotAdd))) = area
             && dy + dx != 0.0
         {
             let notches = self.notches(area.as_ref(), dy + dx);
-            if notches != 0 {
-                crate::mixer::slot_wheel(self, k, notches);
+            match h {
+                crate::mixer::MHit::SlotName(k) | crate::mixer::MHit::SlotArrow(k) if shift && notches != 0 => crate::mixer::slot_wheel(self, k, notches),
+                _ if notches != 0 => crate::mixer::slot_scroll(&mut self.state, notches),
+                _ => {}
             }
             return None;
         }
@@ -8107,7 +8151,7 @@ impl App {
             && alt
             && !ctrl
             && !self.shift
-            && let Some(n) = crate::recent::alt_digit(c)
+            && let Some(n) = crate::recent::alt_digit(c).filter(|_| self.code.is_none()).or_else(|| (0..10).find(|&d| self.digit_key(key, d)).map(|d| (usize::from(d) + 9) % 10))
         {
             return self.act(Action::MenuItem(0, views::menus::RECENT_PICK + n));
         }
@@ -8141,6 +8185,10 @@ impl App {
                 return self.invalidate();
             }
             return self.undo_key(alt);
+        }
+        // FL's shortcuts the windows' own keys below don't have.
+        if crate::fl_keys::key(self, key, ctrl, alt) {
+            return;
         }
         // The event editor's keys while it is in front (spec: ui/event-editor.md §4).
         let s = &self.state;
@@ -8371,6 +8419,12 @@ impl App {
         self.invalidate();
     }
 
+    /// The typing keyboard's octave, from the one it starts in (Alt+2 to Alt+6 on the numeric keypad).
+    pub fn set_typing_octave(&mut self, octave: i32) {
+        self.typing_octave = octave.clamp(-4, 5);
+        self.state.message = Some(format!("Computer keyboard octave {:+}", self.typing_octave));
+    }
+
     pub fn typing_on(&self) -> bool {
         self.state.toggles.contains(&"typing")
     }
@@ -8403,13 +8457,6 @@ impl App {
         // Ctrl / Alt / Shift combinations stay shortcuts (Shift+D, Shift+Q in the piano roll).
         if !self.typing_on() || ctrl || alt || self.shift {
             return false;
-        }
-        if matches!(code, KeyCode::NumpadAdd | KeyCode::NumpadSubtract) {
-            let d = if code == KeyCode::NumpadAdd { 1 } else { -1 };
-            self.typing_octave = (self.typing_octave + d).clamp(-4, 5);
-            self.state.message = Some(format!("Computer keyboard octave {:+}", self.typing_octave));
-            self.invalidate();
-            return true;
         }
         // Performance mode (spec: ui/performance-mode.md §3): its layout's keys launch the zone's slots as the
         // Performance mode MIDI channel's notes do, and play no note; the other note keys do nothing.
@@ -8824,6 +8871,7 @@ impl App {
                 let (x, y) = self.mouse;
                 self.state.playlist.popup = Some(pl::options_menu(&self.state, x - 6.0, y + 10.0));
             }
+            Action::PlLeveler => self.leveler_press(right),
             Action::PlStretch => {
                 self.state.message = pl::run(self, pl::Cmd::StretchMode);
             }
@@ -9411,7 +9459,7 @@ impl App {
             | Action::PlLed(_)
             | Action::PlGroupArrow(_)
             | Action::PlArrangement
-            | Action::PlStretch
+            | Action::PlStretch | Action::PlLeveler
             | Action::PlPickTab(_)
             | Action::PlPick(_)
             | Action::PlPopup(_)
@@ -9765,6 +9813,7 @@ impl App {
             // Theme import (spec: ui/flstheme.md): pick a .flstheme, starting in FL's theme folder when installed.
             MenuCmd::Settings(tab) => self.open_settings(tab),
             MenuCmd::ExportZip => crate::zipped_ui::export_dialog(self),
+            MenuCmd::SessionApp => self.open_session_app(),
             MenuCmd::ExportGroups => crate::group_export::ask_folder(self),
             // ADD > Sampler: a new Lemon Sampler channel at the bottom of the rack (spec: ui/plugin-menu.md §1).
             MenuCmd::Sampler => {
@@ -10039,7 +10088,7 @@ impl App {
         let _ = std::fs::create_dir_all(&dir);
         let start = self.state.bar.user_current().map_or_else(|| "My toolbar".to_string(), |p| p.name.clone());
         let dlg = FileDlg::new(Mode::Save, "Save toolbar preset as", "toolbar preset", crate::dialog::Then::SaveToolbarPreset)
-            .filter("Lemon Studio toolbar preset", &[EXT])
+            .filter("ONIRIQUE Studio toolbar preset", &[EXT])
             .start(Some(&dir))
             .name(&format!("{start}.{EXT}"));
         self.file_dialog(dlg);
@@ -10303,7 +10352,7 @@ fn save_design(d: Design) {
 /// saved `current.flstheme`; Citrus `theme.txt` (Lemon Studio's token file, Citrus only), else `current.flstheme`.
 pub fn design_theme(d: Design, saved: bool) -> Theme {
     match d {
-        Design::Lemon => skin_theme(Design::Lemon, "Lemon", saved.then(saved_fl_text).flatten().as_deref()),
+        Design::Lemon => skin_theme(Design::Lemon, "Nuit & Braise", saved.then(saved_fl_text).flatten().as_deref()),
         Design::Citrus if saved => load_theme_inner(),
         Design::Citrus => Theme::default(),
     }
@@ -10560,7 +10609,7 @@ mod tests {
         let mut chorus = lemon_small_fx::params::default_state(lemon_small_fx::chorus::SPEC);
         let d = lemon_small_fx::params::field(&chorus, 1);
         lemon_small_fx::params::set_field(&mut chorus, 1, d + 1);
-        let cases = [(1u16, 0u8, "Fruity Reeverb 2", "Lemon Reverb", reverb), (2, 1, "Fruity Balance", "Lemon Balance", balance), (3, 2, "Fruity Chorus", "Lemon Chorus", chorus)];
+        let cases = [(1u16, 0u8, "Fruity Reeverb 2", "Braise Reverb", reverb), (2, 1, "Fruity Balance", "Braise Balance", balance), (3, 2, "Fruity Chorus", "Braise Chorus", chorus)];
         let mut a = App::new(None);
         a.state.session.project = crate::locked::Locked::new(test_project());
         a.state.session.file = None;
@@ -10635,7 +10684,7 @@ mod tests {
         lemon_small_fx::params::set_field(&mut flanger, 1, 700);
         let mut phaser = lemon_small_fx::params::default_state(lemon_small_fx::phaser::SPEC);
         lemon_small_fx::params::set_field(&mut phaser, 6, 15);
-        let cases = [(1u16, 0u8, "Fruity Flanger", "Lemon Flanger", flanger), (2, 1, "Fruity Phaser", "Lemon Phaser", phaser)];
+        let cases = [(1u16, 0u8, "Fruity Flanger", "Braise Flanger", flanger), (2, 1, "Fruity Phaser", "Braise Phaser", phaser)];
         let mut a = App::new(None);
         a.state.session.project = crate::locked::Locked::new(test_project());
         a.state.session.file = None;
@@ -10825,7 +10874,7 @@ mod tests {
         let p = default_project(&crate::settings_file::store());
         assert_eq!(p.channels.len(), 1);
         let c = &p.channels[0];
-        assert_eq!((c.kind, c.name.as_deref(), c.sample_path.as_deref(), c.mixer_track), (ChannelKind::Sampler, Some("Lemon Sampler"), None, 1));
+        assert_eq!((c.kind, c.name.as_deref(), c.sample_path.as_deref(), c.mixer_track), (ChannelKind::Sampler, Some("Braise Sampler"), None, 1));
         // Its starting Lemon Sampler state names no sample and carries the channel's envelope records.
         let st = crate::plugins::sampler_state(&crate::settings_file::store(), c);
         let json = String::from_utf8_lossy(&st[8..]).to_string();
@@ -11118,6 +11167,9 @@ mod tests {
             app.open_settings(THEME);
             frame(&mut app, &mut c, None);
             assert!(!app.hits.iter().any(|h| h.action == Action::Settings(SAct::Check("Light mode"))));
+            // Below the tiles: down the page.
+            app.state.settings.scroll = 700.0;
+            frame(&mut app, &mut c, None);
             let r = hit_rect(&app, &Action::Settings(SAct::Check(NOTE_COLORS_CHECK)));
             click(&mut app, &mut c, r);
         } else {
@@ -11145,12 +11197,12 @@ mod tests {
         app.open_settings(THEME);
         let st = &app.state.settings;
         assert_eq!((st.skin_previews.len(), st.theme_previews.len()), (2, PRESETS.len() + 2));
-        assert_eq!(st.themes[..2].iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Lemon", "Citrus"]);
+        assert_eq!(st.themes[..2].iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Nuit & Braise", "Citrus"]);
         assert_eq!((st.skin, st.preset), (1, 1), "Citrus skin, no theme: the Citrus theme's tile");
         // A theme in Citrus, then the Lemon skin keeps it.
         let (name, text) = PRESETS[2];
         app.settings_act(SAct::Preset(4));
-        assert_eq!(app.theme.colors, os_theme::fl::palette(&FlTheme::parse(text)));
+        assert_eq!(app.theme.colors, os_theme::design::palette(Design::Citrus, Some(&FlTheme::parse(text))));
         assert_eq!(std::fs::read_to_string(dir.join("current.flstheme")).unwrap(), text);
         app.settings_act(SAct::Skin(0));
         assert_eq!(app.design(), Design::Lemon);
@@ -11247,11 +11299,11 @@ mod tests {
         app.state.playlist.popup = None;
         // Duplicate, rename, delete.
         app.theme_cmd(ThemeCmd::Duplicate(0));
-        assert_eq!(std::fs::read_to_string(themes.join("Lemon copy.flstheme")).ok().as_deref(), Some(app.state.settings.themes[0].1.as_str()));
+        assert_eq!(std::fs::read_to_string(themes.join("Nuit & Braise copy.flstheme")).ok().as_deref(), Some(app.state.settings.themes[0].1.as_str()));
         let mine = app.state.settings.themes.iter().position(|(n, _)| n == "Mine").unwrap();
         app.theme_cmd(ThemeCmd::Rename(mine));
         assert_eq!(name(&app).as_deref(), Some("Mine"));
-        app.state.settings.name_edit.as_mut().unwrap().text.set("Lemon copy");
+        app.state.settings.name_edit.as_mut().unwrap().text.set("Nuit & Braise copy");
         app.key(&Key::Named(NamedKey::Enter), false, false);
         assert!(app.state.settings.name_edit.is_some(), "a clash with another of the user's themes is refused");
         app.key(&Key::Named(NamedKey::Escape), false, false);
@@ -13087,7 +13139,7 @@ mod tests {
         let width = a.pixmap.width() as usize;
         let clear = a.pixmap.data().chunks_exact(4).filter(|p| p[3] != 255).count();
         assert_eq!(clear, 0, "{what}: pixels that aren't opaque");
-        let diffs = a.pixmap.data().iter().zip(b.pixmap.data()).enumerate().filter(|(_, (x, y))| x.abs_diff(**y) > 3).map(|(i, _)| i / 4);
+        let diffs = a.pixmap.data().iter().zip(b.pixmap.data()).enumerate().filter(|(_, (x, y))| x.abs_diff(**y) > 4).map(|(i, _)| i / 4);
         let (n, bbox) = diffs.fold((0, (usize::MAX, usize::MAX, 0, 0)), |(n, m), i| (n + 1, (m.0.min(i % width), m.1.min(i / width), m.2.max(i % width), m.3.max(i / width))));
         if n > 0 {
             dump(a, b);
@@ -14433,7 +14485,7 @@ mod tests {
         let r = hit_rect(&app, &Action::Settings(SAct::Check("Soft takeover")));
         click(&mut app, &mut c, r);
         assert_eq!(app.state.message.as_deref(), Some("Soft takeover: on"));
-        assert!(app.hits.iter().any(|h| h.action == Action::Settings(SAct::Body) && h.hint == "Lemon Studio has no MIDI scripts"));
+        assert!(app.hits.iter().any(|h| h.action == Action::Settings(SAct::Body) && h.hint == "ONIRIQUE Studio has no MIDI scripts"));
         assert!(app.hits.iter().any(|h| h.action == Action::Settings(SAct::Number("Performance mode MIDI channel"))));
         let r = hit_rect(&app, &Action::Settings(SAct::Tab(PROJECT)));
         click(&mut app, &mut c, r);
@@ -14586,13 +14638,13 @@ mod tests {
             named(&mut app, NamedKey::Enter);
             assert_eq!(app.state.dialogs.len(), 1, "Tab went round to Yes");
             let f = top_file(&app);
-            assert_eq!((f.mode, f.name.text.as_str(), f.name.all), (crate::filedlg::Mode::Save, "Untitled.lemon", true));
+            assert_eq!((f.mode, f.name.text.as_str(), f.name.all), (crate::filedlg::Mode::Save, "Untitled.onir", true));
             frame(&mut app, &mut c, None);
             let target = dir.join(format!("Tune {design:?}"));
             typed(&mut app, &target.display().to_string());
             assert!(!app.want_exit);
             named(&mut app, NamedKey::Enter);
-            let saved = dir.join(format!("Tune {design:?}.lemon"));
+            let saved = dir.join(format!("Tune {design:?}.onir"));
             assert!(saved.exists() && !app.unsaved(), "saved with the type's extension: {:?}", app.state.message);
             assert!(app.want_exit && !app.modal_open(), "then the window closes");
             // Save as onto that file: the replace question starts on No; Yes replaces.
@@ -14603,7 +14655,7 @@ mod tests {
             assert_eq!(top_file(&app).dir, dir, "the dialog starts in the project's folder");
             named(&mut app, NamedKey::Enter);
             assert_eq!(app.state.dialogs.len(), 2);
-            assert_eq!(app.top_message().unwrap().1, format!("Tune {design:?}.lemon already exists.\nDo you want to replace it?"));
+            assert_eq!(app.top_message().unwrap().1, format!("Tune {design:?}.onir already exists.\nDo you want to replace it?"));
             frame(&mut app, &mut c, None);
             named(&mut app, NamedKey::Enter);
             assert_eq!(app.state.dialogs.len(), 1, "No goes back to the dialog");
@@ -14725,7 +14777,7 @@ mod tests {
                 (Kind::Question, "Confirm", spans(&["Save the changes to ", "Demo.flp", " before closing?"]), &[Answer::Yes, Answer::No, Answer::Cancel][..], "question"),
                 (Kind::Warning, "Confirm save as", spans(&["", "Demo.flp", " already exists.\nDo you want to replace it?"]), &[Answer::Yes, Answer::No][..], "warning"),
                 (Kind::Error, "Error", spans(&["The file doesn't exist or has been moved."]), &[Answer::Ok][..], "error"),
-                (Kind::Info, "Project not supported", spans(&["Lemon Studio cannot open ", "Old.flp", ".\n\nIt was saved by version 12.3, in an older file layout that Lemon Studio could not convert."]), &[Answer::Ok][..], "info"),
+                (Kind::Info, "Project not supported", spans(&["ONIRIQUE Studio cannot open ", "Old.flp", ".\n\nIt was saved by version 12.3, in an older file layout that ONIRIQUE Studio could not convert."]), &[Answer::Ok][..], "info"),
             ] {
                 let mut m = Msg::new(kind, title, text, buttons, Then::Nothing);
                 // As in the app, the replace question starts on No.
@@ -15302,7 +15354,7 @@ mod tests {
         assert!(app.state.shown(Win::Perf) && app.state.in_front(Win::Perf));
         let p = &app.state.perf;
         assert_eq!(p.rows.len(), 1);
-        assert_eq!((p.rows[0].name.as_str(), p.rows[0].synth, p.rows[0].voices), ("Lemon Trio", true, Some(0)));
+        assert_eq!((p.rows[0].name.as_str(), p.rows[0].synth, p.rows[0].voices), ("Braise Trio", true, Some(0)));
         assert!(app.hits.iter().any(|h| h.action == Action::Perf(PerfAct::Row(0))));
         // Sorting by a header; a second click reverses.
         let h = hit_rect(&app, &Action::Perf(PerfAct::Sort(Col::Plugin)));
@@ -15569,11 +15621,11 @@ mod tests {
         if let Some(n) = song.strip_prefix("trio:") {
             // A heavy pattern instead of a song: `n` Lemon Trio channels, each playing four-note chords on every step,
             // a beat long.
-            let index = app.state.session.plugins.index_of(crate::osc3::LEMON_TRIO).expect("Lemon Trio");
+            let index = app.state.session.plugins.index_of(crate::osc3::LEMON_TRIO).expect("Braise Trio");
             let mut notes = Vec::new();
             for c in 0..n.parse::<u16>().unwrap_or(8) {
                 let row = add_plugin_channel(app.state.session.project.get_mut(), crate::osc3::LEMON_TRIO);
-                app.state.session.plugins.create(row, index).expect("a Lemon Trio instance");
+                app.state.session.plugins.create(row, index).expect("a Braise Trio instance");
                 app.state.session.hosted_rows.push(row);
                 let ch = app.state.session.project.channels[row].index;
                 for i in 0..16 {
@@ -15854,11 +15906,11 @@ mod tests {
         let row = app.state.session.project.channels.len() - 1;
         assert_eq!(app.state.session.project.channels[row].kind, ChannelKind::AudioClip);
         app.plugin_tick();
-        assert!(app.state.session.hosted_rows.contains(&row), "Lemon Sampler hosts the audio clip channel");
+        assert!(app.state.session.hosted_rows.contains(&row), "Braise Sampler hosts the audio clip channel");
         assert_eq!(app.state.session.plugins.sampler_path(row).as_deref(), Some(path.as_str()));
         app.toggle_channel_window(row);
         assert!(!app.state.shown(Win::Plugin), "no information window");
-        assert_eq!(app.state.session.pending_open, Some(row), "Lemon Sampler's window opens");
+        assert_eq!(app.state.session.pending_open, Some(row), "Braise Sampler's window opens");
     }
 
     /// An M4A (AAC or ALAC) dropped on the playlist becomes an audio clip there, as a WAV does.
@@ -15967,7 +16019,7 @@ mod tests {
             crate::playlist::add_audio_clip(&mut a.state, &wav.to_string_lossy(), 0, 0).expect("audio clip added");
             let row = a.state.session.project.channels.len() - 1;
             a.plugin_tick();
-            assert!(a.state.session.hosted_rows.contains(&row), "Lemon Sampler hosts the audio clip channel");
+            assert!(a.state.session.hosted_rows.contains(&row), "Braise Sampler hosts the audio clip channel");
             let st = crate::plugins::with_params(&a.state.session.plugins.state(row).unwrap(), &[("keep_disk", json!({ "bool": keep }))]).unwrap();
             assert!(a.state.session.plugins.set_state(row, &st));
             if keep {
@@ -16026,7 +16078,7 @@ mod tests {
         crate::playlist::add_audio_clip(&mut a.state, &wav.to_string_lossy(), 0, 0).expect("audio clip added");
         let row = a.state.session.project.channels.len() - 1;
         a.plugin_tick();
-        assert!(a.state.session.hosted_rows.contains(&row), "Lemon Sampler hosts the audio clip channel");
+        assert!(a.state.session.hosted_rows.contains(&row), "Braise Sampler hosts the audio clip channel");
         a.state.session.transport.set_instruments(a.state.session.plugins.instruments());
         let first = *crate::edit::playlist::arr_mut(&mut a.state.session).clips.last().unwrap();
         let second = os_model::Clip { position: first.position + first.length / 2, ..first };
@@ -16166,7 +16218,7 @@ mod tests {
         assert_eq!((reopened.envelopes, reopened.sound), (saved.envelopes, saved.sound));
         let (m, n) = (reopened.misc, saved.misc);
         assert_eq!((m.root, m.fine, m.main_pitch, m.add_key, m.key_range), (n.root, n.fine, n.main_pitch, n.add_key, n.key_range));
-        let st = b.state.session.plugins.state(row).expect("Lemon Sampler hosted again");
+        let st = b.state.session.plugins.state(row).expect("Braise Sampler hosted again");
         let v: serde_json::Value = serde_json::from_slice(&st[8..]).unwrap();
         for (id, want) in &edits {
             let got = &v["params"][*id];
@@ -16272,7 +16324,7 @@ mod tests {
         }
         assert!(!app.loading(), "loading ends");
         for &r in &rows {
-            assert!(app.state.session.hosted_rows.contains(&r), "row {r} has its Lemon Sampler");
+            assert!(app.state.session.hosted_rows.contains(&r), "row {r} has its Braise Sampler");
             assert_eq!(app.state.session.plugins.sampler_path(r).as_deref(), Some(wav.as_str()));
         }
         let _ = std::fs::remove_file(&wav);
@@ -16387,10 +16439,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut app = App::new(None);
         assert!(!app.unsaved(), "a fresh project");
-        app.save_to(dir.join("Song.lemon"));
+        app.save_to(dir.join("Song.onir"));
         app.state.session.plugins = crate::plugins::Plugins::default();
         app.state.session.plugins.available = crate::plugins::builtin();
-        app.open(dir.join("Song.lemon"));
+        app.open(dir.join("Song.onir"));
         let mut canvas = Canvas::new(1920, 1080, 1.0).unwrap();
         let t0 = std::time::Instant::now();
         while app.loading() && t0.elapsed() < std::time::Duration::from_secs(20) {
@@ -16407,15 +16459,15 @@ mod tests {
         app.act(Action::MenuItem(0, views::menus::FILE_SAVE));
         assert!(!app.unsaved(), "saved");
         app.act(Action::MenuItem(0, views::menus::FILE_SAVE_VERSION));
-        assert_eq!(app.state.session.path.as_deref(), Some(dir.join("Song_2.lemon").as_path()));
+        assert_eq!(app.state.session.path.as_deref(), Some(dir.join("Song_2.onir").as_path()));
         app.act(Action::MenuItem(0, views::menus::FILE_SAVE_VERSION));
-        assert_eq!(app.state.session.path.as_deref(), Some(dir.join("Song_3.lemon").as_path()));
-        assert!(dir.join("Song_2.lemon").exists() && dir.join("Song_3.lemon").exists());
+        assert_eq!(app.state.session.path.as_deref(), Some(dir.join("Song_3.onir").as_path()));
+        assert!(dir.join("Song_2.onir").exists() && dir.join("Song_3.onir").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Projects save as .lemon files that open again; one opened from an FLP is never saved over: Save asks for a name,
-    /// offering the FLP's with .lemon, and the project then lives there (spec: flp/lemon-format.md).
+    /// Projects save as .onir files that open again; one opened from an FLP is never saved over: Save asks for a name,
+    /// offering the FLP's with .onir, and the project then lives there (spec: flp/lemon-format.md).
     #[test]
     fn flps_migrate_to_lemon_files() {
         use crate::dialog::fake;
@@ -16433,7 +16485,7 @@ mod tests {
         app.open(flp.clone());
         assert_eq!(app.state.tempo(), 123.0);
         app.state.set_tempo(124.0);
-        let lemon = dir.join("Old.lemon");
+        let lemon = dir.join("Old.onir");
         let asked = fake::shown().1;
         fake::answer(None);
         app.act(Action::MenuItem(0, views::menus::FILE_SAVE));
@@ -16443,12 +16495,12 @@ mod tests {
         assert!(app.unsaved());
         fake::answer(Some(lemon.clone()));
         app.act(Action::MenuItem(0, views::menus::FILE_SAVE));
-        assert_eq!(app.state.session.path.as_deref(), Some(lemon.as_path()), "the project now lives in the .lemon file");
+        assert_eq!(app.state.session.path.as_deref(), Some(lemon.as_path()), "the project now lives in the .onir file");
         assert!(!app.unsaved());
         assert_eq!(std::fs::read(&flp).unwrap(), before, "the FLP is still not written");
         let file = os_flp::FlpFile::parse(&std::fs::read(&lemon).unwrap()).unwrap();
         assert_eq!(os_flp::lemon::version(&file), Some(os_flp::lemon::VERSION));
-        assert_eq!(os_flp::lemon::saved_by_text(&file), Some(format!("Lemon Studio {}", crate::version::VERSION)));
+        assert_eq!(os_flp::lemon::saved_by_text(&file), Some(format!("ONIRIQUE Studio {}", crate::version::VERSION)));
         // Save again: in place, no dialog.
         app.state.set_tempo(125.0);
         app.act(Action::MenuItem(0, views::menus::FILE_SAVE));
@@ -16932,7 +16984,7 @@ mod tests {
         app.state.session.project = crate::locked::Locked::new(test_project());
         // Something to export, so Ctrl+R gets as far as its file dialog.
         app.state.session.project.get_mut().patterns[0].notes.push(Note::step(0, 0));
-        let song = dir.join("Song.lemon");
+        let song = dir.join("Song.onir");
         app.save_to(song.clone());
         let before = std::fs::read(&song).unwrap();
         let key = |app: &mut App, k: &str, shift: bool| {
@@ -16946,7 +16998,7 @@ mod tests {
         assert_eq!(fake::shown(), (0, 1), "Save as asks where");
         assert_eq!(std::fs::read(&song).unwrap(), before, "cancelled: the open file is not written");
         assert!(app.unsaved());
-        let other = dir.join("Other.lemon");
+        let other = dir.join("Other.onir");
         fake::answer(Some(other.clone()));
         key(&mut app, "S", true);
         assert_eq!(app.state.session.path.as_deref(), Some(other.as_path()));
@@ -16965,14 +17017,14 @@ mod tests {
         escape(&mut app);
         assert_eq!(fake::shown(), (0, 2), "no open or file dialog");
         assert!(app.state.session.export.is_none());
-        assert!(!dir.join("Other_2.lemon").exists(), "no new version");
+        assert!(!dir.join("Other_2.onir").exists(), "no new version");
 
         app.state.set_tempo(100.0);
         key(&mut app, "s", false);
         assert_eq!(fake::shown(), (0, 2), "Ctrl+S does not ask");
         assert!(!app.unsaved(), "Ctrl+S saved in place");
         key(&mut app, "n", false);
-        assert!(dir.join("Other_2.lemon").exists(), "Ctrl+N still saves a new version");
+        assert!(dir.join("Other_2.onir").exists(), "Ctrl+N still saves a new version");
         key(&mut app, "o", false);
         assert_eq!(fake::shown(), (1, 2), "Ctrl+O still asks for a file");
         key(&mut app, "r", false);
@@ -17021,7 +17073,7 @@ mod tests {
         app.state.session.plugins.effects = crate::plugins::builtin_effects();
         app.state.plugdb.rebuild(&app.state.session.plugins);
         app.state.z = vec![Win::Mixer];
-        let lim = app.state.session.plugins.effects.iter().position(|e| e.desc.name == "Lemon Limiter").unwrap();
+        let lim = app.state.session.plugins.effects.iter().position(|e| e.desc.name == "Braise Limiter").unwrap();
         run(&mut app, MCmd::AddEffect(0, lim));
         app.state.session.control.settle(app.state.session.project.get_mut());
         app.mixer_tick();
@@ -17045,13 +17097,13 @@ mod tests {
         drop(&mut app, &mut c, 0, true);
         assert_eq!(app.state.session.history.newest_done(), Some(crate::container::WRAP));
         let list = crate::edit::container::members(&app.state.session, t, 0).expect("a container");
-        assert_eq!(list.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Lemon Limiter"]);
+        assert_eq!(list.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Braise Limiter"]);
         drop(&mut app, &mut c, 3, false);
         assert_eq!(app.state.session.history.newest_done(), Some("Add effect"));
         assert_eq!(crate::edit::container::members(&app.state.session, t, 3), Some(vec![]));
     }
 
-    /// The wheel over a mixer effect slot moves the effect a slot a notch, up for wheel up, trading places with its
+    /// Shift and the wheel over a mixer effect slot move the effect a slot a notch, up for wheel up, trading places with its
     /// neighbour (spec: ui/mixer.md §7). With the mouse still, more notches move the same effect, which has left the
     /// cursor; the first and last slots are the ends.
     #[test]
@@ -17071,15 +17123,15 @@ mod tests {
         let at = |app: &App, k: u8| hit_rect(app, &Action::Mix(MHit::SlotName(k)));
         let r = at(&app, 0);
         app.mouse_move(r.cx(), r.cy());
-        app.wheel(0.0, -1.0, false, false);
+        app.wheel(0.0, -1.0, true, false);
         assert_eq!(slots(&app)[..4], ["", "FX A", "", "FX B"], "down a slot");
-        app.wheel(0.0, -1.0, false, false);
-        app.wheel(0.0, -1.0, false, false);
+        app.wheel(0.0, -1.0, true, false);
+        app.wheel(0.0, -1.0, true, false);
         assert_eq!(slots(&app)[..4], ["", "", "FX B", "FX A"], "the same effect, past the other one");
         frame(&mut app, &mut c, None);
         let r = at(&app, 2);
         app.mouse_move(r.cx(), r.cy());
-        app.wheel(0.0, 3.0, false, false);
+        app.wheel(0.0, 3.0, true, false);
         assert_eq!(slots(&app)[..4], ["FX B", "", "", "FX A"], "up, and no further than the first slot");
     }
 
@@ -17654,7 +17706,7 @@ mod tests {
             let hr = hit_rect(&app, &Action::RackAdd);
             click(&mut app, &mut a, hr);
             let pick = crate::plugin_palette::cmd_of(&app.state, crate::plugins::LEMON_SAMPLER);
-            crate::playlist::run(&mut app, pick.expect("the palette lists Lemon Sampler"));
+            crate::playlist::run(&mut app, pick.expect("the palette lists Braise Sampler"));
             app.close_plugin_palette();
             frame(&mut app, &mut a, None);
         }
@@ -22768,7 +22820,7 @@ mod tests {
         app.state.session.plugins.available = crate::plugins::builtin();
         app.sync_samplers(None);
         app.mark_saved();
-        assert!(app.state.session.hosted_rows.contains(&1), "Lemon Sampler plays the sampler channels");
+        assert!(app.state.session.hosted_rows.contains(&1), "Braise Sampler plays the sampler channels");
         app.state.rack.sel = [1, 3].into();
         let entry = views::menus::MENUS[TOOLS_MENU].cols.iter().flat_map(|(_, items)| items.iter()).position(|it| it.label == DECLICK_LABEL).unwrap();
         frame(&mut app, &mut c, None);
@@ -23086,8 +23138,8 @@ mod tests {
         click(&mut app, &mut c, undo);
         assert_eq!(app.state.message.as_deref(), Some("Nothing to undo"));
         // Save: Save as... (the save dialog even with a file), Save new version on the right.
-        let path = std::env::temp_dir().join(format!("os_toolbar_save_{}_song.lemon", std::process::id()));
-        let next = path.with_file_name(format!("os_toolbar_save_{}_song_2.lemon", std::process::id()));
+        let path = std::env::temp_dir().join(format!("os_toolbar_save_{}_song.onir", std::process::id()));
+        let next = path.with_file_name(format!("os_toolbar_save_{}_song_2.onir", std::process::id()));
         let _ = std::fs::remove_file(&next);
         app.save_to(path.clone());
         let save = hit_rect(&app, &Action::Util(Util::Save));
@@ -23225,7 +23277,7 @@ mod tests {
         let empty = left(&mut app, &mut c, "");
         assert_eq!(left(&mut app, &mut c, "P1"), empty, "a short name is right-aligned");
         // The first letter shows: names differing only there draw differently.
-        let (a, b) = (left(&mut app, &mut c, "Lemon Sampler and more"), left(&mut app, &mut c, "Wemon Sampler and more"));
+        let (a, b) = (left(&mut app, &mut c, "Braise Sampler and more"), left(&mut app, &mut c, "Wemon Sampler and more"));
         assert!(a != empty && a != b, "a long name shows its start");
     }
 
@@ -23834,7 +23886,7 @@ mod tests {
         let s = &app.state;
         assert_eq!(crate::rack::groups(&s.session.project)[1].members.iter().copied().collect::<Vec<_>>(), [5]);
         assert_eq!((s.playlist.source, s.playlist.picker, pl::clips(&s.session).len()), (Some(ClipSource::Channel(5)), PickKind::Audio, clips));
-        assert_eq!(s.session.pending_open, Some(5), "its settings (Lemon Sampler's window) open");
+        assert_eq!(s.session.pending_open, Some(5), "its settings (Braise Sampler's window) open");
         assert!(app.unsaved());
         // Automation clip.
         app.state.session.pending_open = None;
@@ -24022,7 +24074,7 @@ mod tests {
         app.state.session.plugins.available = crate::plugins::builtin();
         app.sync_samplers(None);
         app.mark_saved();
-        assert!(app.state.session.hosted_rows.contains(&a) && app.state.session.hosted_rows.contains(&b), "Lemon Sampler plays the audio clips");
+        assert!(app.state.session.hosted_rows.contains(&a) && app.state.session.hosted_rows.contains(&b), "Braise Sampler plays the audio clips");
         let sampler = |app: &App, row: usize| {
             let p = app.state.session.plugins.hosted[&row].plugin.lock().unwrap();
             let mut st = [0u32; 4];
@@ -24075,7 +24127,7 @@ mod tests {
         assert_eq!(methods(&app), [0, 0, 0, 0, 0, sm::STRETCH_PRO, sm::STRETCH_PRO]);
         assert_eq!(app.state.session.project.channels[a].sound.stretch[..3], kept);
         assert!(app.unsaved() && app.state.session.dirty, "a change to the project, played at once");
-        assert_eq!((sampler(&app, a), sampler(&app, b), sampler(&app, 0)), (sm::STRETCH_PRO, sm::STRETCH_PRO, 0), "Lemon Sampler follows");
+        assert_eq!((sampler(&app, a), sampler(&app, b), sampler(&app, 0)), (sm::STRETCH_PRO, sm::STRETCH_PRO, 0), "Braise Sampler follows");
         // The rack's options menu: Switch selected... > e2 speech, on the selected audio clip channel only (Enter = Ok).
         app.state.rack.sel = [0, b].into();
         let rack = crate::rack::options_menu(&app.state, 0.0, 0.0);

@@ -4,7 +4,7 @@
 
 //! Audio clips' own pitch, pan and reverse (Clip Properties, spec: ui/playlist-clip-properties.md). The Lemon Sampler
 //! of a channel with a reversed clip keeps a reversed copy of its sample, so the clip's voice can play backwards
-//! (Lemon Studio's design; spec: ui/audio-clip-pitch-reverse.md "How it plays"). A `.lemon` file keeps the settings
+//! (Lemon Studio's design; spec: ui/audio-clip-pitch-reverse.md "How it plays"). A `.onir` file keeps the settings
 //! in its own event ([`os_flp::lemon::CLIP_PROPS`]): where FL's clip record keeps them is not measured.
 
 use os_flp::{Event, Value, lemon};
@@ -52,12 +52,12 @@ pub fn read(project: &mut Project, d: &[u8]) {
     }
 }
 
-/// Whether a clip of `project` has its own pitch, pan or reverse (the `.lemon` file's feature [`FEATURE`]).
+/// Whether a clip of `project` has its own pitch, pan or reverse (the `.onir` file's feature [`FEATURE`]).
 pub fn used(project: &Project) -> bool {
     project.arrangements.iter().flat_map(|a| a.clips.iter()).any(|c| c.props != ClipProps::default())
 }
 
-/// The feature name a `.lemon` file gives the clips' own settings (`lemon_state::FEATURES`).
+/// The feature name a `.onir` file gives the clips' own settings (`lemon_state::FEATURES`).
 pub const FEATURE: &str = "Audio clip pitch, pan and reverse";
 
 /// The rack rows (channel indexes into `project.channels`) whose clips, in any arrangement, include a reversed one.

@@ -136,18 +136,22 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     let pick = Rect::new(r.x, client.y, 160.0, client.h);
     ui.part(Seg::PlPicker, pick, |ui| picker(ui, s, pick));
 
-    // Track-header strip: add button and the NOTE / CHAN / PAT filters.
+    // Over the track headers: the LEVELER (`crate::leveler_ui`).
     let strip = Rect::new(r.x + 162.0, client.y + 1.0, 108.0, 38.0);
-    if super::lemon(ui) {
-        ui.c.fill_rrect(strip, lk::r_btn(t), t.track_header);
+    let (label, lit) = crate::leveler_ui::label(s);
+    let hov = ui.hit(strip, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word");
+    let accent = t.h(0xf3b234);
+    let face = if lit { t.track_header.mix(accent, 0.3) } else if hov { t.track_header.shade(0.08) } else { t.track_header };
+    ui.c.fill_rrect(strip, if super::lemon(ui) { lk::r_btn(t) } else { 3.0 }, face);
+    let ink = if lit || hov { t.tx(0xffffff) } else { t.text };
+    if label == "LEVELER" {
+        // Words of uneven height, brought to one line.
+        for (i, h) in [5.0, 11.0, 7.0, 13.0].into_iter().enumerate() {
+            ui.c.fill_rrect(Rect::new(strip.x + 11.0 + 5.0 * i as f32, strip.cy() - h / 2.0, 3.0, h), 1.5, if hov { ink } else { accent });
+        }
+        ui.c.text_mid(Font::new(13).bold(), strip.x + 38.0, strip.cy(), ink, &label);
     } else {
-        ui.c.fill_rect_gradient(strip, t.track_header.shade(0.05), t.track_header.shade(-0.03), 0.0);
-    }
-    icons::draw(ui.c, Icon::Plus, Rect::new(strip.x + 6.0, client.y + 20.0, 16.0, 16.0), t.glyph);
-    for (i, (icon, label)) in [(Icon::Wave, "NOTE"), (Icon::Slide, "CHAN"), (Icon::PianoRoll, "PAT")].into_iter().enumerate() {
-        let cx = strip.x + 45.0 + 26.0 * i as f32;
-        icons::draw(ui.c, icon, Rect::new(cx - 8.0, client.y + 3.0, 16.0, 16.0), if i == 2 { t.glyph } else { t.text_faint });
-        ui.c.text_center(Font::condensed(8, 4).bold(), Rect::new(cx - 14.0, client.y + 25.0, 28.0, 10.0), if i == 2 { t.glyph } else { t.text_faint }, label);
+        ui.c.text_center(Font::new(13).bold(), strip, ink, &label);
     }
 
     // Arrangement geometry.
@@ -997,6 +1001,7 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
             _ => (cc(t, CLIP_BORDER), cc(t, TITLE_TOP), cc(t, TITLE_TOP), cc(t, TITLE_BOTTOM), cc(t, TITLE_TEXT), body),
         }
     };
+    let text = if tint.is_some() { crate::theme_library::ink(text, top) } else { text };
     // Outline (rounded at the top only); a clip a few pixels wide keeps its colours to its edges.
     let outline = dim(t.s(0x03090d));
     let narrow = r.w < 8.0;
@@ -1533,6 +1538,15 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
         let left = if lead { hr.x + k } else { hr.x };
         ui.c.fill_rect(Rect::new(left, hr.bottom() - k, hr.right() - left, k), bottom);
     }
+    // Picked for the leveler: ringed, over whatever colour the track has.
+    let picked = s.playlist.leveler.as_ref().is_some_and(|t| t.contains(&row));
+    if picked {
+        let accent = t.h(0xf3b234);
+        ui.c.fill_rect(Rect::new(hr.x, hr.y, 3.0, hr.h), accent);
+        ui.c.fill_rect(Rect::new(hr.x, hr.y, hr.w, 2.0), accent);
+        ui.c.fill_rect(Rect::new(hr.x, hr.bottom() - 2.0, hr.w, 2.0), accent);
+        ui.c.fill_rect(Rect::new(hr.right() - 2.0, hr.y, 2.0, hr.h), accent);
+    }
     ui.hit_in(heads, hr, Action::PlHeader(row), "Track (double-click: rename, right-click: menu, Shift+wheel: move)");
     if strip {
         return;
@@ -1551,6 +1565,7 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     };
     let text = if colored.is_some() || badge.is_some() { ui.t.tx(0xdce8f0) } else { t.text_faint };
     let text = if on { text } else { text.shade(-0.35) };
+    let text = if colored.is_some() { crate::theme_library::ink(text, base) } else { text };
     let editing = matches!(s.playlist.edit.as_ref().map(|e| e.target), Some(pl::EditTarget::TrackName(r)) if r == row);
     let mut name_x = hr.x + 2.0;
     if let Some((letter, hint)) = badge {

@@ -332,6 +332,12 @@ pub fn zoom_about(s: &mut State, factor: f32, x: f32) {
     s.events.scroll = (at - back).max(0.0);
 }
 
+/// Zooms to `px` pixels a beat about the graph's middle.
+pub fn zoom_to(s: &mut State, px: f32) -> bool {
+    zoom(s, px / s.events.px_per_beat);
+    true
+}
+
 /// The Zoom tool's and the menu's zoom step.
 pub const ZOOM_STEP: f32 = 1.5;
 

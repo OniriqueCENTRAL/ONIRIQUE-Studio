@@ -519,6 +519,8 @@ pub struct Plugin {
     from_processor: Vec<(u32, f64)>,
     /// Host / editor edits have waited for a `process` call since then (a flush is due without a stream).
     pending_since: Option<Instant>,
+    /// A state was loaded with `steady` at this count: `idle` lets the plug-in settle on it.
+    settle: Option<i64>,
     /// (id, step count) of each parameter in list order: the position is the automation index. A parameter whose
     /// info could not be read keeps its place with id `u32::MAX` (VST 3's "no parameter").
     param_ids: Vec<(u32, i32)>,
@@ -632,6 +634,7 @@ impl Plugin {
                 fx_in: (Vec::new(), Vec::new()),
                 from_processor: Vec::with_capacity(256),
                 pending_since: None,
+                settle: None,
                 param_ids: Vec::new(),
                 known_ids: Vec::new(),
                 midi_map: Vec::new(),
@@ -841,6 +844,9 @@ impl Plugin {
                 return false;
             }
             self.latency = self.processor.get_latency_samples();
+            // Read just now: a plug-in that asks for it at every activation (Pulsar 8200, Pulsar 1178) would otherwise
+            // be restarted without end.
+            self.shared.restart.fetch_and(!LATENCY_CHANGED, Ordering::AcqRel);
             self.tail = self.processor.get_tail_samples();
         }
         self.rate = rate;
@@ -928,6 +934,23 @@ impl Plugin {
                     self.pending_since = None;
                 }
                 _ => {}
+            }
+        }
+        // Some plug-ins take a state, and only then tell the latency it gives, once audio runs through them (Auto-Tune
+        // Pro: 2670 samples before, 112 after). FL Studio runs its plug-ins all the time; here a block of silence does
+        // it, after the restarts the state asked for, unless the engine ran the plug-in meanwhile.
+        if self.settle.is_some() && self.rate != 0 {
+            if flags != 0 {
+                self.shared.attention.raise();
+            } else if self.settle.take() == Some(self.steady) {
+                let n = self.max_frames.min(256) as usize;
+                let mut b = [[0.0; 256]; 4];
+                let [l, r, il, ir] = &mut b;
+                self.process_chunk(&mut l[..n], &mut r[..n], Some((&mut il[..n], &mut ir[..n])), None);
+                if unsafe { self.processor.get_latency_samples() } != self.latency {
+                    self.shared.restart.fetch_or(LATENCY_CHANGED, Ordering::AcqRel);
+                    self.shared.attention.raise();
+                }
             }
         }
         // Edits still waiting for their flush: look again on the next tick.
@@ -1158,6 +1181,8 @@ impl Plugin {
                 self.shared.restart.fetch_or(LATENCY_CHANGED, Ordering::AcqRel);
             }
         }
+        self.settle = Some(self.steady);
+        self.shared.attention.raise();
         true
     }
 

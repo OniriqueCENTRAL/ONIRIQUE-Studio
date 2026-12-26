@@ -125,11 +125,12 @@ change only the fields they are given. Positions and lengths are ticks (`state.p
 | `load_channel_state` | `path`; `name` (optional) | the channel a saved channel state holds as the rack's last row; its plugin starts from the saved state. The result names its id |
 | `load_track_state` | `track`, `path`; `named` (optional) | the saved mixer track state in `path` onto the track, its old effects going; `named`: with its name and colour |
 | `move_effect` | `track`, `slot`, `to` | the effects in the two slots change places, with what is linked to them |
+| `set_slot_count` | `track`, `count` (10..64) | how many effect slots the track shows; not fewer than its effects need |
 | `reset_track` | `track` | back to a new track's settings, routed to the master; its effects stay |
 | `set_auto_bypass` | `on` | Auto-bypass when silent for every plugin: the slots', the plugin channels' and the containers' members' |
 | `set_send` | `from`, `to`, `level` (optional) | `level` 0..1 routes `from` to `to` (0 = sidechain only); none removes the route |
 | `set_eq` | `track`, `band` (0..2); `gain` (-1800..1800, 0.01 dB), `frequency`, `width` (0..65536) (optional) | The track's three-band equaliser, as stored |
-| `add_effect` | `track`, `plugin`, `slot` (optional) | Into slot 0..9, else the first empty one; `"Lemon Container"` puts an empty container there. Result: `slot` (the slot plugin's id) |
+| `add_effect` | `track`, `plugin`, `slot` (optional) | Into slot 0..63, else the first empty one; `"Lemon Container"` puts an empty container there. Result: `slot` (the slot plugin's id) |
 | `remove_effect` | `track`, `slot` | with the name and colour given to the slot |
 | `set_slot` | `track`, `slot`; `enabled`, `mix` (0..1), `name` (empty: the plugin's), `color` (`#rrggbb`, empty: none), `sidechain` (an input port, 0: none), `auto_bypass`, `threaded` (optional) | The sidechain input is for a plugin that has one |
 | `add_pattern` | `name`, `color`, `number` (optional) | Result: `pattern` |
@@ -288,7 +289,7 @@ call("apply", commands=[
 - Most changes reach a playing song by building its engine again, as edits in the interface do. Volume, pan and
   pitch, a channel's or mixer track's switch, a track's effects switch, a slot's switch and mix, and send levels reach
   it in place; parameter changes go straight to the plugin.
-- Ids are not saved in project files (`.flp`, or `.lemon`, an FLP with Lemon Studio's own state), so an opened
+- Ids are not saved in project files (`.flp`, or `.onir`, an FLP with Lemon Studio's own state), so an opened
   project gets new ones.
 - Some plugin states the interface stores are written outside commands: a container's members', FL Studio's native
   plugins' and 3x Osc's sample. `set_plugin_state` replaces a running plugin's whole state.

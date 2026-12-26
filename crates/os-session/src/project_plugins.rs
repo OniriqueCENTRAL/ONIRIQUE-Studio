@@ -253,6 +253,31 @@ pub fn set_channel_outputs(proj: &mut Project, plugins: &Plugins, row: usize, po
     true
 }
 
+/// The built-in plugins of `proj` by the names they have now: a project Lemon Studio saved holds its own
+/// (`plugins::OLD_NAMES`), plain or inside the wrapper.
+pub fn rename_builtins(proj: &mut Project) {
+    let now = |n: &str| crate::plugins::OLD_NAMES.iter().find(|(old, _)| *old == n).map(|(_, now)| now.to_string());
+    let renamed = |name: &mut String, state: Option<&mut Vec<u8>>| {
+        if let Some(n) = now(name) {
+            *name = n;
+        } else if let Some(state) = state.filter(|_| name == WRAPPER) {
+            let Some(mut r) = wrapper::decode(state) else { return };
+            let Some(n) = now(&r.name) else { return };
+            r.path = r.path.replace(&r.name, &n);
+            r.name = n;
+            *state = wrapper::encode(Some(state), &r);
+        }
+    };
+    for c in &mut proj.channels {
+        if let Some(p) = &mut c.plugin {
+            renamed(p, c.plugin_state.as_mut());
+        }
+    }
+    for s in proj.mixer.iter_mut().flat_map(|m| m.slots.iter_mut().flatten()) {
+        renamed(&mut s.name, Some(&mut s.state));
+    }
+}
+
 fn same_file(a: &std::path::Path, b: &str) -> bool {
     let b = b.rsplit(['\\', '/']).next().unwrap_or(b);
     a.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(b))
@@ -263,8 +288,11 @@ fn same_file(a: &std::path::Path, b: &str) -> bool {
 /// [`switched_format`]).
 pub fn find(list: &[Available], r: &PluginRef) -> Option<usize> {
     let format = Format::parse(&r.format);
-    let tests: [&dyn Fn(&Descriptor) -> bool; 4] = [
+    let other = wrapper::other_order(&r.id).filter(|_| format == Some(Format::Vst3));
+    let tests: [&dyn Fn(&Descriptor) -> bool; 5] = [
         &|d| !r.id.is_empty() && Some(d.format) == format && crate::plugins::same_uid(&d.id, &r.id),
+        // Lemon Studio wrote class ids in their string's order.
+        &|d| Some(d.format) == format && other.as_ref().is_some_and(|o| crate::plugins::same_uid(&d.id, o)),
         &|d| !r.path.is_empty() && same_file(&d.path, &r.path) && d.name == r.name,
         &|d| Some(d.format) == format && d.name == r.name,
         &|d| d.name == r.name,
@@ -669,6 +697,14 @@ mod tests {
         assert_eq!(find(&list, &r), Some(0), "same name, moved file");
         r.name = "Something else".into();
         assert_eq!(find(&list, &r), None);
+        // A VST3 plugin is found by its class id alone, in FL Studio's byte order or the string's.
+        let mut list = list;
+        (list[1].desc.format, list[1].desc.id) = (Format::Vst3, "ED57BD725C60467EA64DD2F400758B6F".into());
+        r.format = "vst3".into();
+        for id in ["ED57BD725C60467EA64DD2F400758B6F", "72BD57ED605C7E46A64DD2F400758B6F"] {
+            r.id = id.into();
+            assert_eq!(find(&list, &r), Some(1));
+        }
     }
 }
 

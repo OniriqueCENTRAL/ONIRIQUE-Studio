@@ -105,7 +105,7 @@ pub fn write_in(ses: &mut Session, target: &Path, before: os_model::Project, ext
     // Deleted, cloned and moved channels are written by `apply` (os-flp `restructure`); it edits a copy so a failed
     // save leaves the loaded file as it was.
     let mut lost = os_flp::project::unsaved_parts(&ses.project, &file);
-    // An FLP file has no place for an audio clip's own pitch, pan and reverse (a `.lemon` file's event 204 does).
+    // An FLP file has no place for an audio clip's own pitch, pan and reverse (a `.onir` file's event 204 does).
     if crate::project_files::is_flp(target) && crate::clip_reverse::used(&ses.project) {
         lost.push("audio clip pitch, pan and reverse");
     }
@@ -171,6 +171,7 @@ pub fn open_in(ses: &mut Session, file: os_flp::FlpFile, mut project: os_model::
     project.song_mode = Some(project.song_mode.unwrap_or(true));
     project.current_pattern = Some(project.current_pattern.unwrap_or(1).max(1));
     project.tempo = Some(project.tempo.unwrap_or(130.0));
+    crate::project_plugins::rename_builtins(&mut project);
     ses.project = crate::locked::Locked::new(project);
     // Opening in song mode sets the initial values, as FL 26 does (spec: flp/engine-events.md "Event 216"); the project
     // is opened with them, not changed.
@@ -235,7 +236,7 @@ pub fn host_tick(ses: &mut Session) {
     ses.touched = Default::default();
 }
 
-/// Saves the project to `target` without an interface (a client of `--serve`): what a `.lemon` file keeps of the
+/// Saves the project to `target` without an interface (a client of `--serve`): what a `.onir` file keeps of the
 /// interface's choices is what a new interface starts with (`lemon_state::Looks::none`), and the time spent is the
 /// project's. On success the project counts as saved. Returns the size written, or why not, and what was said.
 pub fn save(ses: &mut Session, target: &Path) -> (Result<u64, String>, String) {
@@ -261,7 +262,7 @@ pub fn mark_saved(ses: &mut Session, looks: &crate::lemon_state::Looks) {
 }
 
 /// Opens the project file at `path` without an interface (`--render`, `--serve`): read, made the session's with what a
-/// `.lemon` file keeps of the project, Patcher slots as containers, counted as saved, and loading. Returns what an
+/// `.onir` file keeps of the project, Patcher slots as containers, counted as saved, and loading. Returns what an
 /// interface would say, or why it could not open.
 pub fn open_headless(ses: &mut Session, path: &Path) -> Result<String, String> {
     let (file, project, _) = read(path).map_err(|(e, _)| format!("Could not open {}: {e}", path.display()))?;
@@ -338,7 +339,7 @@ pub fn unsaved(ses: &Session, looks: &crate::lemon_state::Looks) -> bool {
 
 /// The file just written holds the model's channels and mixer tracks in order: each one's file block is its position
 /// (os-flp `apply` follows moved channels and the effect slots of moved mixer tracks by these).
-/// Makes the file written to `target` a `.lemon` file (Lemon Studio's chunks around the FLP's, saved by this version,
+/// Makes the file written to `target` a `.onir` file (Lemon Studio's chunks around the FLP's, saved by this version,
 /// with `extra`: Lemon Studio's own state, `crate::lemon_state`), or a plain FLP for a target named `.flp`, which has no
 /// place for `extra` (spec: flp/lemon-format.md).
 pub fn lemon_or_flp(file: &mut os_flp::FlpFile, target: &std::path::Path, mut extra: Vec<os_flp::Event>) -> Result<(), String> {
@@ -346,7 +347,7 @@ pub fn lemon_or_flp(file: &mut os_flp::FlpFile, target: &std::path::Path, mut ex
         os_flp::lemon::to_flp(file);
         return Ok(());
     }
-    extra.insert(0, os_flp::lemon::saved_by(&format!("Lemon Studio {}", crate::version::VERSION)));
+    extra.insert(0, os_flp::lemon::saved_by(&format!("ONIRIQUE Studio {}", crate::version::VERSION)));
     os_flp::lemon::to_lemon(file, &extra).map_err(|e| e.to_string())
 }
 

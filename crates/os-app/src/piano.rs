@@ -691,6 +691,38 @@ pub fn shift(s: &mut State, idx: &[usize], dt: i64, dk: i32) -> bool {
     true
 }
 
+/// The zoom's limits, pixels a beat.
+pub const ZOOM: (f32, f32) = (6.0, 1600.0);
+
+/// Shift+O: the channel's notes on the off steps (every second 16th, which swing moves) selected.
+pub fn select_swung(s: &mut State) {
+    let Some(ch) = channel(s) else { return };
+    let step = u32::from(s.session.project.ppq / 4).max(1);
+    let odd = notes(&s.session).iter().enumerate().filter(|(_, n)| n.channel == ch && (n.position + step / 2) / step % 2 == 1).map(|(i, _)| i).collect();
+    s.piano.select(s.pattern(), ch, odd);
+}
+
+/// Ctrl+Insert, Ctrl+Delete: as much silence as the time selection put in at its start, or the selection taken out with
+/// this channel's notes in it, what follows moving along. Without a selection, a bar at the pattern's position.
+pub fn space(s: &mut State, insert: bool) {
+    let Some(ch) = channel(s) else { return };
+    let at = s.session.pat_pos;
+    let (a, b) = s.piano.range.filter(|r| r.1 > r.0).unwrap_or((at, at + s.session.project.bar_ticks()));
+    if !notes(&s.session).iter().any(|n| n.channel == ch && n.position + n.length > a) {
+        return;
+    }
+    snapshot_as(&mut s.session, if insert { "Piano roll insert space" } else { "Piano roll delete space" });
+    let all = &mut pattern_mut(&mut s.session).notes;
+    if insert {
+        all.iter_mut().filter(|n| n.channel == ch && n.position >= a).for_each(|n| n.position += b - a);
+    } else {
+        all.retain(|n| n.channel != ch || !(a..b).contains(&n.position));
+        all.iter_mut().filter(|n| n.channel == ch && n.position >= b).for_each(|n| n.position -= b - a);
+    }
+    s.piano.clear_selection();
+    finish_edit(s);
+}
+
 /// Cut this channel's notes that span `tick` in two (Slice tool, §9). Returns how many were cut.
 pub fn slice(s: &mut State, tick: u32) -> usize {
     let ch = channel(s);
@@ -1227,7 +1259,10 @@ mod tests {
         assert_eq!(a.state.piano.typed, vec![(4, 60)]);
         assert!(!a.typing_key(KeyCode::KeyP, true, true, false), "Ctrl+letter stays a shortcut");
         assert!(!a.typing_key(KeyCode::Space, true, false, false));
-        assert!(a.typing_key(KeyCode::NumpadAdd, true, false, false));
+        assert!(!a.typing_key(KeyCode::NumpadAdd, true, false, false), "+ is the next pattern, as in FL");
+        a.code = Some(KeyCode::Numpad5);
+        a.key(&crate::keys::Key::Character("5".into()), false, true);
+        a.code = None;
         assert!(a.typing_key(KeyCode::KeyC, true, false, false));
         assert_eq!(a.state.piano.typed, vec![(4, 60), (4, 64)], "octave up: C is E5");
         a.toggle_typing();

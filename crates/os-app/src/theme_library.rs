@@ -151,6 +151,11 @@ fn contrast(a: Color, b: Color) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// `text` as it is drawn on `face`, a colour the user chose: near black where it would not be read (a light track).
+pub fn ink(text: Color, face: Color) -> Color {
+    if contrast(text, face) < 2.2 && luminance(face) > 0.3 { Color::rgb(0x1c1718) } else { text }
+}
+
 /// How readable the palette's text is: the smallest contrast ratio between a text colour and the surface it is drawn on.
 pub fn readability(p: &Palette) -> f32 {
     text_pairs(p).iter().map(|(a, b)| contrast(*a, *b)).fold(21.0, f32::min)
@@ -232,7 +237,7 @@ impl App {
         let st = &self.state.settings;
         let tile = st.themes.get(st.preset).map(|(n, _)| n.clone());
         match (&self.state.fl_text, &self.state.theme_base) {
-            (None, _) => format!("{} (the skin's own colours)", self.design().name()),
+            (None, _) => format!("{} (the skin's own colours)", self.design().label()),
             (Some(t), Some(b)) if t == b => tile.unwrap_or_else(|| "the loaded theme".into()),
             _ => match tile {
                 Some(n) => format!("{n} (adjusted)"),
@@ -496,7 +501,7 @@ impl App {
         let st = &mut self.state.settings;
         st.themes = os_theme::Design::ALL
             .iter()
-            .map(|d| (d.name().to_string(), os_theme::design::skin_text(*d)))
+            .map(|d| (d.label().to_string(), os_theme::design::skin_text(*d)))
             .chain(os_theme::presets::PRESETS.iter().map(|(n, t)| (n.to_string(), t.to_string())))
             .collect();
         st.user_from = st.themes.len();
@@ -522,6 +527,15 @@ pub fn show_in_folder(path: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name stays readable on the colour the user gave the track.
+    #[test]
+    fn names_are_read_on_any_track_colour() {
+        for face in [0xffffff, 0xd2cfce, 0xffdd00, 0x00ffff, 0xf14beb, 0x7a1fb0, 0x202020, 0x808080] {
+            let face = Color::rgb(face);
+            assert!(contrast(ink(Color::rgb(0xdce8f0), face), face) >= 2.2, "{face:?}");
+        }
+    }
 
     #[test]
     fn names_are_cleaned_for_files() {

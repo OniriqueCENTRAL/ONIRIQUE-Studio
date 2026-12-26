@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use os_model::target::Target;
-use os_model::{ChannelKind, ClipSource, ControlPoint, Project, Stretching};
+use os_model::{ChannelKind, ClipSource, ControlPoint, Project, SLOTS, Stretching};
 
 use crate::clock::Clock;
 use os_dsp::glide::Glide;
@@ -812,10 +812,10 @@ struct MixTrack {
     /// Insert effects in slot order (applied before the fader).
     effects: Vec<FxSlot>,
     /// Slot switches and stored mix levels (0..12800) by slot, for hosted effects attached later.
-    slot_on: [bool; 10],
-    slot_mix: [i32; 10],
+    slot_on: [bool; SLOTS],
+    slot_mix: [i32; SLOTS],
     /// Auto-bypass when silent, by slot (`auto_bypass`), for hosted effects attached later.
-    slot_smart: [bool; 10],
+    slot_smart: [bool; SLOTS],
     /// Largest |sample| per side after the fader since the meters last read them.
     peak: [f32; 2],
     /// The fader matrix's target gains `[[L←L, L←R], [R←L, R←R]]`, and the gains as they glide towards them.
@@ -881,8 +881,8 @@ struct Stored {
     pan: i32,
     sep: i32,
     eq: [[i32; 3]; 3],
-    slot_on: [bool; 10],
-    slot_mix: [i32; 10],
+    slot_on: [bool; SLOTS],
+    slot_mix: [i32; SLOTS],
     /// Send gains, one per route.
     sends: Vec<f32>,
 }
@@ -925,6 +925,8 @@ struct FxSlot {
     ports: [usize; 2],
     main: Option<usize>,
     main_pad: pdc::Pad,
+    /// It has put out invalid samples (said once in an export).
+    invalid: bool,
 }
 
 impl FxSlot {
@@ -950,6 +952,7 @@ impl FxSlot {
             ports: [0; 2],
             main: None,
             main_pad: pdc::Pad::default(),
+            invalid: false,
         }
     }
 
@@ -987,9 +990,9 @@ impl MixTrack {
             threaded: true,
             eq: os_dsp::mixer::TrackEq::default(),
             effects: Vec::new(),
-            slot_on: [true; 10],
-            slot_mix: [12800; 10],
-            slot_smart: [false; 10],
+            slot_on: [true; SLOTS],
+            slot_mix: [12800; SLOTS],
+            slot_smart: [false; SLOTS],
             peak: [0.0; 2],
             matrix: unity,
             gains: unity.map(|r| r.map(Glide::new)),
@@ -999,8 +1002,8 @@ impl MixTrack {
                 pan: 0,
                 sep: 0,
                 eq: os_dsp::mixer::EQ_DEFAULT,
-                slot_on: [true; 10],
-                slot_mix: [12800; 10],
+                slot_on: [true; SLOTS],
+                slot_mix: [12800; SLOTS],
                 sends: vec![],
             },
             latency: (0.0, 0.0),
@@ -1040,7 +1043,7 @@ impl MixTrack {
                 }
             }
         }
-        for k in 0..10 {
+        for k in 0..SLOTS {
             self.set_slot_on(k, s.slot_on[k]);
             self.set_slot_mix(k, s.slot_mix[k]);
         }
@@ -3264,14 +3267,14 @@ impl Engine {
                 }
             }
             LiveEdit::SlotOn(t, k, on) => {
-                if let Some(m) = self.tracks.get_mut(t).filter(|_| k < 10) {
+                if let Some(m) = self.tracks.get_mut(t).filter(|_| k < SLOTS) {
                     m.set_slot_on(k, on);
                     m.stored.slot_on[k] = on;
                     self.pdc.switched = true;
                 }
             }
             LiveEdit::SlotMix(t, k, v) => {
-                if let Some(m) = self.tracks.get_mut(t).filter(|_| k < 10) {
+                if let Some(m) = self.tracks.get_mut(t).filter(|_| k < SLOTS) {
                     m.set_slot_mix(k, mix_level(v));
                     m.stored.slot_mix[k] = mix_level(v);
                 }
@@ -4775,6 +4778,8 @@ fn instrument_job(cx: &InstCx, lane: InstLane, sc: &mut multicore::MixScratch) {
     } else {
         inst.process(cx.rate, l, r);
     }
+    mute_invalid(l, r);
+    mute_invalid(&mut out.planar, &mut []);
     out.delay = inst.reported_delay();
     // An instrument without voice gains: the clips' shapes on its whole output. A clip that has ended keeps the channel
     // silent through its choke's tail only while no other clip of the channel plays; then the playing clips' gains
@@ -4963,6 +4968,15 @@ fn run_slot(
             }
             let ((il, kl), (ir, kr)) = (l.split_at_mut(n), r.split_at_mut(n));
             h.process_fx_keyed(rate, il, ir, (kl, kr));
+            // A plugin that puts out invalid samples is silent for the tick and starts afresh on the next one: a single
+            // one would silence every track behind it.
+            if mute_invalid(il, ir) {
+                fx.fresh = true;
+                if export && !fx.invalid {
+                    eprintln!("[engine] mixer track {t} slot {}: invalid samples, silenced", fx.slot);
+                }
+                fx.invalid = true;
+            }
             for (i, f) in buf.chunks_exact_mut(2).enumerate() {
                 f[0] = l[i];
                 f[1] = r[i];
@@ -4981,6 +4995,16 @@ fn run_slot(
         fx.quiet.note(quiet_in && !loud_extra && auto_bypass::silent(buf), n);
     }
     false
+}
+
+/// Silences a block that holds a sample that is not a number or is infinite; whether it did.
+fn mute_invalid(l: &mut [f32], r: &mut [f32]) -> bool {
+    let bad = !l.iter().chain(r.iter()).all(|v| v.is_finite());
+    if bad {
+        l.fill(0.0);
+        r.fill(0.0);
+    }
+    bad
 }
 
 /// Input `k` (from 1) of track `t`: the tracks routed into it in track order, whatever the route's level, a number past
@@ -9042,6 +9066,33 @@ mod tests {
         fn reset_fx(&mut self) {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// A plugin that puts out invalid samples does not silence the rest of the mix, and is emptied until it recovers.
+    #[test]
+    fn invalid_samples_of_a_plugin_stay_out_of_the_mix() {
+        struct Broken(u32);
+        impl crate::instrument::HostedEffect for Broken {
+            fn process_fx(&mut self, _rate: u32, left: &mut [f32], _right: &mut [f32]) {
+                if self.0 > 0 {
+                    left[0] = f32::NAN;
+                }
+            }
+
+            fn reset_fx(&mut self) {
+                self.0 -= 1;
+            }
+        }
+        let mut p = song(vec![long_note(0, 384 * 4, 0)], vec![os_model::Clip::new(0, 384 * 4, 0, os_model::ClipSource::Pattern(1))]);
+        p.channels[0].mixer_track = 1;
+        p.mixer = (0..3).map(os_model::MixerTrack::new).collect();
+        let mut lib = SampleLibrary::new(None);
+        let mut e = Engine::new(&p, &mut lib, 48000, PlayMode::Song);
+        e.set_effect(1, 0, Arc::new(Mutex::new(Broken(2))));
+        let mut out = vec![0.0; 48000];
+        e.process(&mut out);
+        assert!(out.iter().all(|v| v.is_finite()));
+        assert!(out[24000..].iter().any(|v| *v != 0.0), "the sound comes back with the plugin");
     }
 
     // spec: audio/mixer.md "Changes while the song plays", "An effect slot", "Equaliser"; flp/events/automation.md "Targets"

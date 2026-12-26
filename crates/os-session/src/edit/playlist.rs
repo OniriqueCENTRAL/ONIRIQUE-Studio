@@ -19,7 +19,7 @@ use os_model::{
 };
 
 /// The icon `owner` shows: the project's (the channel's, the track's or the slot's `lemon_icon` / `slot_icons`, by
-/// name; kept in `.lemon`).
+/// name; kept in `.onir`).
 pub fn icon_of(p: &os_model::Project, owner: IconOwner) -> Option<crate::icon::Icon> {
     let name = match owner {
         IconOwner::Channel(id) => p.channels.iter().find(|c| c.id.0 == id)?.lemon_icon.as_deref()?,

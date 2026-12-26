@@ -90,7 +90,7 @@ impl App {
         let start = root.join(USER_CATEGORY);
         let _ = std::fs::create_dir_all(&start);
         let name = format!("{}.{EXT}", crate::backup::project_name(self.state.session.path.as_deref()));
-        let dlg = FileDlg::new(Mode::Save, "Save as template", "template", Then::SaveTemplate).filter("Lemon Studio project", &[EXT]).start(Some(&start)).name(&name);
+        let dlg = FileDlg::new(Mode::Save, "Save as template", "template", Then::SaveTemplate).filter("ONIRIQUE Studio project", &[EXT]).start(Some(&start)).name(&name);
         self.file_dialog(dlg);
     }
 
@@ -137,7 +137,7 @@ impl App {
         self.file_dialog(dlg);
     }
 
-    /// The place was picked (`root`): the project is saved as `<root>/<name>/<name>.lemon`, named after the project, that
+    /// The place was picked (`root`): the project is saved as `<root>/<name>/<name>.onir`, named after the project, that
     /// new folder its data folder (the used samples copied there while Copy used samples to the project folder is on). A
     /// project file already there is refused.
     pub fn new_folder_chosen(&mut self, root: PathBuf) {
@@ -269,21 +269,21 @@ mod tests {
     #[test]
     fn template_listing() {
         let root = scratch("tpl");
-        assert_eq!(template_target(&root, &root.join("User").join("Mine.lemon")), root.join("User").join("Mine").join("Mine.lemon"));
-        assert_eq!(template_target(&root, &root.join("Beats").join("Trap.lemon")), root.join("Beats").join("Trap").join("Trap.lemon"));
-        assert_eq!(template_target(&root, &root.join("Beats").join("Trap").join("Trap.lemon")), root.join("Beats").join("Trap").join("Trap.lemon"));
-        assert_eq!(template_target(&root, &std::env::temp_dir().join("Elsewhere.lemon")), root.join("User").join("Elsewhere").join("Elsewhere.lemon"));
+        assert_eq!(template_target(&root, &root.join("User").join("Mine.onir")), root.join("User").join("Mine").join("Mine.onir"));
+        assert_eq!(template_target(&root, &root.join("Beats").join("Trap.onir")), root.join("Beats").join("Trap").join("Trap.onir"));
+        assert_eq!(template_target(&root, &root.join("Beats").join("Trap").join("Trap.onir")), root.join("Beats").join("Trap").join("Trap.onir"));
+        assert_eq!(template_target(&root, &std::env::temp_dir().join("Elsewhere.onir")), root.join("User").join("Elsewhere").join("Elsewhere.onir"));
         crate::templates::TEST_DIR.with(|d| *d.borrow_mut() = Some(root.clone()));
         let rows = template_items(&App::new(None).state);
         assert_eq!(rows.iter().map(|r| r.label.to_string()).collect::<Vec<_>>(), ["Empty"], "no templates: Empty alone");
         let mut app = App::new(None);
         app.state.set_tempo(97.0);
         let work = scratch("tpl_work");
-        let song = work.join("song.lemon");
+        let song = work.join("song.onir");
         app.save_to(song.clone());
-        app.template_chosen(root.join("User").join("Slow.lemon"));
+        app.template_chosen(root.join("User").join("Slow.onir"));
         assert_eq!(app.state.session.path.as_deref(), Some(song.as_path()), "the project keeps its file");
-        assert!(root.join("User").join("Slow").join("Slow.lemon").is_file(), "{:?}", app.state.message);
+        assert!(root.join("User").join("Slow").join("Slow.onir").is_file(), "{:?}", app.state.message);
         let rows = template_items(&app.state);
         assert_eq!(rows.iter().map(|r| r.label.to_string()).collect::<Vec<_>>(), ["User", "Empty"]);
         assert_eq!(rows[0].children.len(), 1);
@@ -308,7 +308,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
     }
 
-    /// Save to new project folder: `<name>/<name>.lemon` in the folder picked, the data folder there; one already there
+    /// Save to new project folder: `<name>/<name>.onir` in the folder picked, the data folder there; one already there
     /// is refused.
     #[test]
     fn new_project_folder() {
@@ -316,7 +316,7 @@ mod tests {
         let mut app = App::new(None);
         app.save_to(dir.join("Tune.flp"));
         app.new_folder_chosen(dir.clone());
-        let file = dir.join("Tune").join("Tune.lemon");
+        let file = dir.join("Tune").join("Tune.onir");
         assert_eq!(app.state.session.path.as_deref(), Some(file.as_path()), "{:?}", app.state.message);
         assert!(file.is_file());
         assert_eq!(crate::data_folder_ui::folder(&app.state), Some(dir.join("Tune")));

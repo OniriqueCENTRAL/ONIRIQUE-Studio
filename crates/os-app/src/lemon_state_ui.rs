@@ -46,7 +46,7 @@ pub fn saved_form(s: &State, plugins: &Plugins) -> Vec<u8> {
     saved_form_in(&s.session, plugins, &looks(s))
 }
 
-/// Puts the state a `.lemon` file holds into `s` and `plugins` (a project just opened, its ids given). An FLP has
+/// Puts the state a `.onir` file holds into `s` and `plugins` (a project just opened, its ids given). An FLP has
 /// none; its channels and mixer tracks show the icons their numbers stand for instead ([`from_flp`]).
 pub fn apply(s: &mut State, file: &FlpFile) {
     apply_session(&mut s.session, file);
@@ -159,13 +159,13 @@ mod tests {
         app
     }
 
-    /// Saved to a .lemon file and opened again, each kind of state comes back: the channel's icon on the channel at
+    /// Saved to a .onir file and opened again, each kind of state comes back: the channel's icon on the channel at
     /// the same rack position (ids are new), the track's and the slot's, the slot's name and colour, the Performance
     /// settings. Changing one of them is an unsaved change.
     #[test]
     fn state_round_trips_through_a_lemon_file() {
         let d = dir("round");
-        let path = d.join("State.lemon");
+        let path = d.join("State.onir");
         let mut app = with_state();
         app.save_to(path.clone());
         assert!(!app.unsaved());
@@ -224,14 +224,14 @@ mod tests {
         app
     }
 
-    /// Saved to a .lemon file and opened again, the settings of events 197-201 come back (the checks on the channels
+    /// Saved to a .onir file and opened again, the settings of events 197-201 come back (the checks on the channels
     /// at the same rack positions), Set keyboard focus of all plugins to ▸ too; a project opened from an FLP has the
     /// defaults (and a Scaling ▸ of the project opened before is gone). A changed Scaling ▸ is an unsaved change; the
     /// keyboard focus switch is not.
     #[test]
     fn settings_round_trip_through_a_lemon_file() {
         let d = dir("settings");
-        let (lemon_path, flp_path) = (d.join("Settings.lemon"), d.join("Settings.flp"));
+        let (lemon_path, flp_path) = (d.join("Settings.onir"), d.join("Settings.flp"));
         let mut app = with_settings();
         #[cfg(any(windows, target_os = "macos"))]
         set_editor_keys(false);
@@ -262,7 +262,7 @@ mod tests {
             set_editor_keys(true);
             assert!(!back.unsaved(), "the keyboard focus switch is not");
         }
-        // The FLP saved from the same state: no LMex, so the defaults (opened over the .lemon project).
+        // The FLP saved from the same state: no LMex, so the defaults (opened over the .onir project).
         back.open(flp_path);
         let s = &back.state;
         assert!(!s.session.project.pdc_off && !s.mixer.waveforms && s.mixer.extra);
@@ -279,7 +279,7 @@ mod tests {
     fn note_locks_round_trip_through_a_lemon_file() {
         use crate::rack::NoteSrc;
         let d = dir("note_locks");
-        let (lemon_path, flp_path) = (d.join("Locks.lemon"), d.join("Locks.flp"));
+        let (lemon_path, flp_path) = (d.join("Locks.onir"), d.join("Locks.flp"));
         let mut app = with_state();
         app.state.rack.note_lock[NoteSrc::Typing as usize] = Some(3);
         app.state.rack.note_lock[NoteSrc::Touch as usize] = Some(1);
@@ -309,7 +309,7 @@ mod tests {
     }
 
     /// An FLP's icon numbers (a channel's event 155, a mixer track's event 95) open as the icons with the same picture
-    /// (`playlist::FLP_ICONS`), other numbers as none. Saved as .lemon, the FLP events keep the file's numbers and the
+    /// (`playlist::FLP_ICONS`), other numbers as none. Saved as .onir, the FLP events keep the file's numbers and the
     /// icons come back from event 193, so one taken off in Lemon Studio stays off.
     #[test]
     fn flp_icon_numbers_open_as_icons() {
@@ -346,9 +346,9 @@ mod tests {
         assert_eq!(crate::playlist::icons(&s.session.project).len(), 3, "74 has no picture here");
         assert_eq!(crate::playlist::window_icon(&s.session.project, 1), Some(Icon::Mic));
         assert!(!app.unsaved(), "the icons are the opened state");
-        // Saved as .lemon with the track 2 icon taken off: the FLP events keep the original numbers.
+        // Saved as .onir with the track 2 icon taken off: the FLP events keep the original numbers.
         crate::edit::playlist::put_icon(&mut app.state.session, IconOwner::Track(2), None);
-        let lemon_path = d.join("Icons.lemon");
+        let lemon_path = d.join("Icons.onir");
         app.save_to(lemon_path.clone());
         let saved = os_flp::project::load(&os_flp::FlpFile::parse(&std::fs::read(&lemon_path).unwrap()).unwrap()).unwrap();
         assert_eq!((saved.channels[1].rack.icon, saved.mixer[2].icon, saved.mixer[3].icon), (30, Some(75), Some(74)));
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn features_this_version_does_not_know() {
         let d = dir("features");
-        let path = d.join("Newer.lemon");
+        let path = d.join("Newer.onir");
         let mut app = with_state();
         app.save_to(path.clone());
         let file = os_flp::FlpFile::parse(&std::fs::read(&path).unwrap()).unwrap();
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn unknown_events_and_layouts() {
         let d = dir("unknown");
-        let path = d.join("State.lemon");
+        let path = d.join("State.onir");
         let mut app = with_state();
         app.save_to(path.clone());
         let mut file = os_flp::FlpFile::parse(&std::fs::read(&path).unwrap()).unwrap();

@@ -53,7 +53,7 @@ pub fn heal_sound_server() {
     #[cfg(all(target_os = "linux", feature = "device"))]
     if !cfg!(any(test, feature = "test-util")) || HEAL_IN_TESTS.load(Ordering::Relaxed) {
         for card in sound_server::heal() {
-            eprintln!("sound server: opened {card} again (it gave up while Lemon Studio had it through ALSA)");
+            eprintln!("sound server: opened {card} again (it gave up while ONIRIQUE Studio had it through ALSA)");
         }
     }
 }
@@ -263,6 +263,8 @@ struct Mix {
     width: usize,
     /// Live speaker safety guard (NaN/Inf scrubber + runaway-level trip-switch).
     guard: ListeningGuard,
+    /// What `crate::stream` hears.
+    copy: crate::stream::Copy,
 }
 
 impl Mix {
@@ -276,6 +278,7 @@ impl Mix {
             sum: Vec::with_capacity(2 * MAX_FRAMES),
             width: 2,
             guard: ListeningGuard::new(),
+            copy: Default::default(),
         }
     }
 
@@ -325,6 +328,7 @@ impl Mix {
         }
         self.guard.process(&mut self.sum, w);
         crate::audio_log::push(&self.sum, w);
+        crate::stream::push(&mut self.copy, &self.sum, w);
         &self.sum
     }
 }

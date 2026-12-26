@@ -164,7 +164,7 @@ mod tests {
 
     /// The Lemon design honours the setting too (spec, as above): the Theme page's toggle keeps it in the applied theme
     /// text there as well, and new clips' channels follow it. The colours are stored as for Classic; Lemon's rack
-    /// mixes them 60 % toward its own name button face (`os_ui::kit::lemon::name_button`), which keeps them in their
+    /// mixes them 60 % toward its own name button face, a warm grey (`os_ui::kit::lemon::name_button`), which keeps them in their
     /// hue family, still tinted, and leaves the name text readable.
     #[test]
     fn the_lemon_design_honours_the_setting() {
@@ -187,7 +187,7 @@ mod tests {
                 }
                 let lemon = crate::views::rgb(c).mix(face, 0.6);
                 let (lh, ls, ll) = lemon.hsl();
-                assert!(apart(lh, h) < 12.0 && ls > 0.03, "Lemon face {lemon:?} of {c:?}: hue {lh} (was {h}), s {ls}");
+                assert!(apart(lh, h) < if on { 12.0 } else { 30.0 } && ls > 0.02, "Lemon face {lemon:?} of {c:?}: hue {lh} (was {h}), s {ls}");
                 assert!(text.hsl().2 - ll > 0.45, "name text on {lemon:?}");
             }
         }

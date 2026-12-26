@@ -353,7 +353,7 @@ impl EditorHost {
                     for row in _keys {
                         self.close_window_now(row);
                     }
-                    self.editors.clear();
+                    self.editors.retain(|k, _| *k == os_session::stream::KEY);
                 }
             }
         }

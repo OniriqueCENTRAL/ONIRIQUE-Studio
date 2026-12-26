@@ -791,6 +791,9 @@ pub struct PlaylistState {
     pub auto_before: Option<(&'static str, u16, Vec<AutoPoint>)>,
     /// Commands `arr_commit` applies before the clips' (`arr_commit_first`).
     pub arr_first: Vec<Command>,
+    /// The LEVELER button: the tracks picked while they are, and whether it is at work (`crate::leveler_ui`).
+    pub leveler: Option<std::collections::BTreeSet<u16>>,
+    pub leveling: bool,
     /// The edit or drag under way (`arr_begin`): its step's name and the shown arrangement's clips and markers before.
     pub arr_before: Option<(&'static str, Vec<Clip>, Vec<TimeMarker>)>,
     pub tool: PlTool,
@@ -919,6 +922,8 @@ impl Default for PlaylistState {
         PlaylistState {
             auto_before: None,
             arr_first: Vec::new(),
+            leveler: None,
+            leveling: false,
             arr_before: None,
             tool: PlTool::Draw,
             snap: EditorSnap::Main,
@@ -2140,7 +2145,7 @@ pub fn options_menu(s: &State, x: f32, y: f32) -> Popup {
                 PItem::new("Shift right", Cmd::ShiftTime(1)).key("Shift+Right"),
                 PItem::new("Shift up", Cmd::ShiftTracks(-1)).key("Shift+Up"),
                 PItem::new("Shift down", Cmd::ShiftTracks(1)).key("Shift+Down"),
-                PItem::new("Make unique", Cmd::MakeUnique).key("Shift+Ctrl+C"),
+                PItem::new("Make unique", Cmd::MakeUnique).key("Shift+Ctrl+V"),
                 PItem::sep(),
                 PItem::new("Mute", Cmd::Mute(true)).key("Alt+M"),
                 PItem::new("Unmute", Cmd::Mute(false)).key("Shift+Alt+M"),
@@ -2166,7 +2171,7 @@ pub fn options_menu(s: &State, x: f32, y: f32) -> Popup {
             vec![
                 PItem::new("Consolidate arranger selection", Cmd::Consolidate).key("Ctrl+Alt+C"),
                 PItem::new("Export all arranger tracks", Cmd::ExportTracks),
-                PItem::new("Quick quantize start times", Cmd::QuantizeStarts),
+                PItem::new("Quick quantize start times", Cmd::QuantizeStarts).key("Shift+Q"),
                 PItem::new("Clone selected playlist track(s)", Cmd::CloneTracks).key("Shift+Ctrl+B"),
             ],
         ),
@@ -2214,14 +2219,14 @@ pub fn options_menu(s: &State, x: f32, y: f32) -> Popup {
     Popup { x, y, items, sub: None, scroll: [0; 2] }
 }
 
-/// The ▸ menu's Time markers submenu (§7a), in FL's order. FL's Ctrl+T for Add auto is not bound: in Lemon Studio
-/// Ctrl+T switches the typing keyboard. Add two... is greyed without a time selection, as in FL. Add one every and
+/// The ▸ menu's Time markers submenu (§7a), in FL's order. Ctrl+T is Add auto here, as in FL, and the typing keyboard's
+/// switch over the other windows. Add two... is greyed without a time selection, as in FL. Add one every and
 /// Add key marker open their lists as menus of their own (a submenu holds no submenus here).
 fn time_marker_items(s: &State) -> Vec<PItem> {
     let two = PItem::new("Add two...", Cmd::AddTwoMarkers);
     vec![
         PItem::new("Add one...", Cmd::AddMarker).key("Alt+T"),
-        PItem::new("Add auto", Cmd::AddAutoMarker),
+        PItem::new("Add auto", Cmd::AddAutoMarker).key("Ctrl+T"),
         if s.playlist.range.is_some() { two } else { two.off() },
         PItem { children: every_items(), ..PItem::new("Add one every", Cmd::MarkerEveryMenu) },
         PItem::new("Add jump to next bar", Cmd::AddJumpMarker),
@@ -3636,6 +3641,9 @@ pub fn press_markers(app: &mut App, grid: Rect, right: bool) {
 
 /// Track header press (§6): name area selects (double-click renames); right-click opens the track menu.
 pub fn press_header(app: &mut App, t: u16, right: bool, at: (f32, f32)) {
+    if !right && app.leveler_pick(t) {
+        return;
+    }
     let s = &mut app.state;
     s.playlist.popup = None;
     if right {
@@ -4901,7 +4909,7 @@ pub(crate) fn render_job(s: &State, dir: &Path, name: &str, ticks: u32, ring: bo
 }
 
 pub(crate) fn render_dir(s: &State) -> PathBuf {
-    s.session.path.as_ref().and_then(|p| p.parent()).map(|d| d.join("Rendered")).unwrap_or_else(|| std::env::temp_dir().join("Lemon Studio").join("Rendered"))
+    s.session.path.as_ref().and_then(|p| p.parent()).map(|d| d.join("Rendered")).unwrap_or_else(|| std::env::temp_dir().join("ONIRIQUE Studio").join("Rendered"))
 }
 
 /// Tools > Export all playlist tracks (§10, OS): every track with unmuted clips on a playing track is rendered alone,
@@ -5120,6 +5128,21 @@ impl App {
     }
 }
 
+/// Insert: the clip under the mouse is cut there, on the snap.
+pub fn slice_at_mouse(app: &mut App) {
+    let Some(grid) = app.pl_grid() else { return };
+    let (x, y) = app.mouse;
+    let s = &mut app.state;
+    let g = PGeom::new(s, grid);
+    if !grid.contains(x, y) || clip_at(&s.session, &g, x, y).is_none() {
+        return;
+    }
+    let (t, track) = (snap_round(s, &g, g.tick_at(x), false), g.track_at(y));
+    if arr_edit(s, ARRANGER_EDIT, |s| slice(&mut s.session, t, track, track)) == 0 {
+        crate::history::unrecord(&mut s.session);
+    }
+}
+
 /// Keys while the playlist is focused. Returns true when handled.
 pub fn key(app: &mut App, key: &crate::keys::Key, ctrl: bool, alt: bool) -> bool {
     use crate::keys::{Key, NamedKey};
@@ -5160,7 +5183,6 @@ pub fn key(app: &mut App, key: &crate::keys::Key, ctrl: bool, alt: bool) -> bool
         _ if shift && !ctrl && !alt && app.shift_digit(key, 4) => Cmd::ZoomAll,
         _ if shift && !ctrl && !alt && app.shift_digit(key, 5) => Cmd::ZoomSelection,
         Key::Character(c) if ctrl && alt && c.eq_ignore_ascii_case("c") => Cmd::Consolidate,
-        Key::Character(c) if ctrl && shift && c.eq_ignore_ascii_case("c") => Cmd::MakeUnique,
         // Performance mode, also with Shift (spec: ui/playlist.md, ui/performance-mode.md §1).
         Key::Character(c) if ctrl && !alt && c.eq_ignore_ascii_case("p") => Cmd::PerfToggle,
         Key::Character(c) if ctrl && c.eq_ignore_ascii_case("a") => Cmd::SelectAll,
@@ -5228,13 +5250,6 @@ pub fn key(app: &mut App, key: &crate::keys::Key, ctrl: bool, alt: bool) -> bool
             let s = &mut app.state;
             s.playlist.track = (s.playlist.track + 1).min(TRACKS - 1);
             app.invalidate();
-            return true;
-        }
-        Key::Named(NamedKey::Enter) if ctrl => {
-            // Play from the song start.
-            app.state.set_song_mode(true);
-            app.state.session.song_pos = 0;
-            app.play_song_from(0);
             return true;
         }
         Key::Named(NamedKey::Escape) => {

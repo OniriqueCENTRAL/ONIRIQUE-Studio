@@ -287,6 +287,7 @@ fn op_name(c: &Command) -> &'static str {
         Command::AddEffect { .. } => "add_effect",
         Command::RemoveEffect { .. } => "remove_effect",
         Command::MoveEffect { .. } => "move_effect",
+        Command::SetSlotCount { .. } => "set_slot_count",
         Command::SetSlot { .. } => "set_slot",
         Command::AddPattern { .. } => "add_pattern",
         Command::CopyPattern { .. } => "copy_pattern",
@@ -764,6 +765,7 @@ pub const COMMAND_OPS: &[(&str, &str)] = &[
     ("add_effect", "mixer"),
     ("remove_effect", "mixer"),
     ("move_effect", "mixer"),
+    ("set_slot_count", "mixer"),
     ("set_slot", "mixer"),
     // Patterns & notes
     ("add_pattern", "pattern"),
@@ -840,7 +842,7 @@ pub fn describe() -> serde_json::Value {
         ("save", "edit", "Save the project (asks the user when running with a window)"),
     ];
     serde_json::json!({
-        "app": "Lemon Studio",
+        "app": "ONIRIQUE Studio",
         "version": crate::version::VERSION,
         "protocol": rpc::PROTOCOL,
         "levels": ["read", "propose", "edit"],

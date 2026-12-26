@@ -69,23 +69,29 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The files of data folder `dir` the project does not use (`used`: the files it refers to): those in its Samples,
 /// What Save writes: Lemon Studio's own project file (spec: flp/lemon-format.md).
-pub const EXT: &str = "lemon";
+pub const EXT: &str = "onir";
 
-/// The project files Lemon Studio opens: its own, and the FLPs it migrates from (spec: flp/lemon-format.md).
-pub const PROJECT_EXTS: [&str; 2] = [EXT, "flp"];
+/// The project files the program opens: its own, the ones it saved under Lemon Studio's name before (the same format),
+/// and the FLPs it migrates from (spec: flp/lemon-format.md).
+pub const PROJECT_EXTS: [&str; 3] = [EXT, "lemon", "flp"];
 
-/// Whether `p` is a project file by its extension (`.lemon` or `.flp`).
+/// Whether `p` is a project file by its extension (`.onir`, `.lemon` or `.flp`).
 pub fn is_project(p: &Path) -> bool {
     p.extension().is_some_and(|e| PROJECT_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
-/// Whether `p` is an FLP: Save does not write over it but asks for a `.lemon` name (spec: flp/lemon-format.md
+/// Whether `p` is an FLP: Save does not write over it but asks for a `.onir` name (spec: flp/lemon-format.md
 /// "Opening and saving").
 pub fn is_flp(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("flp"))
 }
 
-/// `p` with the `.lemon` extension.
+/// Whether `p` has the extension Save writes; Save asks for such a name for a project opened from another one.
+pub fn is_own(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXT))
+}
+
+/// `p` with the `.onir` extension.
 pub fn as_lemon(p: &Path) -> PathBuf {
     p.with_extension(EXT)
 }

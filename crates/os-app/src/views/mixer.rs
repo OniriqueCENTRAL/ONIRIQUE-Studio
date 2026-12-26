@@ -452,6 +452,17 @@ fn title_tools(ui: &mut Ui, s: &State, r: Rect) {
     let hov = ui.hit(lb, Action::Mix(MHit::Layout), "Mixer layout");
     let ink = ui.hover_ink(hov, lb, ui.t.tx(0xb8c4cb), ui.t.tx(0xffffff));
     ui.c.text(Font::new(17), r.x + 134.0 + px, r.y + 2.0, ink, label);
+    // ONIRIQUE STREAM (Settings > Stream): a lamp and its state, when the window is wide enough for them.
+    let on = os_session::stream::active(&s.session);
+    let label = if on { "Stream active" } else { "Stream inactive" };
+    let sb = Rect::new(lb.right() + 14.0, r.y + 3.0, ui.c.text_width(Font::new(13), label) + 26.0, 18.0);
+    if sb.right() < r.right() - 221.0 {
+        let hov = ui.hit(sb, Action::Mix(MHit::Stream), "ONIRIQUE STREAM on everything you hear  (right click: its window)");
+        let live = ui.t.h(0xf3b234);
+        ui.c.fill_rrect(sb, 5.0, if on { live.with_alpha(40) } else { ui.t.tx(0xc4ccd0).with_alpha(if hov { 34 } else { 18 }) });
+        ui.c.fill_rrect(Rect::new(sb.x + 8.0, sb.cy() - 3.0, 6.0, 6.0), 3.0, if on { live } else { ui.t.tx(0xc4ccd0).with_alpha(110) });
+        ui.c.text_mid(Font::new(13), sb.x + 19.0, sb.cy(), if on || hov { ui.t.tx(0xffffff) } else { ui.t.tx(0xb8c4cb) }, label);
+    }
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -482,7 +493,7 @@ fn wave(ui: &mut Ui, s: &State, n: u16, r: Rect) {
             break;
         }
         let peak = p[0].max(p[1]);
-        let c = if peak >= 1.0 { ui.t.meter_clip } else if peak >= 0.5 { ui.t.h(0xeec757) } else { ui.t.a(0xa0db40) };
+        let c = if peak >= 1.0 { ui.t.meter_clip } else if peak >= 0.5 { ui.t.meter(true, 0xeec757) } else { ui.t.meter(false, 0xa0db40) };
         let (l, rr) = (p[0].min(1.0) * half, p[1].min(1.0) * half);
         if l >= 0.25 {
             ui.c.fill_rect(Rect::new(mid - l, y, l, 1.0), c);
@@ -500,8 +511,8 @@ fn meter_bar(ui: &mut Ui, x: f32, w: f32, bottom: f32, db: f32, hold: f32, cfg: 
     let grad = cfg.v[k::GRADIENT];
     let edge = cfg.v[k::EDGE];
     // Zone colours at the zone's top and bottom (measured 0xa0db40 / 0xb6db4d, 0xeec757 / 0xfac050).
-    let green = (ui.t.a(0xa0db40), ui.t.a(0xb6db4d));
-    let yellow = (ui.t.h(0xeec757), ui.t.h(0xfac050));
+    let green = (t.meter(false, 0xa0db40), t.meter(false, 0xb6db4d));
+    let yellow = (t.meter(true, 0xeec757), t.meter(true, 0xfac050));
     let red = (t.meter_clip, t.meter_clip);
     let y_yel = ys(cfg.v[k::YELLOW_DB]);
     let y_red = ys(cfg.v[k::RED_DB].max(cfg.v[k::YELLOW_DB]));
@@ -531,7 +542,7 @@ fn meter_bar(ui: &mut Ui, x: f32, w: f32, bottom: f32, db: f32, hold: f32, cfg: 
     }
     if cfg.v[k::HOLD_ON] >= 0.5 && hold > meters::SILENT {
         let y = ys(hold).min(bottom - 1.0);
-        let c = ui.t.h(0xe16e2f);
+        let c = t.meter(true, 0xe16e2f);
         ui.c.fill_rect(Rect::new(x, y, w, 1.0), c);
         if w >= 4.0 {
             ui.c.fill_rect(Rect::new(x, y, 1.0, 1.0), shade(c, edge));
@@ -659,8 +670,9 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
     let name_c = track
         .and_then(|m| m.color)
         .map(super::rgb)
-        .map_or(if selected { ui.t.tx(0xaab2b7) } else if also { ui.t.tx(0xe4e8ea) } else { ui.t.s(0x7f868a) }, |c| {
-            if also { c.mix(ui.t.tx(0xffffff), 0.5) } else { c.mix(ui.t.s(0x7f868a), 0.4) }
+        .map_or(if selected { ui.t.tx(0xaab2b7) } else if also { ui.t.tx(0xe4e8ea) } else { t.text_faint }, |c| {
+            // Toward the text: a dark track colour stays legible on the strip.
+            if also { c.mix(t.text, 0.7) } else { c.mix(t.text, 0.5) }
         });
     // Change icon... (Lemon Studio's design): the icon at the bottom of the name's column, the name above it.
     let icon = crate::playlist::window_icon(&s.session.project, crate::playlist::TRACK_ICON_KEY + usize::from(n));
@@ -942,9 +954,12 @@ fn slot_panel(ui: &mut Ui, s: &State, r: Rect) {
     let ink = ui.hover_ink(hov, clock, if lat != 0.0 { ui.t.h(0xf09a28) } else { ui.t.tx(0xd4dade) }, ui.t.tx(0xffffff));
     ui.c.glyph(ink, &g);
 
-    // Ten effect slots.
-    for i in 0..10 {
-        let row = Rect::new(r.x + 1.0, r.y + 61.0 + 33.0 * kp * i as f32, r.w - 2.0, 28.0 * kp);
+    // The effect slots: ten at once, a longer list scrolls (the wheel), and "+" under them for one more.
+    let (top, rows) = (mx::slot_top(s), track.map_or(mx::SLOTS_SEEN, |m| m.slot_rows()));
+    let add_h = 15.0 * kp.max(0.6);
+    let pitch = (330.0 * kp - add_h) / mx::SLOTS_SEEN as f32;
+    for i in top..top + mx::SLOTS_SEEN {
+        let row = Rect::new(r.x + 1.0, r.y + 61.0 + pitch * (i - top) as f32, r.w - 2.0, pitch - 4.0 * kp);
         let k = i as u8;
         let plugin = mx::slot_name(&s.session, n, k);
         let fs = (18.0 * kp.max(0.62)).round() as u16;
@@ -998,6 +1013,16 @@ fn slot_panel(ui: &mut Ui, s: &State, r: Rect) {
         led(ui, row.right() - 10.0, row.cy(), track.is_none_or(|m| m.slot_on[i]));
     }
     let sep = r.y + 61.0 + 330.0 * kp;
+    let add = Rect::new(r.x + 1.0, sep - add_h, r.w - 2.0, add_h);
+    let hov = ui.hit(add, Action::Mix(MHit::SlotAdd), "Add an effect slot  (right click: remove the last empty one)");
+    let ink = ui.hover_ink(hov, add, ui.t.tx(0x9aa3a8), ui.t.tx(0xffffff));
+    ui.c.fill_rect(Rect::new(add.cx() - 5.0, add.cy() - 1.0, 10.0, 2.0), ink);
+    ui.c.fill_rect(Rect::new(add.cx() - 1.0, add.cy() - 5.0, 2.0, 10.0), ink);
+    if rows > mx::SLOTS_SEEN {
+        let (f, text) = (Font::new(11), format!("{}-{} / {rows}", top + 1, top + mx::SLOTS_SEEN));
+        let w = ui.c.text_width(f, &text);
+        ui.c.text(f, add.right() - 6.0 - w, add.cy() - 7.0, ui.t.tx(0x9aa3a8), &text);
+    }
     ui.c.fill_rect(Rect::new(r.x, sep, r.w, 1.0), ui.t.s(0x1f2224));
 
     // Equalizer: response graph, three band gain faders (±18 dB), band frequency and width knobs (spec: ui/mixer.md §8).

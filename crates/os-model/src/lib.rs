@@ -135,7 +135,7 @@ pub struct Project {
     pub controller_links: Vec<ControllerLink>,
     /// Mixer options ▸ Plugin delay compensation ▸ Automatic unticked: the plugins' delays are not compensated, only
     /// the tracks' latency settings are (spec: audio/delay-compensation.md "Automatic"). Not in the FLP (where the
-    /// original keeps it was not found): a `.lemon` file keeps it in its own events (os-app `lemon_state`).
+    /// original keeps it was not found): a `.onir` file keeps it in its own events (os-app `lemon_state`).
     pub pdc_off: bool,
 }
 
@@ -191,7 +191,7 @@ impl ControllerLink {
     /// The controller's mixer track and slot, when it sits in a mixer slot (FL 24.2 places).
     pub fn source_slot(&self) -> Option<(u16, u8)> {
         let s = self.source();
-        (0x7000..0x7000 + 128 * 64).contains(&s).then(|| ((s - 0x7000) / 64, ((s - 0x7000) % 64) as u8)).filter(|&(_, k)| k < 10)
+        (0x7000..0x7000 + 128 * 64).contains(&s).then(|| ((s - 0x7000) / 64, ((s - 0x7000) % 64) as u8))
     }
 
     /// The driven target, as an automation target id ([`target`]).
@@ -729,7 +729,7 @@ pub struct Channel {
     /// Sound settings the engine reads that have no other place in the model (filter, sampler flags, declick,
     /// stretch).
     pub sound: ChannelSound,
-    /// Lemon Studio's icon for the channel (by name), kept in `.lemon`; FL's own is [`ChannelRack::icon`].
+    /// Lemon Studio's icon for the channel (by name), kept in `.onir`; FL's own is [`ChannelRack::icon`].
     pub lemon_icon: Option<String>,
 }
 
@@ -1507,6 +1507,11 @@ impl Note {
     }
 }
 
+/// The most effect slots a mixer track can have (a mixer place in the file has room for 64), and the slots a new track
+/// shows.
+pub const SLOTS: usize = 64;
+pub const NEW_SLOTS: u8 = 10;
+
 #[derive(Debug, Clone)]
 pub struct MixerTrack {
     /// The track's stable identity ([`Id`]).
@@ -1516,8 +1521,10 @@ pub struct MixerTrack {
     pub name: Option<String>,
     pub color: Option<Rgb>,
     pub enabled: bool,
-    /// Effects by slot (0..10); `None` = empty slot.
-    pub slots: [Option<SlotPlugin>; 10],
+    /// Effects by slot; `None` = empty slot.
+    pub slots: [Option<SlotPlugin>; SLOTS],
+    /// The slots the track shows, as stored; [`MixerTrack::slot_rows`] counts the ones holding an effect too.
+    pub slot_count: u8,
     /// Destination tracks this track sends to.
     pub routes: Vec<u16>,
     /// Explicit send levels `(destination, level 0..=1)`; routes without an entry send at unity
@@ -1545,8 +1552,8 @@ pub struct MixerTrack {
     /// is (spec: ui/mixer-selection.md §4).
     pub mute_lock: bool,
     /// Per slot: enabled (the slot LED) and mix level 0..=1 (spec: ui/mixer.md §7).
-    pub slot_on: [bool; 10],
-    pub slot_mix: [f64; 10],
+    pub slot_on: [bool; SLOTS],
+    pub slot_mix: [f64; SLOTS],
     /// The three-band equaliser as stored, per band `[gain, frequency, width]`: gain -1800..=1800 in 0.01 dB,
     /// frequency and width 0..=65536 (spec: audio/mixer.md "Equaliser"). Band 1 low shelf, 2 peaking, 3 high shelf.
     pub eq: [[i32; 3]; 3],
@@ -1574,13 +1581,13 @@ pub struct MixerTrack {
     pub rec_source: u8,
     pub monitor: u8,
     /// Per slot: the slot plugin's CPU switches (event 212 flags; they follow the plugin when it moves).
-    pub slot_cpu: [PluginCpu; 10],
-    /// Lemon Studio's own per slot: a name typed for it, its colour and its icon (by name), kept in `.lemon` (FL's file
+    pub slot_cpu: [PluginCpu; SLOTS],
+    /// Lemon Studio's own per slot: a name typed for it, its colour and its icon (by name), kept in `.onir` (FL's file
     /// has none); they follow the slot's track when it moves.
-    pub slot_names: [Option<String>; 10],
-    pub slot_colors: [Option<Rgb>; 10],
-    pub slot_icons: [Option<String>; 10],
-    /// Lemon Studio's icon for the track (by name), kept in `.lemon`; FL's own is [`MixerTrack::icon`].
+    pub slot_names: [Option<String>; SLOTS],
+    pub slot_colors: [Option<Rgb>; SLOTS],
+    pub slot_icons: [Option<String>; SLOTS],
+    /// Lemon Studio's icon for the track (by name), kept in `.onir`; FL's own is [`MixerTrack::icon`].
     pub lemon_icon: Option<String>,
     /// Armed for disk recording (the strip's record button). Not saved, and not part of the track: tracks that differ
     /// only here are equal (spec: audio/track-io.md §1.5).
@@ -1602,6 +1609,7 @@ impl PartialEq for MixerTrack {
             color,
             enabled,
             slots,
+            slot_count: _,
             routes,
             send_levels,
             volume,
@@ -1639,6 +1647,7 @@ impl PartialEq for MixerTrack {
             && *color == o.color
             && *enabled == o.enabled
             && *slots == o.slots
+            && self.slot_rows() == o.slot_rows()
             && *routes == o.routes
             && *send_levels == o.send_levels
             && *volume == o.volume
@@ -1706,7 +1715,8 @@ impl MixerTrack {
             name: None,
             color: None,
             enabled: true,
-            slots: Default::default(),
+            slots: [const { None }; SLOTS],
+            slot_count: NEW_SLOTS,
             routes: if index == 0 { Vec::new() } else { vec![0] },
             send_levels: Vec::new(),
             volume: Some(0.8),
@@ -1719,8 +1729,8 @@ impl MixerTrack {
             dock: if index == 0 { DOCK_LEFT } else { DOCK_MIDDLE },
             threaded: true,
             mute_lock: false,
-            slot_on: [true; 10],
-            slot_mix: [1.0; 10],
+            slot_on: [true; SLOTS],
+            slot_mix: [1.0; SLOTS],
             eq: EQ_DEFAULT,
             latency_out: 0.0,
             latency_in: 0.0,
@@ -1731,14 +1741,20 @@ impl MixerTrack {
             audio_out: if index == 0 { 0 } else { -1 },
             rec_source: REC_POST_EQ,
             monitor: MONITOR_ARMED,
-            slot_cpu: [PluginCpu::default(); 10],
-            slot_names: Default::default(),
-            slot_colors: Default::default(),
-            slot_icons: Default::default(),
+            slot_cpu: [PluginCpu::default(); SLOTS],
+            slot_names: [const { None }; SLOTS],
+            slot_colors: [None; SLOTS],
+            slot_icons: [const { None }; SLOTS],
             lemon_icon: None,
             armed: false,
             origin: None,
         }
+    }
+
+    /// How many effect slots the track shows: its own count, a new track's at least, and never fewer than its effects need.
+    pub fn slot_rows(&self) -> usize {
+        let used = self.slots.iter().rposition(Option::is_some).map_or(0, |k| k + 1);
+        used.max(usize::from(self.slot_count.max(NEW_SLOTS))).min(SLOTS)
     }
 
     /// The track's input is heard: one is chosen, and the monitor mode is On, or When armed with the track armed
@@ -1815,7 +1831,7 @@ pub struct Clip {
     /// The stored record (fields not modeled are written back from here; a new clip gets FL's defaults).
     pub raw: [u8; CLIP_RECORD_LEN],
     /// An audio clip's own pitch, pan and reverse (Clip Properties; spec: ui/playlist-clip-properties.md). Not in the
-    /// FLP record: where FL keeps them is not measured. A `.lemon` file keeps them in its own event.
+    /// FLP record: where FL keeps them is not measured. A `.onir` file keeps them in its own event.
     pub props: ClipProps,
 }
 
@@ -2302,7 +2318,7 @@ pub struct PlaylistTrack {
     /// Performance settings (bytes 22..46; spec: ui/performance-mode.md §4).
     pub perf: PerfSettings,
     /// The source this track is locked to: Draw and Paint place it here whatever the picker's current source is
-    /// (TOOLS ▸ Lock all tracks to their clips). Lemon Studio's design: no FLP field stores it, a `.lemon`
+    /// (TOOLS ▸ Lock all tracks to their clips). Lemon Studio's design: no FLP field stores it, a `.onir`
     /// file's own events do (os-app `lemon_state`; spec: ui/playlist.md "Locking tracks to their clips").
     pub clip_lock: Option<ClipSource>,
     /// The track's link to a mixer track or a channel: the original's audio and instrument tracks (event 238 bytes 49 to
@@ -2823,17 +2839,16 @@ pub mod target {
         }
         let hi = (t >> 16) as u16;
         let lo = t as u16;
-        if (0x7000..0x7000 + 128 * 64).contains(&hi) && lo >= PLUGIN_PARAM {
+        // 0x7FFF_FFFF links to nothing.
+        if (0x7000..0x7000 + 128 * 64).contains(&hi) && lo >= PLUGIN_PARAM && t != 0x7FFF_FFFF {
             let loc = hi - 0x7000;
-            if loc % 64 < 10 {
-                return Target::SlotParam(loc / 64, (loc % 64) as u8, lo - PLUGIN_PARAM);
-            }
+            return Target::SlotParam(loc / 64, (loc % 64) as u8, lo - PLUGIN_PARAM);
         }
         if hi < 0x4000 && lo >= PLUGIN_PARAM {
             return Target::ChannelParam(hi, lo - PLUGIN_PARAM);
         }
         // Mixer places from FL 24.2 on (spec: flp/layouts.md "Mixer places", "Parameter ids in an automation link").
-        if (0x7000..0x7000 + 127 * 64).contains(&hi) && (hi - 0x7000) % 64 < 10 {
+        if (0x7000..0x7000 + 127 * 64).contains(&hi) {
             let (track, slot) = ((hi - 0x7000) / 64, ((hi - 0x7000) % 64) as u8);
             let id = lo as u8;
             return match lo >> 8 {

@@ -280,7 +280,7 @@ mod tests {
         );
     }
 
-    /// A `.lemon` file keeps each clip's pitch, Fine, pan and reverse in its own event; an FLP leaves them out (where FL
+    /// A `.onir` file keeps each clip's pitch, Fine, pan and reverse in its own event; an FLP leaves them out (where FL
     /// keeps them is not measured), so its clip records stay FL's.
     #[test]
     fn settings_round_trip_through_a_lemon_file() {
@@ -295,7 +295,7 @@ mod tests {
         let want = clips(&app.state.session)[1].props;
         let d = std::env::temp_dir().join(format!("os-app-clip-props-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        for (name, kept) in [("Props.lemon", true), ("Props.flp", false)] {
+        for (name, kept) in [("Props.onir", true), ("Props.flp", false)] {
             app.save_to(d.join(name));
             let said = app.state.message.clone().unwrap_or_default();
             assert_eq!(said.contains("not stored yet: audio clip pitch, pan and reverse"), !kept, "{name}: {said}");
@@ -315,15 +315,15 @@ mod tests {
             assert_eq!(at(0, true), Default::default(), "{name}");
         }
         // A build without the settings warns that the file uses them.
-        app.save_to(d.join("Props.lemon"));
-        let bytes = std::fs::read(d.join("Props.lemon")).unwrap();
+        app.save_to(d.join("Props.onir"));
+        let bytes = std::fs::read(d.join("Props.onir")).unwrap();
         let named = bytes.windows(os_session::clip_reverse::FEATURE.len()).any(|w| w == os_session::clip_reverse::FEATURE.as_bytes());
         assert!(named, "the file names the feature");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The whole way through Lemon Sampler, as FILE ▸ Export audio plays it: a clip of a rising ramp reversed plays
-    /// falling, and pitched an octave up plays it twice as fast. With `reopen` the project is saved as a `.lemon` file
+    /// falling, and pitched an octave up plays it twice as fast. With `reopen` the project is saved as a `.onir` file
     /// and opened in a new app first, which exports it without any edit (the reversed copy is switched on as the
     /// project's samplers start).
     #[test]
@@ -344,7 +344,7 @@ mod tests {
             crate::playlist::add_audio_clip(&mut a.state, &wav.to_string_lossy(), 0, 0).expect("audio clip added");
             let row = a.state.session.project.channels.len() - 1;
             a.plugin_tick();
-            assert!(a.state.session.hosted_rows.contains(&row), "Lemon Sampler hosts the audio clip channel");
+            assert!(a.state.session.hosted_rows.contains(&row), "Braise Sampler hosts the audio clip channel");
             a.state.session.transport.set_instruments(a.state.session.plugins.instruments());
             a.state.playlist.sel = vec![clips(&a.state.session).len() - 1];
             if rev {
@@ -352,7 +352,7 @@ mod tests {
             }
             run(&mut a, Cmd::PitchSelected(semis));
             os_session::clip_reverse::sync(&a.state.session);
-            let saved = std::env::temp_dir().join(format!("os-app-clip-rev-{}-{rev}-{semis}.lemon", std::process::id()));
+            let saved = std::env::temp_dir().join(format!("os-app-clip-rev-{}-{rev}-{semis}.onir", std::process::id()));
             if reopen {
                 a.save_to(saved.clone());
                 a = fresh();
@@ -409,7 +409,7 @@ mod tests {
         };
         let copy_on = |a: &App, row: usize| {
             let p = &a.state.session.plugins;
-            let info = p.param_infos(row).into_iter().find(|i| i.name == lemon_sampler::params::REVERSED_COPY).expect("Lemon Sampler");
+            let info = p.param_infos(row).into_iter().find(|i| i.name == lemon_sampler::params::REVERSED_COPY).expect("Braise Sampler");
             p.param_value(row, info.id).expect("its value") > 0.5
         };
         let mut a = fresh();
@@ -423,7 +423,7 @@ mod tests {
         run(&mut a, Cmd::ReverseSelected);
         os_session::clip_reverse::sync(&a.state.session);
         assert!(copy_on(&a, row));
-        let saved = std::env::temp_dir().join(format!("os-app-rev-copy-{}.lemon", std::process::id()));
+        let saved = std::env::temp_dir().join(format!("os-app-rev-copy-{}.onir", std::process::id()));
         a.save_to(saved.clone());
         let mut b = fresh();
         b.open(saved.clone());
@@ -477,12 +477,12 @@ mod tests {
         assert_eq!(pitch_label(&c), None);
     }
 
-    /// Writes `.lemon` projects for checking the playlist's clip edits in the real app (`lemonstudio <file> --view
+    /// Writes `.onir` projects for checking the playlist's clip edits in the real app (`lemonstudio <file> --view
     /// playlist --wait --screenshot <png>`, `lemonstudio --render <file> <wav> --builtin-only`) into the folder named by
-    /// `OS_PLAYLIST_CHECK_DIR`: `ramp.wav` (a rising 2 s ramp), `props.lemon` (the ramp plain on track 1, reversed and
-    /// panned left on track 2, an octave up on track 3), `reversed.lemon`, `pitched.lemon`, `chop.lemon` (chopped by
-    /// beat), `merge.lemon` (two pattern clips merged) and `clone.lemon` (track 1 cloned). Each project is opened again
-    /// and saved as `<name>-resaved.lemon`; the clips' settings must survive.
+    /// `OS_PLAYLIST_CHECK_DIR`: `ramp.wav` (a rising 2 s ramp), `props.onir` (the ramp plain on track 1, reversed and
+    /// panned left on track 2, an octave up on track 3), `reversed.onir`, `pitched.onir`, `chop.onir` (chopped by
+    /// beat), `merge.onir` (two pattern clips merged) and `clone.onir` (track 1 cloned). Each project is opened again
+    /// and saved as `<name>-resaved.onir`; the clips' settings must survive.
     #[test]
     #[ignore]
     fn write_check_projects() {
@@ -495,7 +495,7 @@ mod tests {
         let wav = wav.to_string_lossy().to_string();
         let save = |app: &mut App, name: &str| {
             // Windows are kept as f32 in the file, as in FL's.
-            let path = dir.join(format!("{name}.lemon"));
+            let path = dir.join(format!("{name}.onir"));
             app.save_to(path.clone());
             let mut back = App::new(None);
             back.open(path);
@@ -507,7 +507,7 @@ mod tests {
             };
             let (want, got) = (of(app), of(&back));
             assert_eq!(got, want, "{name} opens as saved");
-            back.save_to(dir.join(format!("{name}-resaved.lemon")));
+            back.save_to(dir.join(format!("{name}-resaved.onir")));
             eprintln!("{name}: {want:?}");
         };
         let audio = |tracks: &[(bool, i32, f32)]| {

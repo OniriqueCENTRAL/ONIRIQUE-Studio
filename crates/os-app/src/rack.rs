@@ -423,13 +423,13 @@ pub struct RackUi {
     /// The selected channel at the last tick (`filter_tick`).
     pub filter_seen: Option<usize>,
     /// The channel each live note source is locked to (§18 Receive notes from ▸), indexed by [`NoteSrc`]; a source
-    /// without one plays the focused channel. Saved in `.lemon` files only (`lemon_state`; the original's file was not
+    /// without one plays the focused channel. Saved in `.onir` files only (`lemon_state`; the original's file was not
     /// measured).
     pub note_lock: [Option<usize>; 2],
     /// Show waveform preview (§18, Lemon Studio's design): the channels, by id, whose name button shows their sample's
-    /// waveform. Saved in `.lemon` files only (`lemon_state`; the original's file was not measured).
+    /// waveform. Saved in `.onir` files only (`lemon_state`; the original's file was not measured).
     pub wave_preview: BTreeSet<u32>,
-    /// MIDI channel through (§18): the channels, by id, with it unticked; it is ticked by default. Saved in `.lemon` files
+    /// MIDI channel through (§18): the channels, by id, with it unticked; it is ticked by default. Saved in `.onir` files
     /// only (`lemon_state`).
     pub through_off: BTreeSet<u32>,
 }
@@ -2512,8 +2512,8 @@ pub fn key(app: &mut App, key: &crate::keys::Key, ctrl: bool, alt: bool) -> bool
         }
         // (shift / ctrl +) 0..9: mute / solo channels 1..10 when the typing keyboard does not take the digits (§10); it
         // takes the plain ones only, so Ctrl + a digit solos with it on too.
-        Key::Character(c) if !alt && (ctrl || !app.typing_on()) && c.len() == 1 && c.chars().all(|d| d.is_ascii_digit()) => {
-            let d = c.parse::<usize>().unwrap_or(0);
+        Key::Character(_) if !alt && !shift && (ctrl || !app.typing_on()) && (0..10).any(|d| app.digit_key(key, d)) => {
+            let d = (0..10).find(|&d| app.digit_key(key, d)).map_or(0, usize::from);
             let r = if d == 0 { 9 } else { d - 1 };
             let s = &mut app.state;
             if r < s.session.project.channels.len() {
@@ -4191,7 +4191,7 @@ mod tests {
         app.state.session.plugins.available = crate::plugins::builtin();
         let r = sampler_row(&app);
         app.plugin_tick();
-        assert!(app.state.session.hosted_rows.contains(&r), "Lemon Sampler hosts the row");
+        assert!(app.state.session.hosted_rows.contains(&r), "Braise Sampler hosts the row");
         let params = |app: &App| {
             let st = app.state.session.plugins.state(r).expect("state");
             let (_, json) = crate::plugins::state_json(&st);

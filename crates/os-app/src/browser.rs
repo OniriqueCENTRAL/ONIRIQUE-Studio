@@ -607,7 +607,7 @@ impl App {
         let slot = || {
             let k = match hit.action {
                 Action::Mix(crate::mixer::MHit::SlotName(k) | crate::mixer::MHit::SlotArrow(k)) => k,
-                _ => (0..10).find(|&k| crate::edit::mixer::slot_name(&s.session, s.selected_mixer, k).is_none())?,
+                _ => (0..os_model::SLOTS as u8).find(|&k| crate::edit::mixer::slot_name(&s.session, s.selected_mixer, k).is_none())?,
             };
             let part = |a: Action| self.hits.iter().rev().find(|h| h.action == a).map(|h| h.rect);
             let name = part(Action::Mix(crate::mixer::MHit::SlotName(k)))?;
@@ -1542,7 +1542,7 @@ mod tests {
         // "Add to plugin database (flag as favorite)" of a hosted plugin toggles the same star.
         app.state.session.project = crate::locked::Locked::new(crate::projects::test_project());
         let row = 0;
-        app.state.session.plugins.create(row, 0).expect("Lemon Sampler hosted");
+        app.state.session.plugins.create(row, 0).expect("Braise Sampler hosted");
         assert!(app.browser_cmd(BCmd::Star(row)).is_some_and(|m| m.contains("no longer")));
         assert!(!app.state.plugdb.prefs.is_favorite(&uid));
         assert_eq!(labels(&app), Vec::<String>::new());

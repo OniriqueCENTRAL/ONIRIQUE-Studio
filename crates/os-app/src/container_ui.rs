@@ -438,7 +438,34 @@ impl App {
                 v.insert(*key, crate::plugin_window::ChannelInfo { name: format!("{name} ({})", info.name), icon: m.and_then(|m| m.icon), ..info.clone() });
             }
         }
+        if self.state.session.plugins.hosted.contains_key(&os_session::stream::KEY) {
+            let info = crate::plugin_window::ChannelInfo { name: os_session::stream::NAME.into(), icon: None, target: "Stream".into(), enabled: true, volume: 1.0, pan: 0.0, pitch_cents: 0, range: 2, track: 0, max_track: 0, misc: None };
+            v.insert(os_session::stream::KEY, info);
+        }
         v
+    }
+
+    /// Settings > Stream's button and a right click on the mixer's: ONIRIQUE STREAM's window, turned on first.
+    pub fn stream_window(&mut self) -> Option<String> {
+        self.state.session.settings.set_check(&crate::prefs::STREAM, true);
+        if let Some(e) = os_session::stream::tick(&mut self.state.session) {
+            return Some(e);
+        }
+        if !os_session::stream::active(&self.state.session) {
+            return Some(format!("{} is not installed", os_session::stream::NAME));
+        }
+        self.open_member_key(os_session::stream::KEY)
+    }
+
+    /// Every tick: ONIRIQUE STREAM follows its switch.
+    pub fn stream_tick(&mut self) {
+        let was = os_session::stream::active(&self.state.session);
+        if let Some(e) = os_session::stream::tick(&mut self.state.session) {
+            self.state.message = Some(e);
+        }
+        if was != os_session::stream::active(&self.state.session) {
+            self.invalidate();
+        }
     }
 
     /// Where member `key` plays, for the performance monitor: "Bus 2, slot 1, container", "Lemon Trio, container".
@@ -814,7 +841,7 @@ mod tests {
     /// the container's chain plays it and its window opens; one undo step brings the instrument back, a redo the
     /// container. Add ▸ in its window offers instruments and effects; an instrument added layers over the first, an
     /// effect works on both. A member's parameters and levels are the channel's parameters naming it; its undo steps
-    /// go by the channel's id. Saved to a .lemon file and opened again, the container comes back.
+    /// go by the channel's id. Saved to a .onir file and opened again, the container comes back.
     #[test]
     fn wrap_a_channels_instrument() {
         use crate::typein::Target as T;
@@ -929,7 +956,7 @@ mod tests {
         // Saved and opened again.
         let d = std::env::temp_dir().join(format!("lemon-container-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let path = d.join("Channel.lemon");
+        let path = d.join("Channel.onir");
         a.save_to(path.clone());
         let saved = members(&a.state.session, 0, CHANNEL).unwrap();
         let mut back = App::new(None);
@@ -1069,7 +1096,7 @@ mod tests {
     /// A member's own name, colour, icon and CPU switches (spec §4.5): the member window's entries set them, one undo
     /// step each; the name shows in the container's list, the window's title and clip names; Auto-bypass when silent
     /// reaches the chain without rebuilding it; Wrap all gives an emptied slot's name, colour, icon and switches to its
-    /// member; all of it is saved with the container (state version 4) and opened again from a .lemon file. A version 3
+    /// member; all of it is saved with the container (state version 4) and opened again from a .onir file. A version 3
     /// state opens with the defaults.
     #[test]
     fn a_members_own_name_colour_icon_and_cpu() {
@@ -1171,10 +1198,10 @@ mod tests {
         tick(&mut a);
         assert_eq!(members(&a.state.session, 2, 1).unwrap(), saved);
 
-        // Saved in a .lemon file and opened again.
+        // Saved in a .onir file and opened again.
         let d = std::env::temp_dir().join(format!("lemon-container-own-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let path = d.join("Own.lemon");
+        let path = d.join("Own.onir");
         a.save_to(path.clone());
         let saved = members(&a.state.session, 2, 1).unwrap();
         let mut back = App::new(None);
@@ -1207,7 +1234,7 @@ mod tests {
         a.reset_hosted();
         a.state.session.plugins.effects = crate::plugins::builtin_effects();
         let effect = |a: &App, n: &str| a.state.session.plugins.effects.iter().position(|e| e.desc.name == n).unwrap_or_else(|| panic!("{n}"));
-        let (lim, delay) = (effect(&a, "Lemon Limiter"), effect(&a, "Lemon Delay"));
+        let (lim, delay) = (effect(&a, "Braise Limiter"), effect(&a, "Braise Delay"));
         let wrapped = os_flp::wrapper::encode(None, &crate::project_plugins::plugin_ref(&a.state.session.plugins.effects[delay].desc, vec![9, 9]));
         let fl_lim = [7u8; 169];
         let nodes: [(&str, &str, &[u8]); 3] = [("Fruity Limiter", "Compressor", &fl_lim), ("Fruity Squeeze", "Fruity Squeeze", &[5, 5]), (os_flp::wrapper::WRAPPER, "Echo", &wrapped)];
@@ -1229,7 +1256,7 @@ mod tests {
             shown,
             [(1, uid(lim), 1.0, 0.0, Some("Compressor".into())), (2, "native:Fruity Squeeze".into(), 1.0, 0.0, None), (3, uid(delay), 1.0, 0.0, Some("Echo".into()))]
         );
-        assert_eq!(list[0].state, crate::plugins::recreation_state_from_fl("Lemon Limiter", &fl_lim).unwrap(), "the recreation's reader");
+        assert_eq!(list[0].state, crate::plugins::recreation_state_from_fl("Braise Limiter", &fl_lim).unwrap(), "the recreation's reader");
         assert_eq!((list[1].name.as_str(), list[1].state.as_slice()), ("Fruity Squeeze", &[5, 5][..]), "kept");
         assert_eq!(list[2].state, [9, 9], "the wrapped plugin's own state");
         let t = crate::mixer::track(&a.state.session, 2).unwrap();

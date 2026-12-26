@@ -38,6 +38,14 @@ impl Design {
         }
     }
 
+    /// The name people read (`name` is the one files keep).
+    pub fn label(self) -> &'static str {
+        match self {
+            Design::Citrus => "Citrus",
+            Design::Lemon => "Nuit & Braise",
+        }
+    }
+
     /// A skin by name; `Classic` (Citrus's old name, still in older `design.txt` files) is Citrus.
     pub fn parse(s: &str) -> Option<Design> {
         if s.trim().eq_ignore_ascii_case("classic") {
@@ -179,8 +187,8 @@ pub fn classic_keys() -> Keys {
     }
 }
 
-/// The ONIRIQUE brand palette, "Nuit & Braise": a dried-blood anodised front panel, bone silk-screen, and ember kept
-/// for what gives off light. (The module keeps the name the code it comes from gives it.)
+/// The ONIRIQUE brand palette, "Nuit & Braise": a night of near-neutral greys told apart by their lightness, bone
+/// silk-screen, and ember kept for what is lit or chosen. (The module keeps the name the code it comes from gives it.)
 pub mod lemon {
     use crate::Color;
     /// Ember: "on" controls, selection, notes, lit steps.
@@ -188,36 +196,37 @@ pub mod lemon {
     /// Hot ember: the bright top of lit controls, hover on lit controls.
     pub const HIGHLIGHT: Color = Color::rgb(0xff8e9a);
     /// The front panel (toolbar).
-    pub const DARK: Color = Color::rgb(0x2b1d1b);
+    pub const DARK: Color = Color::rgb(0x2e2a2b);
     /// Raised metal: faces on hover, hairlines, knob tracks.
-    pub const DARK_HIGHLIGHT: Color = Color::rgb(0x4d3c3b);
-    /// Ink on ember, unlit LEDs.
-    pub const COLORED_DARK: Color = Color::rgb(0x2a080c);
+    pub const DARK_HIGHLIGHT: Color = Color::rgb(0x554d4f);
+    /// Ember gone dark: unlit LEDs, the row chosen in a list.
+    pub const COLORED_DARK: Color = Color::rgb(0x541620);
+    /// Ink on ember.
+    pub const INK: Color = Color::rgb(0x1f0508);
     /// A lit control: smoked glass with the ember behind it, and the ink on it.
-    pub const LIT_TOP: Color = Color::rgb(0x6b101d);
-    pub const LIT_BOTTOM: Color = Color::rgb(0x33060b);
+    pub const LIT_TOP: Color = Color::rgb(0x8a1526);
+    pub const LIT_BOTTOM: Color = Color::rgb(0x560b17);
     pub const LIT_INK: Color = Color::rgb(0xffd2d6);
     /// Deep ember: edges of lit controls.
-    pub const DEEP: Color = Color::rgb(0x960a1e);
+    pub const DEEP: Color = Color::rgb(0xb8203a);
     /// Silk-screen on the panel.
-    pub const TEXT: Color = Color::rgb(0xeadcd9);
+    pub const TEXT: Color = Color::rgb(0xf4eeec);
 }
 
-/// Lemon: Classic lightness -> Lemon lightness. Classic's toolbar (0.19) lands on DARK (#3b3b3b, 0.231) and the
-/// 0.33 raised greys on DARK_HIGHLIGHT (#666666, 0.40); the near-black lists and rulers lift to about #151515.
+/// Classic lightness -> this skin's: Classic's toolbar (0.19) lands on DARK, its 0.33 raised greys on DARK_HIGHLIGHT.
 const LEMON_RAMP: &[(f32, f32)] = &[
     (0.0, 0.030),
-    (0.03, 0.040),
-    (0.06, 0.050),
-    (0.10, 0.066),
-    (0.13, 0.082),
-    (0.155, 0.102),
-    (0.19, 0.137),
-    (0.23, 0.172),
-    (0.27, 0.205),
-    (0.33, 0.265),
-    (0.5, 0.490),
-    (0.8, 0.815),
+    (0.03, 0.050),
+    (0.06, 0.075),
+    (0.10, 0.098),
+    (0.13, 0.120),
+    (0.155, 0.140),
+    (0.19, 0.172),
+    (0.23, 0.210),
+    (0.27, 0.245),
+    (0.33, 0.315),
+    (0.5, 0.500),
+    (0.8, 0.820),
     (1.0, 1.000),
 ];
 
@@ -226,7 +235,7 @@ fn map_of(d: Design) -> Option<DesignMap> {// This code is a part of L e m o n S
         Design::Citrus => None,
         Design::Lemon => Some(DesignMap {
             ramp: LEMON_RAMP,
-            tint: (6.0, 0.2),
+            tint: (345.0, 0.045),
             accent: lemon::MAIN,
             highlight: lemon::MAIN,
             mute: lemon::MAIN,
@@ -244,40 +253,40 @@ fn overrides(d: Design) -> Vec<(&'static str, Color)> {
         Design::Citrus => vec![],
         Design::Lemon => vec![
             ("toolbar", DARK),
-            ("toolbar_line", c(0x1d1312)),
-            ("toolbar_edge", c(0x352624)),
-            ("sunken", c(0x1e1412)),
-            ("sunken_dark", c(0x170f0e)),
-            ("time_panel", c(0x170f0e)),
-            ("menu_panel", c(0x241817)),
+            ("toolbar_line", c(0x1c191a)),
+            ("toolbar_edge", c(0x403a3c)),
+            ("sunken", c(0x211e1f)),
+            ("sunken_dark", c(0x171415)),
+            ("time_panel", c(0x171415)),
+            ("menu_panel", c(0x353031)),
             ("menu_text", TEXT),
-            ("news_panel", c(0x241817)),
-            ("button", c(0x332422)),
-            ("button_hi", c(0x3d2e2d)),
-            ("glyph", c(0xe6d5d3)),
-            ("glyph_dim", c(0x87706e)),
+            ("news_panel", c(0x353031)),
+            ("button", c(0x403a3c)),
+            ("button_hi", c(0x4d4648)),
+            ("glyph", c(0xeae2e0)),
+            ("glyph_dim", c(0xa09593)),
             ("text", TEXT),
-            ("text_dim", c(0xa58f8c)),
-            ("text_faint", c(0x796361)),
+            ("text_dim", c(0xbdb2b0)),
+            ("text_faint", c(0xa89d9b)),
             ("on_top", LIT_TOP),
             ("on_bottom", LIT_BOTTOM),
             ("on_glyph", LIT_INK),
             ("pill", MAIN),
-            ("pill_text", LIT_INK),
+            ("pill_text", c(0xfffafa)),
             ("record", c(0xff5a68)),
-            ("tempo_box", c(0x1e1412)),
+            ("tempo_box", c(0x211e1f)),
             ("accent", MAIN),
             ("accent_dim", COLORED_DARK),
-            ("workspace", c(0x1a1110)),
-            ("watermark", c(0x201514)),
-            ("version_text", c(0x423231)),
-            ("browser_title", c(0x241817)),
-            ("browser_tabs", c(0x1e1412)),
+            ("workspace", c(0x1c191a)),
+            ("watermark", c(0x242021)),
+            ("version_text", c(0x6f6564)),
+            ("browser_title", c(0x353031)),
+            ("browser_tabs", c(0x211e1f)),
             ("browser_tab_outline", MAIN),
-            ("browser_list", c(0x140d0c)),
-            ("browser_row_hi", c(0x241817)),
-            ("browser_folder", c(0xddc9c7)),
-            ("browser_footer", c(0x1e1412)),
+            ("browser_list", c(0x171415)),
+            ("browser_row_hi", c(0x352f31)),
+            ("browser_folder", c(0xddd3d1)),
+            ("browser_footer", c(0x211e1f)),
             ("browser_search", MAIN),
             ("cat_project", MAIN),
             ("cat_recent", c(0xd9b48a)),
@@ -285,79 +294,79 @@ fn overrides(d: Design) -> Vec<(&'static str, Color)> {
             ("cat_plugin_presets", c(0xd79aa6)),
             ("cat_channel_presets", c(0xb79ab8)),
             ("cat_mixer_presets", c(0x9aa3b8)),
-            ("splitter", c(0x1a1110)),
-            ("splitter_dark", c(0x120c0b)),
-            ("window_title", c(0x241817)),
-            ("window_title_float", c(0x241817)),
-            ("window_title_hi", c(0x2d1e1c)),
-            ("window_body", c(0x201514)),
-            ("window_border", c(0x100b0a)),
-            ("picker", c(0x1e1412)),
-            ("track_header", c(0x291b19)),
-            ("overview", c(0x3d2e2d)),
-            ("ruler", c(0x170f0e)),
-            ("ruler_text", c(0x9e8885)),
-            ("grid", c(0x1b1211)),
-            ("grid_alt", c(0x1f1513)),
-            ("grid_gap", c(0x150e0d)),
-            ("grid_bar", c(0x0d0808)),
-            ("scrollbar", c(0x1e1412)),
+            ("splitter", c(0x1c191a)),
+            ("splitter_dark", c(0x131011)),
+            ("window_title", c(0x353031)),
+            ("window_title_float", c(0x353031)),
+            ("window_title_hi", c(0x403a3c)),
+            ("window_body", c(0x292526)),
+            ("window_border", c(0x0f0d0e)),
+            ("picker", c(0x211e1f)),
+            ("track_header", c(0x363132)),
+            ("overview", c(0x5a5254)),
+            ("ruler", c(0x171415)),
+            ("ruler_text", c(0xc0b5b3)),
+            ("grid", c(0x252122)),
+            ("grid_alt", c(0x2b2728)),
+            ("grid_gap", c(0x181516)),
+            ("grid_bar", c(0x0d0b0c)),
+            ("scrollbar", c(0x211e1f)),
             ("playhead", c(0xffecee)),
-            ("mixer_bg", c(0x1a1110)),
-            ("mixer_strip", c(0x221615)),
-            ("mixer_strip_dark", c(0x18100f)),
-            ("mixer_panel", c(0x241817)),
-            ("slot", c(0x1e1412)),
-            ("slot_text", c(0x5e4c4a)),
-            ("slot_text_used", c(0xe1cecc)),
-            ("fader_handle", c(0x443432)),
-            ("meter_low", c(0xb02a3a)),
-            ("meter_high", c(0xff8e9a)),
-            ("meter_clip", c(0xfff4ec)),
-            ("rack_row_box", c(0x2a1c1a)),
-            ("name_button", c(0x332422)),
-            ("name_button_sel", c(0x463634)),
-            ("name_text", c(0xe3d2d0)),
-            ("rack_inset", c(0x241817)),
-            ("rack_inset_border", c(0x1a1110)),
-            ("rack_control_border", c(0x170f0e)),
-            ("step_a", c(0x372827)),
-            ("step_b", c(0x43201f)),
-            ("step_dim_a", c(0x2a1c1a)),
-            ("step_dim_b", c(0x291716)),
-            ("step_dim_border", c(0x201514)),
-            ("step_on", MAIN),
+            ("mixer_bg", c(0x1c191a)),
+            ("mixer_strip", c(0x292526)),
+            ("mixer_strip_dark", c(0x1c191a)),
+            ("mixer_panel", c(0x312c2d)),
+            ("slot", c(0x211e1f)),
+            ("slot_text", c(0x8f8482)),
+            ("slot_text_used", c(0xeae2e0)),
+            ("fader_handle", c(0x5c5456)),
+            ("meter_low", c(0xcdbfbb)),
+            ("meter_high", c(0xf2a65a)),
+            ("meter_clip", c(0xff3b4e)),
+            ("rack_row_box", c(0x353031)),
+            ("name_button", c(0x453f41)),
+            ("name_button_sel", c(0x5a5254)),
+            ("name_text", c(0xf0e8e6)),
+            ("rack_inset", c(0x2e2a2b)),
+            ("rack_inset_border", c(0x1c191a)),
+            ("rack_control_border", c(0x171415)),
+            ("step_a", c(0x4e484a)),
+            ("step_b", c(0x623d43)),
+            ("step_dim_a", c(0x383334)),
+            ("step_dim_b", c(0x3e2f32)),
+            ("step_dim_border", c(0x292526)),
+            ("step_on", c(0xff6674)),
             ("add_hover", MAIN),
-            ("menu_drop", c(0x241817)),
-            ("menu_drop_hi", c(0x5a0d17)),
+            ("menu_drop", c(0x2e2a2b)),
+            ("menu_drop_hi", c(0x7a1626)),
             ("menu_drop_text", TEXT),
-            ("menu_drop_disabled", c(0x796361)),
-            ("menu_pop", c(0x241817)),
-            ("menu_pop_border", c(0x140d0c)),
-            ("menu_pop_hi", c(0x5a0d17)),
+            ("menu_drop_disabled", c(0x8f8482)),
+            ("menu_pop", c(0x2e2a2b)),
+            ("menu_pop_border", c(0x0f0d0e)),
+            ("menu_pop_hi", c(0x7a1626)),
             ("menu_pop_text", TEXT),
-            ("menu_pop_shortcut", c(0xa58f8c)),
-            ("menu_pop_dim", c(0x796361)),
-            ("menu_pop_head", c(0x1e1412)),
-            ("menu_pop_head_text", c(0x87706e)),
-            ("clip", c(0x8a3a42)),
-            ("pr_row", c(0x1e1412)),
-            ("pr_row_black", c(0x18100f)),
-            ("pr_row_sel", c(0x2b1717)),
-            ("pr_row_black_sel", c(0x231111)),
-            ("pr_bar", c(0x0b0707)),
+            ("menu_pop_shortcut", c(0xbdb2b0)),
+            ("menu_pop_dim", c(0x8f8482)),
+            ("menu_pop_head", c(0x211e1f)),
+            ("menu_pop_head_text", c(0xa89d9b)),
+            ("clip", c(0x9a4650)),
+            ("pr_row", c(0x2b2728)),
+            ("pr_row_black", c(0x211e1f)),
+            ("pr_row_sel", c(0x372b2e)),
+            ("pr_row_black_sel", c(0x2b2225)),
+            ("pr_bar", c(0x0d0b0c)),
             ("note_top", MAIN),
             ("note_bottom", c(0xcb2d3e)),
             ("note_rim", c(0x6e0a18)),
-            ("note_text", COLORED_DARK),
+            ("note_text", INK),
             ("note_sel_top", c(0xffecee)),
             ("note_sel_bottom", c(0xffd2d6)),
-            ("note_sel_rim", COLORED_DARK),
-            ("note_sel_text", COLORED_DARK),
+            ("note_sel_rim", INK),
+            ("note_sel_text", INK),
             ("key_white", c(0xe7ddd6)),
             ("key_white_left", c(0xcbbfb8)),
-            ("key_black", c(0x2b1d1b)),
-            ("key_black_left", c(0x1a1110)),
+            ("key_black", c(0x2e2a2b)),
+            ("key_black_left", c(0x1c191a)),
             ("key_c", c(0xd8ccc5)),
             ("key_label", c(0x6e0a18)),
             ("key_lit", HIGHLIGHT),
@@ -366,7 +375,7 @@ fn overrides(d: Design) -> Vec<(&'static str, Color)> {
             ("key_black_lit", MAIN),
             ("key_black_lit_left", c(0x8a2230)),
             ("velocity", MAIN),
-            ("velocity_dot", c(0x2a080c)),
+            ("velocity_dot", c(0x1f0508)),
         ],
     }
 }
@@ -395,6 +404,13 @@ fn skin_palette(design: Design, theme: Option<&FlTheme>) -> Palette {
         (Design::Lemon, Some(Design::Citrus)) => {
             let mut p = palette(Design::Lemon, None);
             retint(&mut p, &FlTheme { colors: None, ..theme.expect("a theme").clone() });
+            return p;
+        }
+        // An ONIRIQUE theme is the brand colours moved to its own, the same on either skin's shapes.
+        (_, None) if theme.is_some_and(|t| t.onirique) => {
+            let mut p = palette(Design::Lemon, None);
+            retint(&mut p, theme.expect("a theme"));
+            p.style = design.style();
             return p;
         }
         _ => {}
@@ -477,7 +493,7 @@ impl Retint {
         let chroma = f32::from(c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b)) / 255.0;
         let (h2, s2) = if chroma > 0.09 {
             let (kh, ks, _) = self.accent(c).hsl();
-            (kh, ks)
+            (kh, ks.min(c.hsl().1))
         } else {
             (h2, s2)
         };
@@ -502,9 +518,12 @@ impl Retint {
         let ((ft, fb), (tt, tb)) = (self.text_from, self.text_to);
         let (fl_, bl) = (ft.hsl().2, fb.hsl().2);
         let t = if (fl_ - bl).abs() > 1e-3 { ((l - bl) / (fl_ - bl)).clamp(-0.2, 1.25) } else { 1.0 };
-        let (th, ts, tl) = tt.hsl();
-        let l2 = tb.hsl().2 + (tl - tb.hsl().2) * t;
-        Color::from_hsl_pub(th, if s > 0.25 { s * 0.6 } else { ts }, l2.clamp(0.0, 1.0), c.a)
+        // Between the two colours themselves: the saturation of a near-white text would colour its dimmer shades.
+        let mid = tb.mix(tt, t);
+        if s <= 0.25 {
+            return mid.with_alpha(c.a);
+        }
+        Color::from_hsl_pub(tt.hsl().0, s * 0.6, mid.hsl().2, c.a)
     }
 }
 
@@ -557,13 +576,23 @@ fn retint(p: &mut Palette, th: &FlTheme) {
             fl::Role::Fixed => match *name {
                 "step_on" | "note_top" | "note_bottom" | "note_rim" | "note_text" | "note_sel_top" | "note_sel_bottom"
                 | "note_sel_rim" | "note_sel_text" | "key_label" | "clip" | "cat_project" | "velocity" | "velocity_dot" => r.accent(c),
-                "meter_low" | "meter_high" => r.highlight(c),
                 _ => c,
             },
         };
         *p.get_mut(name).expect("token") = v;
     }
     fl::finish(p, th, skin.note_top, true);
+    // The pill's ink on a light highlight; on light surfaces, the meters and the categories dark enough to be read.
+    if p.pill.hsl().2 > 0.62 {
+        p.pill_text = lemon::INK;
+    }
+    if p.mixer_strip_dark.hsl().2 > 0.5 {
+        (p.meter_low, p.meter_high, p.meter_clip) = (p.meter_low.shade(-0.55), p.meter_high.shade(-0.3), p.meter_clip.shade(-0.2));
+        for name in ["cat_recent", "cat_plugin_db", "cat_plugin_presets", "cat_channel_presets", "cat_mixer_presets"] {
+            let c = p.get_mut(name).expect("token");
+            *c = c.shade(-0.35);
+        }
+    }
     p.xf.retint = Some(r);
 }
 
@@ -611,33 +640,76 @@ mod tests {
         assert_eq!(p.toolbar, lemon::DARK);
         assert_eq!(p.pill, lemon::MAIN);
         assert_eq!(p.on_glyph, lemon::LIT_INK);
-        // Role-mapped literals follow the design: Classic's raised grey lands on the dark highlight,
-        // orange highlights on lemon.
+        // Role-mapped literals follow the design: Classic's raised grey lands on the dark highlight, near neutral;
+        // orange highlights on ember.
         let g = p.s(0x505355);
-        assert!(g.r.abs_diff(0x66) <= 6 && g.r == g.g && g.g == g.b, "{g}");
+        assert!(g.r.abs_diff(lemon::DARK_HIGHLIGHT.r) <= 6 && g.r.abs_diff(g.g) <= 8, "{g}");
         let (h, s, _) = p.h(0xfb9244).hsl();
-        assert!((h - lemon::MAIN.hsl().0).abs() < 4.0 && s > 0.8, "{}", p.h(0xfb9244));
+        assert!((h - lemon::MAIN.hsl().0).abs() < 4.0 && s > 0.7, "{}", p.h(0xfb9244));
         assert_eq!(p.a(0xa8e44a), lemon::MAIN);
     }
 
+    /// Contrast ratio of two opaque colours (WCAG 2).
+    fn ratio(a: Color, b: Color) -> f32 {
+        let l = |c: Color| {
+            let f = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        };
+        let (x, y) = (l(a) + 0.05, l(b) + 0.05);
+        x.max(y) / x.min(y)
+    }
+
+    /// The brand colours and the ONIRIQUE themes read easily, on both skins: text at 7:1, second-rank text at 4.5:1,
+    /// the rest at 3:1, and the surfaces that touch are told apart.
     #[test]
-    fn lemon_text_is_readable() {
-        let p = palette(Design::Lemon, None);
-        for (fg, bg) in [
-            (p.text, p.window_title),
-            (p.text_dim, p.window_title),
-            (p.glyph, p.toolbar),
-            (p.menu_text, p.menu_panel),
-            (p.browser_folder, p.browser_list),
-            (p.pill_text, p.pill),
-            (p.on_glyph, p.on_bottom),
-            (p.menu_pop_text, p.menu_pop_hi),
-            (p.name_text, p.name_button),
-            (p.ruler_text, p.ruler),
-            (p.slot_text_used, p.slot),
-            (p.note_text, p.note_top),
-        ] {
-            assert!(contrast(fg, bg) >= 0.38, "{fg} on {bg}");
+    fn the_onirique_colours_are_readable() {
+        let mut bad = Vec::new();
+        let themes: Vec<(&str, FlTheme)> = crate::presets::PRESETS[..crate::presets::OWN].iter().map(|(n, t)| (*n, FlTheme::parse(t))).collect();
+        let mut looks = vec![("own".to_string(), palette(Design::Lemon, None))];
+        for (n, t) in &themes {
+            looks.extend(Design::ALL.map(|d| (format!("{n} {}", d.name()), palette(d, Some(t)))));
+        }
+        for (name, p) in &looks {
+            let mut need = |what: &str, fg: Color, bg: Color, least: f32| {
+                let r = ratio(fg, bg);
+                if r < least {
+                    bad.push(format!("{name}: {what} {fg} on {bg}: {r:.1} < {least}"));
+                }
+            };
+            need("text", p.text, p.window_title, 7.0);
+            need("menu", p.menu_text, p.menu_panel, 7.0);
+            need("popup", p.menu_pop_text, p.menu_pop, 7.0);
+            need("popup hovered", p.menu_pop_text, p.menu_pop_hi, 4.5);
+            need("glyph", p.glyph, p.toolbar, 7.0);
+            need("channel", p.name_text, p.name_button, 7.0);
+            need("folder", p.browser_folder, p.browser_list, 7.0);
+            need("slot used", p.slot_text_used, p.slot, 7.0);
+            need("dim", p.text_dim, p.window_title, 4.5);
+            need("ruler", p.ruler_text, p.ruler, 4.5);
+            need("track name", p.text_faint, p.track_header, 4.5);
+            need("shortcut", p.menu_pop_shortcut, p.menu_pop, 4.5);
+            need("lit", p.on_glyph, p.on_top, 4.5);
+            need("lit", p.on_glyph, p.on_bottom, 4.5);
+            need("pill", p.pill_text, p.pill, 3.0);
+            need("disabled", p.menu_pop_dim, p.menu_pop, 3.0);
+            need("slot", p.slot_text, p.slot, 3.0);
+            need("accent", p.accent, p.toolbar, 3.0);
+            need("step", p.step_on, p.step_a, 2.0);
+            need("step", p.step_on, p.step_b, 2.0);
+            need("bar line", p.grid_bar, p.grid, 1.15);
+            need("header on grid", p.track_header, p.grid_gap, 1.25);
+            need("button", p.button, p.toolbar, 1.1);
+            need("category", p.cat_plugin_db, p.browser_list, 4.5);
+            need("steps apart", p.step_a, p.rack_inset, 1.3);
+            need("meter", p.meter_low, p.mixer_strip_dark, 3.0);
+        }
+        assert!(bad.is_empty(), "{}\n{}", bad.len(), bad.join("\n"));
+        let p = &looks[0].1;
+        for (fg, bg) in [(p.note_text, p.note_top), (p.note_sel_text, p.note_sel_top), (p.note_top, p.pr_row)] {
+            assert!(ratio(fg, bg) >= 3.0, "{fg} on {bg}");
         }
     }
 

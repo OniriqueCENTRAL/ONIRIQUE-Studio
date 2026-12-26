@@ -92,6 +92,7 @@ pub mod smith;
 pub mod song_pos;
 pub mod stall;
 pub mod step_edit;
+pub mod stream;
 pub mod time;
 pub mod track_links;
 pub mod track_rec;

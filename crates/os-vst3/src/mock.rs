@@ -48,6 +48,10 @@ pub struct Probe {
     /// Plug-in objects alive.
     pub live: AtomicI32,
     pub latency: AtomicU32,
+    /// It asks for a latency restart whenever it is activated.
+    pub asks: AtomicBool,
+    /// The latency it reports once audio ran through it (0: the same).
+    pub settled: AtomicU32,
     /// The controller has the extra parameter.
     pub extra: AtomicBool,
     /// Gain points the processor received (offset, value), in order.
@@ -301,6 +305,9 @@ impl IComponent for Component {
         self.probe.log(format!("comp.set_active {state}"));
         if state != 0 {
             unsafe { self.send(c"activated", i64::from(self.probe.latency.load(Ordering::Acquire))) };
+            if self.probe.asks.load(Ordering::Acquire) {
+                self.probe.controller().restart(8);
+            }
         }
         kResultOk
     }
@@ -405,6 +412,9 @@ impl IAudioProcessor for Component {
         }
         self.gain.set(g);
         if n > 0 {
+            if let s @ 1.. = self.probe.settled.load(Ordering::Acquire) {
+                self.probe.latency.store(s, Ordering::Release);
+            }
             unsafe {
                 if let Some(out) = d.output_param_changes.upgrade() {
                     let mut index = 0;

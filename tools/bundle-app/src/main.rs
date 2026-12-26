@@ -33,9 +33,9 @@ struct Identity {
 
 fn identity(channel: Option<&str>) -> Identity {
     if channel == Some("nightly") {
-        Identity { name: "Lemon Studio Nightly", identifier: "io.github.itsalphaneon.lemonstudio.nightly", icon: "lemonstudio-nightly" }
+        Identity { name: "ONIRIQUE Studio Nightly", identifier: "io.github.itsalphaneon.lemonstudio.nightly", icon: "lemonstudio-nightly" }
     } else {
-        Identity { name: "Lemon Studio", identifier: "io.github.itsalphaneon.lemonstudio", icon: "lemonstudio" }
+        Identity { name: "ONIRIQUE Studio", identifier: "io.github.itsalphaneon.lemonstudio", icon: "lemonstudio" }
     }
 }
 
@@ -165,12 +165,12 @@ mod tests {
     #[test]
     fn a_nightly_is_an_app_of_its_own() {
         let plist = info_plist(&identity(Some("nightly")));
-        assert!(plist.contains("<string>Lemon Studio Nightly</string>") && plist.contains("<string>io.github.itsalphaneon.lemonstudio.nightly</string>"), "{plist}");
+        assert!(plist.contains("<string>ONIRIQUE Studio Nightly</string>") && plist.contains("<string>io.github.itsalphaneon.lemonstudio.nightly</string>"), "{plist}");
         for channel in [None, Some("stable")] {
             let id = identity(channel);
             let plist = info_plist(&id);
             assert_eq!(id.icon, "lemonstudio");
-            assert!(plist.contains("<string>Lemon Studio</string>") && plist.contains("<string>io.github.itsalphaneon.lemonstudio</string>"), "{plist}");
+            assert!(plist.contains("<string>ONIRIQUE Studio</string>") && plist.contains("<string>io.github.itsalphaneon.lemonstudio</string>"), "{plist}");
         }
         // Both name the icon in the catalog as macos-icon.sh compiles it.
         let nightly = info_plist(&identity(Some("nightly")));

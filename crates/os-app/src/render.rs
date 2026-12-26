@@ -124,11 +124,13 @@ pub fn render(o: &Opts) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(5));
     }
     // Effects, wrapped plugins and 3x Osc are hosted on the ticks after loading.
-    let mut last = usize::MAX;
+    let (mut last, mut quiet) = (usize::MAX, 0);
     for _ in 0..400 {
         crate::project_io::host_tick(&mut ses);
         let n = ses.plugins.hosted.len();
-        if n == last && t0.elapsed() > Duration::from_secs(2) {
+        // A few ticks after the last one: a plugin may only settle on its state, and tell its latency, on those.
+        quiet = if n == last { quiet + 1 } else { 0 };
+        if quiet >= 20 && t0.elapsed() > Duration::from_secs(2) {
             break;
         }
         last = n;

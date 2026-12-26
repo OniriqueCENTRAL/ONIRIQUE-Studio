@@ -200,7 +200,7 @@ pub enum EditorEvent {
     Clear(Vec<usize>),
 }
 
-/// Keys from here up are mixer slots, not rack rows: `FX_KEY + track * 16 + slot` (spec: ui/mixer.md §7).
+/// Keys from here up are mixer slots, not rack rows: `FX_KEY + track * SLOTS + slot` (spec: ui/mixer.md §7).
 pub const FX_KEY: usize = 1 << 24;
 
 /// Keys from here up are the effects inside containers (`crate::container`), numbered in the order they were made
@@ -214,12 +214,12 @@ pub const MAX_EDITORS: usize = 25;
 
 /// The `hosted` key of mixer track `track`'s slot `slot`.
 pub fn fx_key(track: u16, slot: u8) -> usize {
-    FX_KEY + usize::from(track) * 16 + usize::from(slot)
+    FX_KEY + usize::from(track) * os_model::SLOTS + usize::from(slot)
 }
 
 /// The mixer (track, slot) of a `hosted` key, `None` for rack rows and container members.
 pub fn fx_of(key: usize) -> Option<(u16, u8)> {
-    (FX_KEY..MEMBER_KEY).contains(&key).then(|| (((key - FX_KEY) / 16) as u16, ((key - FX_KEY) % 16) as u8))
+    (FX_KEY..MEMBER_KEY).contains(&key).then(|| (((key - FX_KEY) / os_model::SLOTS) as u16, ((key - FX_KEY) % os_model::SLOTS) as u8))
 }
 
 #[derive(Default)]
@@ -1040,8 +1040,9 @@ impl Plugins {
 
     /// Closes every window and drops every instance (a new or opened project).
     pub fn clear(&mut self) {
-        self.editor_events.push(EditorEvent::Clear(self.hosted.keys().copied().collect()));
-        self.hosted.clear();
+        // ONIRIQUE STREAM stays: it is the program's (`crate::stream`).
+        self.editor_events.push(EditorEvent::Clear(self.hosted.keys().copied().filter(|&k| k != crate::stream::KEY).collect()));
+        self.hosted.retain(|&k, _| k == crate::stream::KEY);
         self.containers.clear();
         self.presets.clear();
         self.stash.clear();
@@ -1084,6 +1085,11 @@ impl Plugins {
                 }
             }
         }
+    }
+
+    /// The sample rate the instances run at (0: none started yet).
+    pub fn rate(&self) -> u32 {
+        self.rate
     }
 
     /// The voices of every hosted instrument, as their last processed blocks left them (spec: audio/voices.md §5).
@@ -1142,7 +1148,7 @@ impl Plugins {
 /// What the user is told when instance `name` stopped after exception `code`.
 pub fn stopped_message(name: &str, code: u32, effect: bool) -> String {
     let now = if effect { "its slot passes the sound through" } else { "its channel is silent" };
-    format!("{}: {now}. Save your project and restart Lemon Studio to use it again", os_host::guard::stopped_text(name, code))
+    format!("{}: {now}. Save your project and restart ONIRIQUE Studio to use it again", os_host::guard::stopped_text(name, code))
 }
 
 impl Drop for Hosted {
@@ -1183,27 +1189,27 @@ pub fn retired_count() -> usize {
 }
 
 /// Name of Lemon Studio's sampler plugin: it plays and edits every sampler channel (spec: plugins/lemon-sampler.md §7).
-pub const LEMON_SAMPLER: &str = "Lemon Sampler";
+pub const LEMON_SAMPLER: &str = "Braise Sampler";
 /// Name of Lemon Studio's parametric EQ plugin.
-pub const LEMON_EQ: &str = "Lemon Parametric EQ";
+pub const LEMON_EQ: &str = "Braise Parametric EQ";
 /// Lemon Studio's effects compiled in besides the EQ (`builtin_effects`, in this order). They have no file plugin of
 /// their own to be stored as, so a project stores them wrapped, as it stored their plugin files
 /// (`project_plugins::is_wrapped`).
 pub const LINKED_EFFECTS: [&str; 18] = [
-    "Lemon Limiter",
-    "Lemon Reverb",
-    "Lemon Delay",
-    "Lemon Soft Clipper",
-    "Lemon Fast Distortion",
-    "Lemon Balance",
-    "Lemon Stereo Enhancer",
-    "Lemon Transient Processor",
-    "Lemon Chorus",
-    "Lemon Stereo Shaper",
-    "Lemon Filter",
+    "Braise Limiter",
+    "Braise Reverb",
+    "Braise Delay",
+    "Braise Soft Clipper",
+    "Braise Fast Distortion",
+    "Braise Balance",
+    "Braise Stereo Enhancer",
+    "Braise Transient Processor",
+    "Braise Chorus",
+    "Braise Stereo Shaper",
+    "Braise Filter",
     TESLA,
-    "Lemon Flanger",
-    "Lemon Phaser",
+    "Braise Flanger",
+    "Braise Phaser",
     LEMON_PEAK_CONTROLLER,
     LEMON_FORMULA_CONTROLLER,
     LEMON_VOCODER,
@@ -1214,17 +1220,17 @@ pub const LINKED_EFFECTS: [&str; 18] = [
 pub const FILE_MAPPED: [&str; 3] = [LEMON_EQ, PULP_FILTER, PRESS];
 /// Name of Lemon Peak Controller, Lemon Studio's peak follower and LFO controller: its outputs drive the project's links
 /// (spec: plugins/lemon-peak-controller.md).
-pub const LEMON_PEAK_CONTROLLER: &str = "Lemon Peak Controller";
+pub const LEMON_PEAK_CONTROLLER: &str = "Braise Peak Controller";
 /// Name of Lemon Formula Controller, Lemon Studio's formula controller: its output drives the project's links (spec:
 /// plugins/lemon-formula-controller.md).
-pub const LEMON_FORMULA_CONTROLLER: &str = "Lemon Formula Controller";
+pub const LEMON_FORMULA_CONTROLLER: &str = "Braise Formula Controller";
 /// Name of Lemon Vocoder, Lemon Studio's vocoder (spec: plugins/lemon-vocoder.md).
-pub const LEMON_VOCODER: &str = "Lemon Vocoder";
+pub const LEMON_VOCODER: &str = "Braise Vocoder";
 /// The plugin name a project file stores for Vocodex (file-format identifier, kept for interop): slots with it are
 /// played and edited by Lemon Vocoder (spec: plugins/lemon-vocoder.md §6).
 pub use crate::effect_ports::VOCODEX_FILE_NAME;
 /// Name of Lemon Drop, Lemon Studio's audio visualizer (spec: plugins/lemon-drop.md).
-pub const LEMON_DROP: &str = "Lemon Drop";
+pub const LEMON_DROP: &str = "Braise Drop";
 /// The plugin name a project file stores for Wave Candy (file-format identifier, kept for interop): slots with it are
 /// shown by Lemon Drop (spec: plugins/lemon-drop.md "Projects").
 pub const WAVE_CANDY_FILE_NAME: &str = "Wave Candy";
@@ -1249,7 +1255,32 @@ pub const EQ_FILE_NAME: &str = "Fruity Parametric EQ 2";
 /// The built-in plugins' earlier names, newest first, with their names now: "Lemon Parametric EQ 2" and "Lemon 3x Osc"
 /// (2026-10-13 to 2026-10-14), and the "Open" names before the line was renamed "Lemon". Plugin files and preset
 /// folders made earlier still carry them (spec: plugins/plugin-formats.md, identity).
-pub const OLD_NAMES: [(&str, &str); 5] = [
+pub const OLD_NAMES: [(&str, &str); 29] = [
+    // Lemon Studio's names, in its projects and presets.
+    ("Lemon Sampler", "Braise Sampler"),
+    ("Lemon Parametric EQ", "Braise Parametric EQ"),
+    ("Lemon Slicer", "Braise Slicer"),
+    ("Lemon Limiter", "Braise Limiter"),
+    ("Lemon Trio", "Braise Trio"),
+    ("Lemon Reverb", "Braise Reverb"),
+    ("Lemon Delay", "Braise Delay"),
+    ("Lemon Drop", "Braise Drop"),
+    ("Lemon Soft Clipper", "Braise Soft Clipper"),
+    ("Lemon Balance", "Braise Balance"),
+    ("Lemon Chorus", "Braise Chorus"),
+    ("Lemon Phaser", "Braise Phaser"),
+    ("Lemon Flanger", "Braise Flanger"),
+    ("Lemon Drum Sampler", "Braise Drum Sampler"),
+    ("Lemon Transient Processor", "Braise Transient Processor"),
+    ("Lemon Stereo Enhancer", "Braise Stereo Enhancer"),
+    ("Lemon Stereo Shaper", "Braise Stereo Shaper"),
+    ("Lemon Filter", "Braise Filter"),
+    ("Lemon Fast Distortion", "Braise Fast Distortion"),
+    ("Lemon Peak Controller", "Braise Peak Controller"),
+    ("Lemon Formula Controller", "Braise Formula Controller"),
+    ("Lemon Vocoder", "Braise Vocoder"),
+    ("Lemon SoundFont Player", "Braise SoundFont Player"),
+    ("Lemon Container", "Braise Container"),
     ("Lemon Parametric EQ 2", LEMON_EQ),
     ("Lemon 3x Osc", crate::osc3::LEMON_TRIO),
     ("Open Sampler", LEMON_SAMPLER),
@@ -1305,18 +1336,18 @@ pub fn same_uid(a: &str, b: &str) -> bool {
 /// Not Lemon Stereo Shaper: the difference output is the mixer slot's alone (spec: plugins/lemon-stereo-shaper.md §5),
 /// so the engine's own Stereo Shaper keeps playing those slots.
 pub const FL_RECREATIONS: [(&str, &str); 16] = [
-    ("Fruity Limiter", "Lemon Limiter"),
-    ("Fruity Reeverb 2", "Lemon Reverb"),
-    ("Fruity Delay 3", "Lemon Delay"),
-    ("Fruity Soft Clipper", "Lemon Soft Clipper"),
-    ("Fruity Fast Dist", "Lemon Fast Distortion"),
-    ("Fruity Balance", "Lemon Balance"),
-    ("Fruity Stereo Enhancer", "Lemon Stereo Enhancer"),
-    ("Transient Processor", "Lemon Transient Processor"),
-    ("Fruity Chorus", "Lemon Chorus"),
-    ("Fruity Filter", "Lemon Filter"),
-    ("Fruity Flanger", "Lemon Flanger"),
-    ("Fruity Phaser", "Lemon Phaser"),
+    ("Fruity Limiter", "Braise Limiter"),
+    ("Fruity Reeverb 2", "Braise Reverb"),
+    ("Fruity Delay 3", "Braise Delay"),
+    ("Fruity Soft Clipper", "Braise Soft Clipper"),
+    ("Fruity Fast Dist", "Braise Fast Distortion"),
+    ("Fruity Balance", "Braise Balance"),
+    ("Fruity Stereo Enhancer", "Braise Stereo Enhancer"),
+    ("Transient Processor", "Braise Transient Processor"),
+    ("Fruity Chorus", "Braise Chorus"),
+    ("Fruity Filter", "Braise Filter"),
+    ("Fruity Flanger", "Braise Flanger"),
+    ("Fruity Phaser", "Braise Phaser"),
     ("Fruity Peak Controller", LEMON_PEAK_CONTROLLER),
     ("Fruity Formula Controller", LEMON_FORMULA_CONTROLLER),
     (VOCODEX_FILE_NAME, LEMON_VOCODER),
@@ -1369,20 +1400,20 @@ pub fn recreation_state_from_fl(lemon: &str, fl: &[u8]) -> Option<Vec<u8>> {
     use lemon_small_fx::params::plugin_state_from_fl as small;
     Some(match lemon {
         #[cfg(feature = "stock-limiter")]
-        "Lemon Limiter" => lemon_limiter::params::plugin_state_from_fl(fl),
+        "Braise Limiter" => lemon_limiter::params::plugin_state_from_fl(fl),
         #[cfg(feature = "stock-reverb")]
-        "Lemon Reverb" => lemon_reverb::params::plugin_state_from_fl(fl),
+        "Braise Reverb" => lemon_reverb::params::plugin_state_from_fl(fl),
         #[cfg(feature = "stock-delay")]
-        "Lemon Delay" => lemon_delay::params::plugin_state_from_fl(fl),
-        "Lemon Soft Clipper" => small(lemon_small_fx::soft_clipper::SPEC, fl),
-        "Lemon Fast Distortion" => small(lemon_small_fx::fast_distortion::SPEC, fl),
-        "Lemon Balance" => small(lemon_small_fx::balance::SPEC, fl),
-        "Lemon Stereo Enhancer" => small(lemon_small_fx::stereo_enhancer::SPEC, fl),
-        "Lemon Transient Processor" => small(lemon_small_fx::transient_processor::SPEC, fl),
-        "Lemon Chorus" => small(lemon_small_fx::chorus::SPEC, fl),
-        "Lemon Filter" => small(lemon_small_fx::filter::SPEC, fl),
-        "Lemon Flanger" => small(lemon_small_fx::flanger::SPEC, fl),
-        "Lemon Phaser" => small(lemon_small_fx::phaser::SPEC, fl),
+        "Braise Delay" => lemon_delay::params::plugin_state_from_fl(fl),
+        "Braise Soft Clipper" => small(lemon_small_fx::soft_clipper::SPEC, fl),
+        "Braise Fast Distortion" => small(lemon_small_fx::fast_distortion::SPEC, fl),
+        "Braise Balance" => small(lemon_small_fx::balance::SPEC, fl),
+        "Braise Stereo Enhancer" => small(lemon_small_fx::stereo_enhancer::SPEC, fl),
+        "Braise Transient Processor" => small(lemon_small_fx::transient_processor::SPEC, fl),
+        "Braise Chorus" => small(lemon_small_fx::chorus::SPEC, fl),
+        "Braise Filter" => small(lemon_small_fx::filter::SPEC, fl),
+        "Braise Flanger" => small(lemon_small_fx::flanger::SPEC, fl),
+        "Braise Phaser" => small(lemon_small_fx::phaser::SPEC, fl),
         LEMON_PEAK_CONTROLLER => small(lemon_small_fx::peak_controller::SPEC, fl),
         LEMON_FORMULA_CONTROLLER => small(lemon_small_fx::formula_controller::SPEC, fl),
         LEMON_VOCODER => small(lemon_small_fx::vocoder::SPEC, fl),
@@ -1398,20 +1429,20 @@ pub fn fl_from_recreation_state(lemon: &str, blob: &[u8]) -> Option<Vec<u8>> {
     use lemon_small_fx::params::fl_from_plugin_state as small;
     match lemon {
         #[cfg(feature = "stock-limiter")]
-        "Lemon Limiter" => lemon_limiter::params::fl_from_plugin_state(blob),
+        "Braise Limiter" => lemon_limiter::params::fl_from_plugin_state(blob),
         #[cfg(feature = "stock-reverb")]
-        "Lemon Reverb" => lemon_reverb::params::fl_from_plugin_state(blob),
+        "Braise Reverb" => lemon_reverb::params::fl_from_plugin_state(blob),
         #[cfg(feature = "stock-delay")]
-        "Lemon Delay" => lemon_delay::params::fl_from_plugin_state(blob),
-        "Lemon Soft Clipper" => small(lemon_small_fx::soft_clipper::SPEC, blob),
-        "Lemon Fast Distortion" => small(lemon_small_fx::fast_distortion::SPEC, blob),
-        "Lemon Balance" => small(lemon_small_fx::balance::SPEC, blob),
-        "Lemon Stereo Enhancer" => small(lemon_small_fx::stereo_enhancer::SPEC, blob),
-        "Lemon Transient Processor" => small(lemon_small_fx::transient_processor::SPEC, blob),
-        "Lemon Chorus" => small(lemon_small_fx::chorus::SPEC, blob),
-        "Lemon Filter" => small(lemon_small_fx::filter::SPEC, blob),
-        "Lemon Flanger" => small(lemon_small_fx::flanger::SPEC, blob),
-        "Lemon Phaser" => small(lemon_small_fx::phaser::SPEC, blob),
+        "Braise Delay" => lemon_delay::params::fl_from_plugin_state(blob),
+        "Braise Soft Clipper" => small(lemon_small_fx::soft_clipper::SPEC, blob),
+        "Braise Fast Distortion" => small(lemon_small_fx::fast_distortion::SPEC, blob),
+        "Braise Balance" => small(lemon_small_fx::balance::SPEC, blob),
+        "Braise Stereo Enhancer" => small(lemon_small_fx::stereo_enhancer::SPEC, blob),
+        "Braise Transient Processor" => small(lemon_small_fx::transient_processor::SPEC, blob),
+        "Braise Chorus" => small(lemon_small_fx::chorus::SPEC, blob),
+        "Braise Filter" => small(lemon_small_fx::filter::SPEC, blob),
+        "Braise Flanger" => small(lemon_small_fx::flanger::SPEC, blob),
+        "Braise Phaser" => small(lemon_small_fx::phaser::SPEC, blob),
         LEMON_PEAK_CONTROLLER => small(lemon_small_fx::peak_controller::SPEC, blob),
         LEMON_FORMULA_CONTROLLER => small(lemon_small_fx::formula_controller::SPEC, blob),
         LEMON_VOCODER => small(lemon_small_fx::vocoder::SPEC, blob),

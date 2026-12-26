@@ -26,7 +26,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FONTS = os.path.join(ROOT, "crates", "os-ui", "fonts")
-LOGO = os.path.join(ROOT, "crates", "os-app", "assets", "logo")
 OUT = os.path.join(ROOT, "tools", "package")
 
 # Pith
@@ -43,6 +42,14 @@ FAINT = "#8a8a8a"
 WORDMARK = "#8f8f8f"
 LEMON = "#ffe066"
 LEMON_INK = "#473900"
+
+# ONIRIQUE's "Nuit & Braise" (crates/os-theme/src/design.rs)
+PLATE_TOP = "#2c1c1b"
+PLATE_BOTTOM = "#150d0d"
+PLATE_EDGE = "#4d3c3b"
+GLASS = "#0d0809"
+GLASS_LINE = "#080505"
+BONE = "#eadcd9"
 
 # The nightly's night sky: its icon's gradient (top to bottom here), moon, craters and stars.
 SKY = [(0.0, "#0c0f2e"), (0.55, "#151b4b"), (1.0, "#262f78")]
@@ -81,8 +88,8 @@ def mix(a, b, t):
 
 def mark(channel, size):
     """The app's icon (the owner's bitmap), at `size` pixels square."""
-    name = "icon-lemon-nightly.png" if channel == "nightly" else "icon-lemon.png"
-    return Image.open(os.path.join(LOGO, name)).convert("RGBA").resize((size, size), Image.LANCZOS)
+    name = "logo/icon-lemon-nightly.png" if channel == "nightly" else "lemonstudio.png"
+    return Image.open(os.path.join(ROOT, "crates", "os-app", "assets", name)).convert("RGBA").resize((size, size), Image.LANCZOS)
 
 
 class Canvas:
@@ -165,7 +172,7 @@ class Canvas:
         tx = x + size + size * 0.33
         name_size = size * 0.72
         base = y + size * 0.5
-        self.text(tx, base, "Lemon Studio", "brand", name_size, TEXT, "lm")
+        self.text(tx, base, "Lemon Studio" if channel == "nightly" else "ONIRIQUE Studio", "brand", name_size, TEXT if channel == "nightly" else BONE, "lm")
         if channel == "nightly":
             self.text(tx + self.width("Lemon Studio ", "brand", name_size), base, "Nightly", "brand", name_size, LEMON, "lm")
 
@@ -191,9 +198,14 @@ def msi_background(channel):
         c.rect(0, 238 * u, MSI_W, 1, SKY_LINE)
         c.stars([(30, 336, 3.5), (64, 352, 2), (98, 330, 2.5), (140, 348, 3), (180, 334, 2)])
     else:
-        c.rect(10 * u, 44 * u, 350 * u, 186 * u, PANEL, PANEL_LINE, 8)
-        c.rect(0, 238 * u, MSI_W, MSI_H - 238 * u, STRIP)
-        c.rect(0, 238 * u, MSI_W, 1, STRIP_LINE)
+        # ONIRIQUE Studio's front panel: anodised metal, dark at the bottom, a smoked glass page let into it.
+        for y in range(MSI_H):
+            c.d.line([(0, y), (MSI_W, y)], fill=mix(PLATE_TOP, PLATE_BOTTOM, y / (MSI_H - 1)))
+        c.rect(0, 0, MSI_W, 1, PLATE_EDGE)
+        c.rect(10 * u, 44 * u, 350 * u, 186 * u, GLASS, GLASS_LINE, 6)
+        c.rect(10 * u + 5, 230 * u, 350 * u - 10, 1, PLATE_EDGE)
+        c.rect(0, 238 * u, MSI_W, 1, GLASS_LINE)
+        c.rect(0, 238 * u + 1, MSI_W, 1, PLATE_EDGE)
     c.brand(channel, 14 * u, 12 * u, 22 * u)
     return c.im.convert("RGB")
 

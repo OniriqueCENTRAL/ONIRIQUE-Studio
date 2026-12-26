@@ -102,10 +102,14 @@ pub enum MHit {
     /// The title bar's View waveforms and Extra volume / stereo properties buttons (Options ▸ View ▸).
     Waveforms,
     Extra,
+    /// ONIRIQUE STREAM on or off (`os_session::stream`); right click: its window.
+    Stream,
     /// Effect slot `n` of the current track: name, ▸ arrow, LED.
     SlotName(u8),
     SlotArrow(u8),
     SlotLed(u8),
+    /// The "+" under the slots: one more slot; a right click takes the last empty one away.
+    SlotAdd,
     /// The level scale column.
     Scale,
     /// The current track's equaliser graph: a press grabs the band nearest the cursor's frequency.
@@ -188,6 +192,8 @@ pub enum MCmd {
     AddContainer(u8),
     SlotDelete(u8),
     SlotMove(u8, i8),
+    /// The current track shows this many slots.
+    SlotCount(u8),
     SlotRename(u8),
     /// The slot menu's Change color... (`None`: Default) and Random color, on the current track's slot.
     SlotColor(u8, Option<Rgb>),
@@ -297,11 +303,13 @@ pub struct MixerUi {
     pub solo: Option<(Vec<u32>, Vec<(u32, bool)>)>,
     /// The track and effect slot the wheel last moved, and where the mouse was then (`slot_wheel`).
     pub wheel_grab: Option<(u16, u8, (f32, f32))>,
-    /// View ▸ Waveforms (Lemon Studio's design, saved in `.lemon` files, `lemon_state`): each strip's meter shows its recent peaks as a waveform
+    /// The first effect slot the panel lists, on a track with more than fit (`slot_top`).
+    pub slot_scroll: usize,
+    /// View ▸ Waveforms (Lemon Studio's design, saved in `.onir` files, `lemon_state`): each strip's meter shows its recent peaks as a waveform
     /// scrolling up, newest at the bottom; `waves` holds them per track (L, R, linear), newest last.
     pub waveforms: bool,
     pub waves: Vec<std::collections::VecDeque<[f32; 2]>>,
-    /// View ▸ Extra properties (Lemon Studio's design, saved in `.lemon` files, on by default): the strips show the reverse
+    /// View ▸ Extra properties (Lemon Studio's design, saved in `.onir` files, on by default): the strips show the reverse
     /// polarity and swap buttons and the stereo separation knob.
     pub extra: bool,
     /// What drags on the selected faders keep while the selection lasts.
@@ -369,7 +377,7 @@ pub const WAVE_LEN: usize = 600;
 impl Default for MixerUi {
     fn default() -> Self {
         MixerUi { sel: Vec::new(), layout: saved_layout(), meters: Vec::new(),
-            meter_cfg: Default::default(), meter_at: None, solo: None, wheel_grab: None, waveforms: false, waves: Vec::new(), extra: true,
+            meter_cfg: Default::default(), meter_at: None, solo: None, wheel_grab: None, slot_scroll: 0, waveforms: false, waves: Vec::new(), extra: true,
             faders: FaderGroup::default(), move_grab: None, submix: None }
     }
 }
@@ -485,7 +493,7 @@ pub fn slot_help(app: &App, slot: u8) -> Option<String> {
 /// Scaling ▸ choices (Lemon Studio's design): Main, then these percents.
 pub const SCALES: [u16; 5] = [100, 125, 150, 175, 200];
 
-/// The slot menu's Scaling ▸ (Lemon Studio's design, saved in `.lemon` files): Main (the program's scale) or a fixed scale for
+/// The slot menu's Scaling ▸ (Lemon Studio's design, saved in `.onir` files): Main (the program's scale) or a fixed scale for
 /// the hosted plugin's window and editor, radio items; greyed for an effect the engine plays itself (no editor).
 fn scaling_menu(app: &App, slot: u8) -> PItem {
     let key = crate::plugins::fx_key(app.state.selected_mixer, slot);
@@ -570,6 +578,14 @@ pub fn hit(app: &mut App, h: MHit) -> Option<String> {
             s.playlist.popup = Some(layout_menu(s, at.0, at.1 + 10.0));
             None
         }
+        MHit::Stream => {
+            let on = s.session.settings.toggle(&crate::prefs::STREAM);
+            Some(match on {
+                true if !os_session::stream::installed(&s.session) => format!("{} is not installed", os_session::stream::NAME),
+                true => format!("{}: active on everything you hear", os_session::stream::NAME),
+                false => format!("{}: inactive", os_session::stream::NAME),
+            })
+        }
         MHit::Waveforms => {
             view_waveforms(s);
             None
@@ -601,6 +617,15 @@ pub fn hit(app: &mut App, h: MHit) -> Option<String> {
             track_ids(s);
             let on = !track(&s.session, t)?.slot_on[usize::from(i)];
             apply(s, SLOT, vec![Command::SetSlot { track: id_of(s, t)?, slot: i, enabled: Some(on), mix: None, name: None, color: None, sidechain: None, auto_bypass: None, threaded: None }])
+        }
+        MHit::SlotAdd => {
+            let rows = track(&s.session, s.selected_mixer)?.slot_rows();
+            if rows == os_model::SLOTS {
+                return Some(format!("A mixer track has {rows} slots at most"));
+            }
+            let said = run(app, MCmd::SlotCount(rows as u8 + 1));
+            app.state.mixer.slot_scroll = os_model::SLOTS;
+            said
         }
         MHit::Input => {
             s.playlist.popup = input_menu(s, at.0, at.1 + 10.0);
@@ -808,13 +833,22 @@ pub fn right(app: &mut App, h: MHit) -> bool {
             let t = s.selected_mixer;
             track_ids(s);
             if let (Some(m), Some(id)) = (track(&s.session, t), id_of(s, t)) {
-                let only = (0..10).all(|k| m.slot_on[k] == (k == usize::from(i)));
-                let c = (0..10u8).map(|k| Command::SetSlot { track: id, slot: k, enabled: Some(only || k == i), mix: None, name: None, color: None, sidechain: None, auto_bypass: None, threaded: None }).collect();
+                let rows = m.slot_rows();
+                let only = (0..rows).all(|k| m.slot_on[k] == (k == usize::from(i)));
+                let c = (0..rows as u8).map(|k| Command::SetSlot { track: id, slot: k, enabled: Some(only || k == i), mix: None, name: None, color: None, sidechain: None, auto_bypass: None, threaded: None }).collect();
                 if let Some(e) = apply(s, SLOT, c) {
                     s.message = Some(e);
                 }
             }
         }
+        // The last slot goes when it is empty, down to a new track's ten.
+        MHit::SlotAdd => {
+            let gone = track(&s.session, s.selected_mixer).filter(|m| m.slot_rows() > SLOTS_SEEN && m.slots[m.slot_rows() - 1].is_none()).map(|m| m.slot_rows() as u8 - 1);
+            if let Some(e) = gone.and_then(|k| run(app, MCmd::SlotCount(k))) {
+                app.state.message = Some(e);
+            }
+        }
+        MHit::Stream => app.state.message = app.stream_window(),
         MHit::Polarity(n) | MHit::Swap(n) => select(s, n, false),
         MHit::Latency(n) => {
             select(s, n, false);
@@ -840,7 +874,22 @@ pub fn middle(app: &mut App, h: MHit) -> bool {
     false
 }
 
-/// The wheel over effect slot `slot` of the current track (§7): what the slot holds, an effect or nothing, trades places
+/// The effect slots the panel shows at once; a track with more scrolls.
+pub const SLOTS_SEEN: usize = 10;
+
+/// The first slot the panel lists for the current track.
+pub fn slot_top(s: &State) -> usize {
+    let rows = track(&s.session, s.selected_mixer).map_or(SLOTS_SEEN, os_model::MixerTrack::slot_rows);
+    s.mixer.slot_scroll.min(rows - SLOTS_SEEN)
+}
+
+/// The wheel over the slot list scrolls it, up for `notches` > 0.
+pub fn slot_scroll(s: &mut State, notches: i32) {
+    s.mixer.slot_scroll = slot_top(s).saturating_add_signed(-notches as isize);
+    s.mixer.slot_scroll = slot_top(s);
+}
+
+/// Shift + wheel over effect slot `slot` of the current track (§7): what the slot holds, an effect or nothing, trades places
 /// with its neighbour, one slot per notch, up for `notches` > 0. While the mouse stays still, more notches move the
 /// same slot, which has left the cursor.
 pub fn slot_wheel(app: &mut App, slot: u8, notches: i32) {
@@ -851,9 +900,10 @@ pub fn slot_wheel(app: &mut App, slot: u8, notches: i32) {
         _ => slot,
     };
     let d: i8 = if notches > 0 { -1 } else { 1 };
+    let rows = track(&app.state.session, t).map_or(0, os_model::MixerTrack::slot_rows) as i32;
     for _ in 0..notches.unsigned_abs() {
         let to = i32::from(slot) + i32::from(d);
-        if !(0..10).contains(&to) {
+        if !(0..rows).contains(&to) {
             break;
         }
         run(app, MCmd::SlotMove(slot, d));
@@ -1621,9 +1671,11 @@ fn commands_of(s: &State, c: &MCmd) -> Option<(&'static str, Vec<Command>)> {
         MCmd::SlotDelete(k) => ("Remove effect", vec![Command::RemoveEffect { track: id_of(s, s.selected_mixer)?, slot: k }]),
         MCmd::SlotMove(k, d) => {
             let o = i32::from(k) + i32::from(d);
-            let c = (0..10).contains(&o).then(|| id_of(s, s.selected_mixer).map(|track| Command::MoveEffect { track, slot: k, to: o as u8 })).flatten();
+            let rows = track(&s.session, s.selected_mixer)?.slot_rows() as i32;
+            let c = (0..rows).contains(&o).then(|| id_of(s, s.selected_mixer).map(|track| Command::MoveEffect { track, slot: k, to: o as u8 })).flatten();
             ("Move effect", c.into_iter().collect())
         }
+        MCmd::SlotCount(count) => ("Number of effect slots", vec![Command::SetSlotCount { track: id_of(s, s.selected_mixer)?, count }]),
         MCmd::SlotColor(k, col) => ("Effect slot color", vec![slot_color_cmd(s, k, col)?]),
         MCmd::SlotRandomColor(k) => {
             let t = s.selected_mixer;
@@ -1790,7 +1842,7 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
         }
         // Answered in `run`.
         MCmd::SlotHelp(_) | MCmd::SlotScale(..) | MCmd::SaveState(_) => None,
-        MCmd::AddEffect(..) | MCmd::RemoveTeslasNow | MCmd::SlotDelete(_) | MCmd::SlotMove(..) | MCmd::SlotColor(..) | MCmd::SlotRandomColor(_) => None,
+        MCmd::AddEffect(..) | MCmd::RemoveTeslasNow | MCmd::SlotDelete(_) | MCmd::SlotMove(..) | MCmd::SlotCount(_) | MCmd::SlotColor(..) | MCmd::SlotRandomColor(_) => None,
         MCmd::Color(..)
         | MCmd::RandomColor(_)
         | MCmd::GradientColor
@@ -2235,7 +2287,7 @@ impl App {
             return;
         }
         if !self.state.session.plugins.hosted.contains_key(&key) {
-            self.state.message = Some("This slot's plugin is not hosted (no Lemon Studio version of it yet)".into());
+            self.state.message = Some("This slot's plugin is not hosted (no ONIRIQUE Studio version of it yet)".into());
             return;
         }
         #[cfg(not(plugin_windows))]
@@ -2870,6 +2922,37 @@ mod tests {
         run(&mut a, MCmd::SlotDelete(1));
         assert_eq!(slot_name(&a.state.session, 2, 1), None);
         assert!(a.state.session.fx_requests.iter().any(|r| matches!(r, FxReq::Create { track: 2, slot: 0, index: 0, .. })));
+    }
+
+    /// The "+" under the slots gives the track one more and shows it, a right click takes the empty last one away, and an
+    /// effect in the eleventh slot works as in the first ten.
+    #[test]
+    fn more_effect_slots() {
+        let mut a = app();
+        a.state.session.plugins.effects = vec![crate::plugin_db::fake("Test FX", os_host::Kind::Effect)];
+        select(&mut a.state, 2, false);
+        let rows = |a: &App| track(&a.state.session, 2).unwrap().slot_rows();
+        slot_scroll(&mut a.state, -3);
+        assert_eq!((rows(&a), slot_top(&a.state)), (10, 0), "ten slots do not scroll");
+        hit(&mut a, MHit::SlotAdd);
+        hit(&mut a, MHit::SlotAdd);
+        assert_eq!((rows(&a), slot_top(&a.state)), (12, 2));
+        slot_scroll(&mut a.state, 1);
+        assert_eq!(slot_top(&a.state), 1);
+        run(&mut a, MCmd::AddEffect(10, 0));
+        assert_eq!(slot_name(&a.state.session, 2, 10).as_deref(), Some("Test FX"));
+        hit(&mut a, MHit::SlotLed(10));
+        assert!(!track(&a.state.session, 2).unwrap().slot_on[10]);
+        for _ in 0..3 {
+            right(&mut a, MHit::SlotAdd);
+        }
+        assert_eq!(rows(&a), 11, "the slot holding the effect stays");
+        run(&mut a, MCmd::SlotMove(10, -1));
+        assert_eq!(slot_name(&a.state.session, 2, 9).as_deref(), Some("Test FX"));
+        for _ in 0..2 {
+            crate::history_ui::undo(&mut a.state);
+        }
+        assert_eq!(rows(&a), 12, "undone");
     }
 
     /// spec: audio/automation.md "Targets follow moves": an automation clip, a recorded pattern event, an initial value,
@@ -3608,7 +3691,7 @@ mod tests {
         let help = slot_menu(&a, 0, 0.0, 0.0).items.iter().find(|i| i.label == "Help").map(|i| (i.enabled, i.cmd.clone())).unwrap();
         assert_eq!(help, (true, Cmd::Mixer(MCmd::SlotHelp(0))));
         assert_eq!(run(&mut a, MCmd::SlotHelp(0)).as_deref(), Some("Test FX has no help page"));
-        assert_eq!(run(&mut a, MCmd::SlotHelp(1)), Some(format!("Opening {}", crate::help_links::plugin_page("Lemon Balance"))));
+        assert_eq!(run(&mut a, MCmd::SlotHelp(1)), Some(format!("Opening {}", crate::help_links::plugin_page("Braise Balance"))));
         track_mut(&mut a.state.session, 2).unwrap().slots[1] = Some(os_model::SlotPlugin { id: os_model::Id::NONE, name: crate::container::CONTAINER.into(), state: crate::container::encode(&[]) });
         assert_eq!(run(&mut a, MCmd::SlotHelp(1)), Some(format!("Opening {}", crate::help_links::plugin_page(crate::container::CONTAINER))));
     }

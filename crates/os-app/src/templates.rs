@@ -46,7 +46,7 @@ pub struct Category {
     pub templates: Vec<String>,
 }
 
-/// Template `name`'s file in category `cat`: `<name>.lemon`, else an existing `<name>.flp` (spec: flp/lemon-format.md
+/// Template `name`'s file in category `cat`: `<name>.onir`, else an existing `<name>.flp` (spec: flp/lemon-format.md
 /// "Templates").
 pub fn file_in(root: &Path, cat: &str, name: &str) -> PathBuf {
     let dir = root.join(cat).join(name);
@@ -64,7 +64,7 @@ fn folders(dir: &Path) -> Vec<String> {
     v
 }
 
-/// The templates in `root`: its category folders with the template folders that hold their `<name>.lemon` or `.flp`. Categories
+/// The templates in `root`: its category folders with the template folders that hold their `<name>.onir` or `.flp`. Categories
 /// without one are left out.
 pub fn scan(root: &Path) -> Vec<Category> {
     folders(root)

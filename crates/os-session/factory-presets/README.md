@@ -20,7 +20,7 @@ factory-presets/
 
 ```
 OSPRESET 1
-plugin=Lemon Reverb	id=clap:<plugin id>	format=clap	body=params
+plugin=Braise Reverb	id=clap:<plugin id>	format=clap	body=params
 # Comments and blank lines are skipped.
 Decay time = 25
 High cut = 40

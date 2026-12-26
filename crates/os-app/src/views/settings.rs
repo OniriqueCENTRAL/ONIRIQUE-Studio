@@ -4,7 +4,7 @@
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
 //! Settings window (OPTIONS > MIDI / Audio / General / File / Theme settings, Project settings, Project info,
-//! Debugging log; F10 / F11): eleven tabs of grouped controls. The controls that work today are listed in `LIVE` and
+//! Debugging log; F10 / F11): thirteen tabs of grouped controls. The controls that work today are listed in `LIVE` and
 //! handled in `App::settings_act`, or are program settings declared in `crate::prefs`; every other control is drawn
 //! greyed out and only says it is not available yet.
 //! The Plugins tab is the plugin manager (search folders, scanning, the plugin table).
@@ -158,6 +158,9 @@ pub enum Plug {
 /// Session state of the window.
 #[derive(Debug, Default)]
 pub struct SettingsUi {
+    /// The Import page: what FL Studio holds, and what the last import brought (`crate::fl_import`).
+    pub fl_found: Option<crate::fl_import::Found>,
+    pub fl_import: Option<String>,
     pub open: bool,
     pub tab: usize,
     /// Page scroll in pixels.
@@ -222,7 +225,7 @@ pub struct SettingsUi {
 
 /// Tabs: label, page title, group (0 system / 1 project / 2 info) (spec §2). Plugins takes the place of FL's Account
 /// tab (spec: ui/plugin-manager.md §2); tabs are laid out from their text widths (`tab_rects`).
-pub const TABS: [(&str, &str, u8); 11] = [
+pub const TABS: [(&str, &str, u8); 13] = [
     ("MIDI", "MIDI input / output devices", 0),
     ("Audio", "Audio devices / mixer", 0),
     ("Recording", "Recording options", 0),
@@ -230,6 +233,8 @@ pub const TABS: [(&str, &str, u8); 11] = [
     ("File", "Files & folders", 0),
     ("Plugins", "Plugin manager", 0),
     ("Theme", "Look and feel", 0),
+    ("Stream", "ONIRIQUE STREAM on everything you hear", 0),
+    ("Import", "Bring over what you had in FL Studio", 0),
     ("Project", "Current project", 1),
     ("Info", "Project credits", 1),
     ("Debug", "Debugging log", 2),
@@ -249,7 +254,7 @@ pub const PLUGINS: usize = 5;
 pub const NATIVE_HOST_CHECK: &str = "Experimental: host installed native plugins";
 /// Shown only while the native host is on: an opened project's native plugins are played by the installed plugins,
 /// never by the built-in Lemon recreations (spec plugins/fruity-abi.md "Opened projects").
-pub const NATIVE_FIRST_CHECK: &str = "Experimental: real native plugins instead of Lemon recreations";
+pub const NATIVE_FIRST_CHECK: &str = "Experimental: real native plugins instead of the built-in recreations";
 /// Plugin manager checks (spec: ui/plugin-manager.md §2).
 pub const STARTUP_CHECK: &str = "Scan for new plugins at startup";
 pub const ERRORS_CHECK: &str = "Rescan plugins with errors";
@@ -303,6 +308,9 @@ pub const LIVE: &[&str] = &[
     WEBSITE,
     WIKI,
     SOURCE_CODE,
+    OPEN_STREAM,
+    GET_STREAM,
+    crate::fl_import::IMPORT,
 ];
 
 /// About: checks the build's channel for a newer build (`App::check_updates_now`, as HELP ▸ Check for updates).
@@ -311,6 +319,51 @@ pub const CHECK_UPDATES: &str = "Check for updates";
 pub const WEBSITE: &str = "Website";
 pub const WIKI: &str = "Wiki";
 pub const SOURCE_CODE: &str = "Source code";
+
+/// Stream: the plugin's own window (`App::stream_window`), and where it is had.
+pub const OPEN_STREAM: &str = "Open ONIRIQUE STREAM...";
+pub const GET_STREAM: &str = "Get ONIRIQUE STREAM";
+
+/// Stream (`os_session::stream`): one instance for the whole program, whatever the project.
+fn stream_page(s: &State) -> Vec<Group> {
+    use os_session::stream;
+    let mut rows = vec![
+        txt("One ONIRIQUE STREAM for the whole program: it sends everything you hear, in every project,"),
+        txt("without a slot on the master. What you hear and what you export are not changed."),
+        Row::Gap(6.0),
+        Row::Check(crate::prefs::STREAM.label, false),
+    ];
+    if stream::installed(&s.session) || stream::active(&s.session) {
+        rows.push(Row::Buttons(vec![(OPEN_STREAM, 190.0)]));
+        rows.push(Row::Text(if stream::active(&s.session) { "Active. Choose the output device in its window: it is remembered." } else { "Inactive" }.into(), true));
+    } else {
+        rows.push(txt("ONIRIQUE STREAM is not installed on this computer (or not found yet: Plugins > Scan for new plugins)."));
+        rows.push(Row::Buttons(vec![(GET_STREAM, 170.0)]));
+    }
+    vec![g("ONIRIQUE STREAM", rows)]
+}
+
+/// Import (`crate::fl_import`): what FL Studio holds, read when the page opens, and the button that brings it over.
+fn import_page(s: &State) -> Vec<Group> {
+    let mut rows = Vec::new();
+    match &s.settings.fl_found {
+        None => rows.push(txt("FL Studio was not found on this computer.")),
+        Some(f) => {
+            rows.push(txt(format!("{} was found. Its files and settings stay as they are: they are copied, not moved.", f.version)));
+            rows.push(Row::Gap(6.0));
+            let counts = [(f.templates.len(), "Templates"), (f.mixer.len(), "Mixer presets, with their plugins and settings"), (f.themes.len(), "Themes"), (f.folders.len(), "Browser folders"), (f.recent.len(), "Recent projects")];
+            rows.extend(counts.iter().map(|(n, what)| txt(format!("{n:>4}   {what}"))));
+            if f.away > 0 {
+                rows.push(Row::Text(format!("{} more browser folders are on a drive that is not connected: import again once it is.", f.away), true));
+            }
+            rows.push(Row::Gap(6.0));
+            rows.push(Row::Buttons(vec![(crate::fl_import::IMPORT, 180.0)]));
+            rows.push(Row::Text("Templates: FILE > New from template. Mixer presets: right click a track, File. A second import only adds what is new.".into(), true));
+        }
+    }
+    rows.extend(s.settings.fl_import.clone().map(txt));
+    vec![g("FL Studio", rows)]
+}
 
 /// About: which build this is and how it is kept up to date (`crate::update`).
 fn update_lines() -> Vec<Row> {
@@ -325,7 +378,7 @@ fn update_lines() -> Vec<Row> {
 /// MIDI: lists the devices again (`App::midi_refresh`); Update MIDI scripts stays greyed with its reason.
 pub const REFRESH_MIDI: &str = "Refresh device list";
 pub const UPDATE_SCRIPTS: &str = "Update MIDI scripts";
-const NO_SCRIPTS: &str = "Lemon Studio has no MIDI scripts";
+const NO_SCRIPTS: &str = "ONIRIQUE Studio has no MIDI scripts";
 /// MIDI: Performance mode MIDI channel stays greyed with its reason.
 
 /// `LIVE`, and the checks declared in `crate::prefs`.
@@ -350,7 +403,7 @@ pub const BUFFER_LENGTH: &str = "Buffer length";
 pub const MODE: &str = "Mode";
 pub const MODE_SHARED: &str = "Shared (other programs play too)";
 #[cfg(not(target_os = "linux"))]
-pub const MODE_EXCLUSIVE: &str = "Exclusive (Lemon Studio alone, smaller buffers)";
+pub const MODE_EXCLUSIVE: &str = "Exclusive (ONIRIQUE Studio alone, smaller buffers)";
 #[cfg(target_os = "linux")]
 pub const MODE_EXCLUSIVE: &str = "Exclusive (ALSA directly, past the sound server)";
 /// Linux: as a client of the JACK server (`audio_cfg::AudioCfg::jack`).
@@ -434,10 +487,12 @@ pub fn buffer_text(frames: u32, rate: u32) -> String {
 }
 
 pub const THEME: usize = 6;
-pub const PROJECT: usize = 7;
-pub const INFO: usize = 8;
-pub const DEBUG: usize = 9;
-pub const ABOUT: usize = 10;
+pub const STREAM: usize = 7;
+pub const IMPORT: usize = 8;
+pub const PROJECT: usize = 9;
+pub const INFO: usize = 10;
+pub const DEBUG: usize = 11;
+pub const ABOUT: usize = 12;
 
 /// Plugin table rows shown at once (spec: ui/plugin-manager.md §2).
 pub const TABLE_ROWS: usize = 18;
@@ -445,18 +500,18 @@ pub const TABLE_ROW_H: f32 = 17.0;
 /// Table columns: x from the table's left edge, width.
 const COLS: [(f32, f32); 8] = [(0.0, 20.0), (20.0, 38.0), (58.0, 152.0), (210.0, 50.0), (260.0, 68.0), (328.0, 112.0), (440.0, 66.0), (506.0, 80.0)];
 
-pub const W: f32 = 668.0;
+pub const W: f32 = 748.0;
 const LABEL: Font = Font::new(13);
 const TABS_B: f32 = 64.0;
 const GX: f32 = 30.0;
-const GW: f32 = 608.0;
+const GW: f32 = 688.0;
 
 /// The title bar's height: the band above the tabs, which drags the window.
 pub const CAPTION_H: f32 = 34.0;
 /// How much of the title bar stays on the screen when the window is dragged aside.
 const KEEP_ON_SCREEN: f32 = 120.0;
 
-/// The window rect: 668 x 900 at (626, 70) on a 1920x1080 screen, centred and shrunk to fit smaller screens. Dragged by
+/// The window rect: 748 x 900 at (586, 70) on a 1920x1080 screen, centred and shrunk to fit smaller screens. Dragged by
 /// its title bar (`SettingsUi::at`), it may go part way off the left, right and bottom edges, to show what is behind
 /// it (a theme's look, issue #481), but keeps its title bar's top on the screen and a piece of it to take hold of.
 pub fn rect(s: &State) -> Rect {
@@ -654,15 +709,15 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                         let device = st.audio.device.as_deref().unwrap_or("the default device");
                         let alone = exclusive.then(|| {
                             let line = if cfg!(windows) {
-                                format!("Other programs can't play on {device} while Lemon Studio has it open.")
+                                format!("Other programs can't play on {device} while ONIRIQUE Studio has it open.")
                             } else {
-                                format!("Other programs can't play on {device} while Lemon Studio has it open through ALSA (it lets go once nothing plays).")
+                                format!("Other programs can't play on {device} while ONIRIQUE Studio has it open through ALSA (it lets go once nothing plays).")
                             };
                             Text(line, true)
                         });
                         // JACK: its server sets the rate and buffer length; the ports connect to the system's own.
                         let jack = st.audio.jack().then(|| {
-                            Text("Lemon Studio plays as a JACK client at the server's rate and buffer length (set them in the server, e.g. qjackctl); its ports connect to the system playback and capture ports. With no JACK server running it plays as in shared mode.".into(), true)
+                            Text("ONIRIQUE Studio plays as a JACK client at the server's rate and buffer length (set them in the server, e.g. qjackctl); its ports connect to the system playback and capture ports. With no JACK server running it plays as in shared mode.".into(), true)
                         });
                         std::iter::once(mode).chain(alone).chain(jack).collect()
                     } else {
@@ -881,7 +936,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
         THEME => {
             // Skins (shapes and base colours) and themes (`.flstheme` colours for either skin), spec:
             // ui/theme-presets.md "Settings".
-            let skins = os_theme::Design::ALL.iter().map(|d| d.name().to_string()).collect();
+            let skins = os_theme::Design::ALL.iter().map(|d| d.label().to_string()).collect();
             let themes = st.themes.iter().map(|(n, _)| n.clone()).collect();
             vec![
                 g("Skins", vec![Tiles(TileList::Skins, skins, st.skin)]),
@@ -899,6 +954,8 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
             ])
             .collect()
         }
+        STREAM => stream_page(s),
+        IMPORT => import_page(s),
         PROJECT => vec![
             // The project's data folder (events 167 and 202) and two program settings (spec: ui/data-folder.md §1);
             // drawn by `super::data_folder`.
@@ -964,7 +1021,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
         }
         DEBUG => {
             let mut lines = vec![
-                format!("Lemon Studio {}", crate::version::text()),
+                format!("ONIRIQUE Studio {}", crate::version::text()),
                 format!("Project: {}", s.session.path.as_ref().map_or("(new project)".into(), |p| p.display().to_string())),
                 format!("Saved by: {}", s.session.project.saved_by),
                 format!("PPQ {}, tempo {:.3}", s.session.project.ppq, s.tempo()),
@@ -986,9 +1043,10 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
             g("", [
                 vec![
                     Gap(20.0),
-                    Big(format!("Lemon Studio {}", crate::version::staged())),
+                    Big(format!("ONIRIQUE Studio {}", crate::version::staged())),
                     txt("A digital audio workstation written in Rust."),
-                    txt("Copyright (C) 2026 ItsAlphaNeon and the Lemon Studio contributors."),
+                    txt("Made by ONIRIQUE from Lemon Studio, modified since December 2026."),
+                    txt("Copyright (C) 2026 ItsAlphaNeon and the Lemon Studio contributors, and ONIRIQUE."),
                     Buttons(vec![(WEBSITE, 80.0), (WIKI, 64.0), (SOURCE_CODE, 100.0)]),
                     Gap(10.0),
                 ],
@@ -1010,7 +1068,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
             .flatten()
             .collect()),
             g("Licence", vec![
-                Big("Lemon Studio needs no account.".into()),
+                Big("ONIRIQUE Studio needs no account.".into()),
                 txt("It is free software: you can redistribute it and/or modify it under the terms"),
                 txt("of the GNU General Public License, version 3 or (at your option) any later version."),
                 txt("It comes with ABSOLUTELY NO WARRANTY. Licence: https://www.gnu.org/licenses/"),

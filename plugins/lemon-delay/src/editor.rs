@@ -360,14 +360,14 @@ impl Logic {
                 m.sep(Cmd::None);
                 m.add(MenuItem::item("Create automation clip").enabled(self.hosted), Cmd::Automate(id.clone()));
                 m.sep(Cmd::None);
-                m.add(MenuItem::item("About Lemon Delay..."), Cmd::About);
+                m.add(MenuItem::item("About Braise Delay..."), Cmd::About);
                 m
             }
             MenuReq::About => {
                 let mut m = MenuDef::new(MenuStyle::Context);
-                m.head("Lemon Delay", Cmd::None);
+                m.head("Braise Delay", Cmd::None);
                 m.add(MenuItem::item(&format!("Version {}", env!("CARGO_PKG_VERSION"))).enabled(false), Cmd::None);
-                m.add(MenuItem::item("Lemon Studio's recreation of Fruity Delay 3").enabled(false), Cmd::None);
+                m.add(MenuItem::item("ONIRIQUE Studio's recreation of Fruity Delay 3").enabled(false), Cmd::None);
                 m
             }
         }
@@ -506,7 +506,7 @@ mod win32 {
                 tracking: false,
                 slot: slot.clone(),
             });
-            let title = pw::wide("Lemon Delay");
+            let title = pw::wide("Braise Delay");
             let hwnd = CreateWindowExW(
                 0,
                 class.as_ptr(),
@@ -1054,7 +1054,7 @@ mod tests {
         assert!(matches!(l.pick(&MenuReq::Param("dry".into()), Cmd::About, 1.0, 2.0).last(), Some(Act::Menu(MenuReq::About, _, _))));
         let (x, y) = centre(&l, &Target::Logo);
         assert!(matches!(l.down(x, y, Btn::Left, Mods::default(), false).last(), Some(Act::Menu(MenuReq::About, _, _))));
-        assert_eq!(l.hint, "Lemon Delay");
+        assert_eq!(l.hint, "Braise Delay");
         assert!(l.wheel(x, y, 1.0, Mods::default()).is_empty());
     }
 
@@ -1113,9 +1113,9 @@ mod tests {
         c.copy_to_xrgb(&mut px);
         let at = |x: u32, y: u32| px[(y * view::W + x) as usize] & 0xffffff;
         // DELAY TIME's rule: 12 px over its card (y 28), one pixel high.
-        assert_eq!(at(80, 16), 0x3c3c3c);
-        assert_ne!(at(80, 15), 0x3c3c3c);
-        assert_ne!(at(80, 17), 0x3c3c3c);
+        assert_eq!(at(80, 16), 0x2c1d1b);
+        assert_ne!(at(80, 15), 0x2c1d1b);
+        assert_ne!(at(80, 17), 0x2c1d1b);
         for i in 0..4 {
             let r = l.hits.iter().find(|h| h.t == Target::Choice("type".into(), i)).unwrap().r;
             assert_eq!((r.y, r.h), (40.0 + 16.0 * i as f32, 15.0));

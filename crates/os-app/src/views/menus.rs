@@ -40,6 +40,8 @@ pub enum MenuCmd {
     SaveAsTemplate,
     DeleteUnused,
     ExportZip,
+    /// FILE ▸ ONIRIQUE Session... (`crate::session_app`).
+    SessionApp,
     /// FILE ▸ Export all playlist track groups... (`crate::group_export`).
     ExportGroups,
     RestoreBackup,
@@ -183,18 +185,18 @@ pub struct Menu {
 // Flat item indices (columns in order) used by the app; `tests::indices` checks them.
 pub const FILE_NEW: usize = 0;
 pub const FILE_OPEN: usize = 2;
-pub const FILE_SAVE: usize = 4;
-pub const FILE_SAVE_AS: usize = 5;
-pub const FILE_SAVE_VERSION: usize = 6;
+pub const FILE_SAVE: usize = 5;
+pub const FILE_SAVE_AS: usize = 6;
+pub const FILE_SAVE_VERSION: usize = 7;
 /// FILE > Export audio (Ctrl+R; the toolbar's render button) and Export MP3 (Shift+Ctrl+R): the Export form (spec:
 /// audio/export.md §2).
-pub const FILE_EXPORT: usize = 12;
-pub const FILE_EXPORT_MP3: usize = 13;
+pub const FILE_EXPORT: usize = 13;
+pub const FILE_EXPORT_MP3: usize = 14;
 /// FILE > Export MIDI... (Shift+Ctrl+M; spec: ui/midi-files.md §10.1).
-pub const FILE_EXPORT_MIDI: usize = 14;
+pub const FILE_EXPORT_MIDI: usize = 15;
 /// FILE > Export zipped project...: the project and its samples in one .zip (`crate::zipped`).
 pub const EXPORT_ZIP_LABEL: &str = "Export zipped project...";
-pub const FILE_EXIT: usize = 20;
+pub const FILE_EXIT: usize = 21;
 /// OPTIONS > Theme settings (flat index: header counts).
 #[cfg(test)]
 pub const OPT_THEME: usize = 5;
@@ -224,7 +226,7 @@ pub const ALIGN_LABEL: &str = "Align all channel editors";
 /// Index of the OPTIONS menu.
 pub const OPTIONS_MENU: usize = 5;
 /// OPTIONS > Project info (the toolbar's info button).
-pub const OPT_INFO: usize = 9;
+pub const OPT_INFO: usize = 11;
 /// HELP > About (the toolbar logo, the Help button's right click, the macOS application menu).
 pub const HELP_MENU: usize = 7;
 pub const HELP_ABOUT: usize = 11;
@@ -245,6 +247,7 @@ const FILE: &[Item] = &[
     it("New", "").on(),
     it("New from template", "").sub().cmd(MenuCmd::Sub(Sub::Templates)),
     it("Open...", "Ctrl+O").on(),
+    it(crate::session_app::LABEL, "").on().cmd(MenuCmd::SessionApp),
     SEP,
     it("Save", "Ctrl+S").on(),
     it("Save as...", "Shift+Ctrl+S").on(),
@@ -370,6 +373,8 @@ const OPTIONS: &[Item] = &[
     it("File settings", "").cmd(MenuCmd::Settings(crate::views::settings::FILE)),
     it("Theme settings", "").cmd(MenuCmd::Settings(crate::views::settings::THEME)),
     it("Manage plugins", "").cmd(MenuCmd::Settings(crate::views::settings::PLUGINS)),
+    it("Stream settings", "").cmd(MenuCmd::Settings(crate::views::settings::STREAM)),
+    it("Import from FL Studio...", "").cmd(MenuCmd::Settings(crate::views::settings::IMPORT)),
     head("Project"),
     it("Project general settings", "").cmd(MenuCmd::Settings(crate::views::settings::PROJECT)),
     it("Project info", "F11").cmd(MenuCmd::Settings(crate::views::settings::INFO)),
@@ -444,7 +449,7 @@ const HELP: &[Item] = &[
     it("What's new", "").on().cmd(MenuCmd::Web(crate::help_links::WHATS_NEW_URL)),
     it("Check for updates", "").on().cmd(MenuCmd::CheckUpdates),
     SEP,
-    it("Lemon Studio website", "").on().cmd(MenuCmd::Web(crate::help_links::WEBSITE_URL)),
+    it("ONIRIQUE Studio website", "").on().cmd(MenuCmd::Web(crate::help_links::WEBSITE_URL)),
     it("About...", "").cmd(MenuCmd::Settings(crate::views::settings::ABOUT)),
 ];
 

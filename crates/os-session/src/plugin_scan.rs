@@ -37,6 +37,15 @@ pub fn child_main(args: &[String]) -> ! {
         // The same thread model as the app's UI thread, where plugins are loaded for use.
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
     }
+    // The app ends a scanner that hangs; this one ends itself when the app is gone before that. The thread is running
+    // before the plugin loads: one started later would wait for a load that never ends.
+    let (on, started) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = on.send(());
+        std::thread::sleep(TIMEOUT + Duration::from_secs(5));
+        end_now(1)
+    });
+    let _ = started.recv();
     let format = args.first().and_then(|f| Format::parse(f));
     let path = args.get(1).map(PathBuf::from);
     let out = match (format, path) {

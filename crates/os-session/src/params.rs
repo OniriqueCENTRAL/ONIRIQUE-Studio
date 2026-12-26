@@ -222,7 +222,8 @@ pub fn params_in(ses: &mut crate::session::Session) -> Tick {
     let mut recorded = Vec::new();
     let mut stretch = Vec::new();
     let (mut seen, mut steps) = (Vec::new(), Vec::new());
-    for (&key, h) in &ses.plugins.hosted {
+    // ONIRIQUE STREAM is the program's, not the project's: no undo step, no automation.
+    for (&key, h) in ses.plugins.hosted.range(..crate::stream::KEY) {
         // Only an instance with something new is locked, and never waited for: one the audio thread is rendering
         // is read again next tick (its events stay queued).
         let editor = ses.plugins.editors_open.contains(&key);

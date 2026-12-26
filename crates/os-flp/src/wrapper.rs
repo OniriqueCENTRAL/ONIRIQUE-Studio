@@ -109,6 +109,22 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
 
+/// A VST3 class id between its bytes in a project (a COM GUID in memory: the first three fields are little-endian
+/// numbers) and the order of its documented string, which `PluginRef::id` and the plugins found on this computer use.
+/// The change is its own inverse. `None` for anything but 16 bytes.
+pub fn class_id_order(g: &[u8]) -> Option<[u8; 16]> {
+    let mut g: [u8; 16] = g.try_into().ok()?;
+    g[..4].reverse();
+    g[4..6].reverse();
+    g[6..8].reverse();
+    Some(g)
+}
+
+/// `id` with its bytes in the other order: how a project whose writer kept the string's order names its plugin.
+pub fn other_order(id: &str) -> Option<String> {
+    Some(hex(&class_id_order(&unhex(id)?)?))
+}
+
 /// The format of a wrapped plugin: by the file extension, else a VST2 id record = VST2, else a class-id record = VST3,
 /// else VST2. FL Studio 2026 keeps a 16-byte class-id record next to some VST2 plugins' id, so the id decides first
 /// (spec: plugins.md §4).
@@ -145,7 +161,7 @@ pub fn decode(data: &[u8]) -> Option<PluginRef> {
     let path = text(r.get(rec::PATH));
     let format = format_of(&r, &path);
     let id = match format {
-        "vst3" => r.get(rec::GUID).filter(|g| g.len() == 16).map(hex).unwrap_or_default(),
+        "vst3" => r.get(rec::GUID).and_then(class_id_order).map(|g| hex(&g)).unwrap_or_default(),
         "vst2" => r.get(rec::FOURCC).and_then(vst2_id).unwrap_or_default(),
         _ => String::new(),
     };
@@ -167,8 +183,8 @@ pub fn encode(base: Option<&[u8]>, p: &PluginRef) -> Vec<u8> {
         records: vec![(rec::INFO, vec![0; 16])],
     });
     if p.format == "vst3" {
-        if let Some(g) = unhex(&p.id).filter(|g| g.len() == 16) {
-            r.set(rec::GUID, g);
+        if let Some(g) = unhex(&p.id).and_then(|g| class_id_order(&g)) {
+            r.set(rec::GUID, g.to_vec());
         }
     } else {
         r.remove(rec::GUID);
@@ -308,7 +324,8 @@ mod tests {
         v.path = "C:\\Plugins\\Synth.vst3".into();
         v.id = "000102030405060708090A0B0C0D0E0F".into();
         let b = encode(None, &v);
-        assert_eq!(Records::parse(&b).unwrap().get(rec::GUID), Some(&(0u8..16).collect::<Vec<_>>()[..]));
+        // In the file the id is a COM GUID, as FL Studio writes it.
+        assert_eq!(Records::parse(&b).unwrap().get(rec::GUID), Some(&[3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15][..]));
         assert_eq!(decode(&b), Some(v));
     }
 
@@ -388,7 +405,9 @@ mod tests {
         assert_eq!((p.format.as_str(), p.id.as_str()), ("vst2", "746B4B72"));
         r.remove(rec::FOURCC);
         r.remove(rec::PATH);
-        assert_eq!(decode(&r.to_bytes()).unwrap().format, "vst3");
+        let p = decode(&r.to_bytes()).unwrap();
+        // "VST" + the VST2 id + the name: the class id every VST2 plugin's VST3 version has.
+        assert_eq!((p.format.as_str(), p.id.as_str()), ("vst3", "565354746B4B726B7275736800000000"));
     }
 
     /// Ports read from record 31 and set the FL way; a state without audio ports gets them only for a port that is not

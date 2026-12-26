@@ -1507,6 +1507,8 @@ impl Drop for Transport {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // The plugin goes before the program's statics do, on the thread that made it.
+        crate::stream::set(None);
     }
 }
 

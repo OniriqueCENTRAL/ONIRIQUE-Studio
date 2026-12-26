@@ -293,7 +293,7 @@ impl SmithPlugin {
 
 impl Plugin for SmithPlugin {
     const NAME: &'static str = "Smith";
-    const VENDOR: &'static str = "Lemon Studio";
+    const VENDOR: &'static str = "ONIRIQUE Studio";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -443,7 +443,7 @@ impl Plugin for SmithPlugin {
 
 impl ClapPlugin for SmithPlugin {
     const CLAP_ID: &'static str = "org.lemonstudio.smith";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Lemon Studio's additive synthesizer");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("ONIRIQUE Studio's additive synthesizer");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::Synthesizer, ClapFeature::Stereo];

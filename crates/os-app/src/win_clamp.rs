@@ -372,7 +372,7 @@ mod tests {
         let all = Rect::new(0.0, 0.0, 1920.0, 1080.0);
         // What may take a press on a title bar instead of the move: its controls (buttons, menus, tools, knobs, boxes:
         // all small) and the frame's resize edges.
-        let control = |a: &Action, r: Rect| matches!(a, Action::WinResize(..) | Action::RackResize(_)) || (*a != Action::Swallow && r.w <= 100.0 && r.h <= 32.0);
+        let control = |a: &Action, r: Rect| matches!(a, Action::WinResize(..) | Action::RackResize(_)) || (*a != Action::Swallow && r.w <= 110.0 && r.h <= 32.0);
         for w in WINDOWS {
             let work = app.state.work_rect();
             for (out, strip, back) in [

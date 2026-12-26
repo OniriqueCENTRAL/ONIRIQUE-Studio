@@ -58,7 +58,7 @@ pub fn export_dialog(app: &mut App) {
 /// The project file's bytes as Save writes them (with the samples' names in the zip) and the samples to put beside it.
 /// The project itself, its file and its unsaved changes stay as they are.
 fn prepare(app: &mut App, zip: &Path) -> Result<(Vec<u8>, Pack), String> {
-    // The project goes in as Save writes it: a .lemon file (an FLP's name with .lemon).
+    // The project goes in as Save writes it: a .onir file (an FLP's name with .onir).
     let ext = crate::project_files::EXT;
     let project = app.state.session.path.as_deref().and_then(Path::file_stem).map_or_else(
         || format!("{}.{ext}", zip.file_stem().map_or_else(|| "Untitled".into(), |s| s.to_string_lossy())),
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(pack.missing, vec!["Gone.wav".to_string()]);
         let (done, total) = (AtomicU64::new(0), AtomicU64::new(0));
         write_zip(&zip, &flp, &pack, &done, &total).unwrap();
-        assert_eq!(names(&zip), vec!["Song.lemon", "Kick.wav", "Kick_2.wav"], "the project goes in as a .lemon file");
+        assert_eq!(names(&zip), vec!["Song.onir", "Kick.wav", "Kick_2.wav"], "the project goes in as a .onir file");
         assert!(!d.join("out").join("Song.zip.part").exists());
         // On another computer: the original folders are gone.
         std::fs::remove_dir_all(d.join("one")).unwrap();

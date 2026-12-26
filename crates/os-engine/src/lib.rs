@@ -24,6 +24,7 @@ pub mod envelope;
 pub mod formula;
 pub mod instrument;
 pub mod laws;
+pub mod leveler;
 pub mod metronome;
 pub mod parallel;
 pub mod sample;

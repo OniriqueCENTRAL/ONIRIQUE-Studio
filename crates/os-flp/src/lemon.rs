@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! The `.lemon` project file: an FLP container with Lemon Studio's header chunk (`LMhd`) before the FLP's chunks and
+//! The `.onir` project file: an FLP container with Lemon Studio's header chunk (`LMhd`) before the FLP's chunks and
 //! its own event chunk (`LMex`) after them. The FLP chunks keep every event's FLP meaning, so [`FlpFile::parse`] and
 //! the project layer read both kinds of file; these functions turn a file into one kind or the other.
 
@@ -10,7 +10,7 @@
 
 use crate::{Chunk, ChunkBody, Event, EventReader, FlpFile, ReadError, Tag, Value};
 
-/// Lemon Studio's header chunk, first in a `.lemon` file.
+/// Lemon Studio's header chunk, first in a `.onir` file.
 pub const HEADER: Tag = Tag(*b"LMhd");
 /// Lemon Studio's events, after the FLP chunks.
 pub const EXTRA: Tag = Tag(*b"LMex");
@@ -48,12 +48,12 @@ pub const OBJECT_IDS: u8 = 204;
 /// has no measured place for them.
 pub const CLIP_PROPS: u8 = 205;
 
-/// Whether `file` is a `.lemon` file (its first chunk is `LMhd`).
+/// Whether `file` is a `.onir` file (its first chunk is `LMhd`).
 pub fn is_lemon(file: &FlpFile) -> bool {
     file.chunks.first().is_some_and(|c| c.tag == HEADER)
 }
 
-/// The `.lemon` format version, `None` for an FLP.
+/// The `.onir` format version, `None` for an FLP.
 pub fn version(file: &FlpFile) -> Option<u16> {
     let c = file.chunks.first().filter(|c| c.tag == HEADER)?;
     match &c.body {
@@ -82,7 +82,7 @@ pub fn data(file: &FlpFile, id: u8) -> Option<Vec<u8>> {
     Some(e.data()?.to_vec())
 }
 
-/// Makes `file` a `.lemon` file: an `LMhd` chunk first (an existing one keeps its extra bytes, with the version
+/// Makes `file` a `.onir` file: an `LMhd` chunk first (an existing one keeps its extra bytes, with the version
 /// written), and one `LMex` chunk last holding `extra` (an event of the same ID there is replaced; the others are kept
 /// in order). The FLP chunks are not touched.
 pub fn to_lemon(file: &mut FlpFile, extra: &[Event]) -> Result<(), ReadError> {
@@ -135,7 +135,7 @@ mod tests {
         FlpFile::parse(&b).unwrap()
     }
 
-    /// A file becomes .lemon and back to the same FLP; the version and the saved-by text read back; unknown Lemon
+    /// A file becomes .onir and back to the same FLP; the version and the saved-by text read back; unknown Lemon
     /// events are kept and a known one is replaced.
     #[test]
     fn lemon_and_back() {
@@ -143,18 +143,18 @@ mod tests {
         let mut f = plain.clone();
         assert!(!is_lemon(&f) && version(&f).is_none());
         let unknown = Event::new(230, Value::var([1, 2, 3]));
-        to_lemon(&mut f, &[saved_by("Lemon Studio 0.1"), unknown.clone()]).unwrap();
+        to_lemon(&mut f, &[saved_by("ONIRIQUE Studio 0.1"), unknown.clone()]).unwrap();
         let bytes = f.to_bytes().unwrap();
         assert_eq!(&bytes[..4], b"LMhd");
         let back = FlpFile::parse(&bytes).unwrap();
         assert!(is_lemon(&back));
         assert_eq!(version(&back), Some(VERSION));
-        assert_eq!(saved_by_text(&back).as_deref(), Some("Lemon Studio 0.1"));
+        assert_eq!(saved_by_text(&back).as_deref(), Some("ONIRIQUE Studio 0.1"));
         assert_eq!(back.header().and_then(|h| h.ppq()), Some(96), "the FLP chunks read as before");
         let mut again = back.clone();
-        to_lemon(&mut again, &[saved_by("Lemon Studio 0.2")]).unwrap();
+        to_lemon(&mut again, &[saved_by("ONIRIQUE Studio 0.2")]).unwrap();
         let ids: Vec<(u8, Vec<u8>)> = events(&again).unwrap().iter().map(|e| (e.id, e.data().unwrap().to_vec())).collect();
-        assert_eq!(ids, vec![(230, vec![1, 2, 3]), (SAVED_BY, b"Lemon Studio 0.2".to_vec())]);
+        assert_eq!(ids, vec![(230, vec![1, 2, 3]), (SAVED_BY, b"ONIRIQUE Studio 0.2".to_vec())]);
         assert_eq!(again.chunks.iter().filter(|c| c.tag == EXTRA).count(), 1);
         to_flp(&mut again);
         assert_eq!(again.to_bytes().unwrap(), plain.to_bytes().unwrap());

@@ -14,21 +14,21 @@
 use crate::app::App;
 
 /// Lemon Studio's own file type for `.flp` files (spec).
-pub const PROG_ID: &str = "LemonStudio.Project";
+pub const PROG_ID: &str = "OniriqueStudio.Project";
 /// The extension it registers.
 pub const EXT: &str = ".flp";
 /// Lemon Studio's own project files (spec: flp/lemon-format.md): no other program has them, so they are simply ours
 /// while the box is ticked.
-pub const LEMON_EXT: &str = ".lemon";
+pub const LEMON_EXT: &str = ".onir";
 /// The type's description and the open verb's name (spec).
-const DESCRIPTION: &str = "Lemon Studio project";
+const DESCRIPTION: &str = "ONIRIQUE Studio project";
 const FRIENDLY_NAME: &str = crate::version::NAME;
 /// The per-user classes, where every write goes (`Root::Classes`).
 const CLASSES: &str = r"Software\Classes";
 /// Windows' "Open with ▸ Always" choice for `.flp` (`Root::User`), value `ProgId`.
 const USER_CHOICE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.flp\UserChoice";
 /// The hint bar's text when a `UserChoice` keeps another program after a tick (spec).
-pub const BLOCKED_HINT: &str = "Windows opens .flp files with another program: choose Lemon Studio under Open with ▸ Choose another app";
+pub const BLOCKED_HINT: &str = "Windows opens .flp files with another program: choose ONIRIQUE Studio under Open with ▸ Choose another app";
 
 /// Where a read looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -59,7 +59,7 @@ pub struct Seen {
     pub ext_type: Option<String>,
     /// That type's per-user open command.
     pub open_command: Option<String>,
-    /// `LemonStudio.Project`'s `Previous`: the `.flp` default the tick replaced.
+    /// `OniriqueStudio.Project`'s `Previous`: the `.flp` default the tick replaced.
     pub previous: Option<String>,
     /// The "Open with ▸ Always" choice: its ProgId and that type's open command.
     pub user_choice: Option<(String, Option<String>)>,
@@ -202,6 +202,17 @@ impl App {
         });
         self.invalidate();
     }
+}
+
+/// A string value under `HKEY_CURRENT_USER` (`crate::fl_import`).
+pub fn user_value(key: &str, name: &str) -> Option<String> {
+    reg::get(Root::User, key, name)
+}
+
+/// Tests: puts a value for `user_value`.
+#[cfg(test)]
+pub fn put_user_value(key: &str, name: &str, data: &str) {
+    reg::put("HKCU", key, name, data);
 }
 
 /// The real registry: reads anywhere, writes under `HKEY_CURRENT_USER\Software\Classes` only, then tells the shell.
@@ -353,7 +364,7 @@ mod tests {
     use os_ui::{Canvas, Rect};
 
     /// The made-up program path `program` gives in tests.
-    pub const PROGRAM: &str = r"C:\Programs\Lemon Studio\lemonstudio.exe";
+    pub const PROGRAM: &str = r"C:\Programs\ONIRIQUE Studio\lemonstudio.exe";
     const OTHER: &str = r"C:\Program Files\Other DAW\other.exe";
     const FL_TYPE: &str = "Other.flp.1";
 
@@ -393,14 +404,14 @@ mod tests {
             ops,
             [
                 Op::DeleteValue { key: PROG_ID.into(), name: "Previous" },
-                set(PROG_ID, "", "Lemon Studio project"),
-                set(r"LemonStudio.Project\DefaultIcon", "", &format!("\"{PROGRAM}\",0")),
-                set(r"LemonStudio.Project\shell\open", "FriendlyAppName", "Lemon Studio"),
-                set(r"LemonStudio.Project\shell\open\command", "", &format!("\"{PROGRAM}\" \"%1\"")),
+                set(PROG_ID, "", "ONIRIQUE Studio project"),
+                set(r"OniriqueStudio.Project\DefaultIcon", "", &format!("\"{PROGRAM}\",0")),
+                set(r"OniriqueStudio.Project\shell\open", "FriendlyAppName", "ONIRIQUE Studio"),
+                set(r"OniriqueStudio.Project\shell\open\command", "", &format!("\"{PROGRAM}\" \"%1\"")),
                 set(".flp", "", PROG_ID),
                 set(r".flp\OpenWithProgids", PROG_ID, ""),
-                set(".lemon", "", PROG_ID),
-                set(r".lemon\OpenWithProgids", PROG_ID, ""),
+                set(".onir", "", PROG_ID),
+                set(r".onir\OpenWithProgids", PROG_ID, ""),
             ]
         );
         assert!(reg::apply(&ops));
@@ -412,13 +423,13 @@ mod tests {
             [
                 Op::DeleteValue { key: ".flp".into(), name: "" },
                 Op::DeleteValue { key: r".flp\OpenWithProgids".into(), name: PROG_ID },
-                Op::DeleteValue { key: ".lemon".into(), name: "" },
-                Op::DeleteValue { key: r".lemon\OpenWithProgids".into(), name: PROG_ID },
+                Op::DeleteValue { key: ".onir".into(), name: "" },
+                Op::DeleteValue { key: r".onir\OpenWithProgids".into(), name: PROG_ID },
                 Op::DeleteTree { key: PROG_ID.into() },
             ]
         );
         reg::apply(&untick(&s));
-        // What is left: the empty `.flp`, `.lemon` and `OpenWithProgids` keys hold no values (two applies).
+        // What is left: the empty `.flp`, `.onir` and `OpenWithProgids` keys hold no values (two applies).
         assert_eq!(reg::dump(), (vec![], 2));
         assert!(!ticked(PROGRAM, &seen()));
     }
@@ -462,8 +473,8 @@ mod tests {
         reg::put("HKLM", &format!(r"Software\Classes\{FL_TYPE}\shell\open\command"), "", &format!("\"{OTHER}\" \"%1\""));
         assert_eq!(seen().user_choice, Some((FL_TYPE.into(), Some(format!("\"{OTHER}\" \"%1\"")))));
         assert!(blocked(PROGRAM, &seen()) && !ticked(PROGRAM, &seen()));
-        reg::put("HKCU", choice, "ProgId", "lemonstudio.project");
-        assert!(ticked(PROGRAM, &seen()), "Lemon Studio's own type, any case");
+        reg::put("HKCU", choice, "ProgId", "oniriquestudio.project");
+        assert!(ticked(PROGRAM, &seen()), "ONIRIQUE Studio's own type, any case");
         reg::put("HKCU", choice, "ProgId", r"Applications\lemonstudio.exe");
         reg::put("HKCU", r"Software\Classes\Applications\lemonstudio.exe\shell\open\command", "", &format!("\"{PROGRAM}\" \"%1\""));
         assert!(ticked(PROGRAM, &seen()), "a type that runs this program");
@@ -502,7 +513,7 @@ mod tests {
         click(&mut app, &mut c, r);
         assert!(!app.state.settings.assoc && seen() == Seen::default());
         assert_eq!(app.state.message.as_deref(), Some("Associate project files with application: off"));
-        // Registered elsewhere meanwhile: read again when the page opens (and when its tab is chosen).
+        // Registered elsewhere meanwhile: read again when a page opens, or its tab is chosen.
         reg::apply(&tick(PROGRAM, &seen()));
         app.state.settings.open = false;
         app.open_settings(settings::GENERAL);
@@ -511,7 +522,6 @@ mod tests {
         app.paint(&mut c, None);
         let audio = hit_rect(&app, &Action::Settings(SAct::Tab(settings::AUDIO)));
         click(&mut app, &mut c, audio);
-        assert!(app.state.settings.assoc, "read on the General page only");
         let general = hit_rect(&app, &Action::Settings(SAct::Tab(settings::GENERAL)));
         click(&mut app, &mut c, general);
         assert!(!app.state.settings.assoc);

@@ -37,9 +37,9 @@ use std::time::Duration;
 use serde_json::json;
 
 /// Where the releases are.
-const RELEASES: &str = "https://github.com/ItsAlphaNeon/Lemon-Studio/releases";
+const RELEASES: &str = "https://onirique.store/telechargement/studio";
 
-/// The release key's public half (minisign), set by the release workflow from the repository's `MINISIGN_PUBLIC_KEY`.
+/// The release key's public half, as `onirique-signer --cle-publique` prints it, set by `tools/package/publier.sh`.
 const KEY: Option<&str> = option_env!("LEMON_UPDATE_KEY");
 
 /// How long `apply` waits for Lemon Studio to close (its plugins may take a while to shut down).
@@ -108,7 +108,7 @@ fn check(opts: &Opts, to: Option<PathBuf>) -> Result<(), String> {
         emit(json!({ "status": "none" }));
         return Ok(());
     };
-    let sig = net.get(&format!("{url}.minisig"))?.ok_or("the manifest has no signature")?;
+    let sig = net.get(&format!("{url}.sig"))?.ok_or("the manifest has no signature")?;
     let m = manifest::verified(&body, &String::from_utf8_lossy(&sig), key, channel)?;
     if !manifest::newer(channel, &m.version, current)? {
         emit(json!({ "status": "current", "version": m.version }));
@@ -181,7 +181,7 @@ fn apply(opts: &Opts) -> Result<(), String> {
     let outcome = if swap::wait_for_exit(pid, CLOSE_TIMEOUT) {
         swap::replace(&staged, &target)
     } else {
-        Err("Lemon Studio did not close".into())
+        Err("ONIRIQUE Studio did not close".into())
     };
     if outcome.is_ok() {
         // The download is not needed any more (`staged` is inside the staging folder; its record too).

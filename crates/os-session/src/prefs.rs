@@ -407,6 +407,9 @@ pub const AUTO_CLOSE: Check = Check { key: "auto_close", label: "Auto close", de
 /// spec: audio/auto-bypass.md).
 pub const SMART_DISABLE: Check = Check { key: "smart_disable", label: "Auto-bypass when silent", default: true };
 
+/// Stream: ONIRIQUE STREAM hears the whole program, whatever the project (`crate::stream`).
+pub const STREAM: Check = Check { key: "stream", label: "Send everything ONIRIQUE Studio plays", default: false };
+
 /// Audio ▸ CPU: stored and shown only. Lemon Studio's ticks follow audio/timing.md whatever it says. Spec: as above.
 pub const ALIGN_TICK_LENGTHS: Check = Check { key: "align_tick_lengths", label: "Align tick lengths", default: false };
 
@@ -622,6 +625,7 @@ pub const CHECKS: &[&Check] = &[
     &TRANSPARENT_MENUS,
     &AUTO_CLOSE,
     &SMART_DISABLE,
+    &STREAM,
     &ALIGN_TICK_LENGTHS,
     &MULTITHREADED_MIXER,
     &MULTITHREADED_GENERATORS,
@@ -669,7 +673,7 @@ pub const HORIZONTAL_SCROLLING_SPEED: Slider =
 /// General ▸ Display: how slowly the editors' scrolls ease to where the wheel or a scroll arrow sends them, 0 (they
 /// jump) to 512 (`crate::smooth`). Spec: ui/settings-choices.md "Display: Smoothing, Animation refresh rate,
 /// Transparent menus and windows (2026-10-16)".
-pub const SMOOTHING: Slider = Slider { key: "smoothing", label: "Smoothing", max: 512, default: 128, step: 16 };
+pub const SMOOTHING: Slider = Slider { key: "smoothing", label: "Smoothing", max: 512, default: 64, step: 16 };
 
 /// The declared sliders.
 pub const SLIDERS: &[&Slider] = &[&SMOOTHING, &VERTICAL_SCROLLING_SPEED, &HORIZONTAL_SCROLLING_SPEED];

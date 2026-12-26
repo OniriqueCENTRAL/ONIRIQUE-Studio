@@ -82,7 +82,7 @@ impl Ids {
         id
     }
 
-    /// Advances `next` and `next_part` past every id already present in `p` (after restoring saved ids from a `.lemon`
+    /// Advances `next` and `next_part` past every id already present in `p` (after restoring saved ids from a `.onir`
     /// file) so newly created objects never collide with restored ones.
     pub fn advance_past(&mut self, p: &Project) {
         let mut bump = |id: Id| {

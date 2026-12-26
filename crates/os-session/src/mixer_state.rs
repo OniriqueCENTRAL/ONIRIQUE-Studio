@@ -28,7 +28,7 @@ pub struct TrackState {
     pub swap: bool,
     pub slots_enabled: bool,
     pub eq: [[i32; 3]; 3],
-    pub slots: [Option<(SlotPlugin, bool, f64, PluginCpu)>; 10],
+    pub slots: [Option<(SlotPlugin, bool, f64, PluginCpu)>; os_model::SLOTS],
 }
 
 impl TrackState {
@@ -108,9 +108,9 @@ impl TrackState {
                 eq[b][i] = x.as_i64().unwrap_or(0) as i32;
             }
         }
-        let mut slots: [Option<(SlotPlugin, bool, f64, PluginCpu)>; 10] = Default::default();
+        let mut slots: [Option<(SlotPlugin, bool, f64, PluginCpu)>; os_model::SLOTS] = [const { None }; os_model::SLOTS];
         for s in v.get("slots").and_then(Value::as_array).into_iter().flatten() {
-            let k = s.get("slot").and_then(Value::as_u64).filter(|&k| k < 10)? as usize;
+            let k = s.get("slot").and_then(Value::as_u64).filter(|&k| k < os_model::SLOTS as u64)? as usize;
             let name = s.get("plugin").and_then(Value::as_str)?.to_owned();
             let hex = s.get("state").and_then(Value::as_str).unwrap_or("");
             let state = (0..hex.len() / 2).map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?;

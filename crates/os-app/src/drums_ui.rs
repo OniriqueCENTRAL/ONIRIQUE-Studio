@@ -26,9 +26,9 @@ mod tests {
     use lemon_drum_sampler::state::State;
     use os_engine::SharedInstrument;
 
-    fn peak(i: &mut dyn os_engine::Instrument) -> f32 {
+    fn peak(i: &mut dyn os_engine::Instrument, rate: u32) -> f32 {
         let (mut l, mut r) = (vec![0.0f32; 2400], vec![0.0f32; 2400]);
-        i.process(48000, &mut l, &mut r);
+        i.process(rate, &mut l, &mut r);
         l.iter().chain(&r).fold(0.0f32, |m, v| m.max(v.abs()))
     }
 
@@ -142,7 +142,9 @@ mod tests {
             let mut i = inst.lock().unwrap();
             let key = u8::try_from(pad.key).unwrap();
             i.note_on(0, key, 100.0 / 128.0);
-            assert!(peak(&mut *i) > 0.01, "channel {r}: pad {:?} on key {key} sounds", pad.name);
+            // At the rate the plugin runs at (the sound card's): at another it is silent until it has been restarted.
+            let heard = peak(&mut *i, a.state.session.plugins.rate());
+            assert!(heard > 0.01, "channel {r}: pad {:?} on key {key} sounds", pad.name);
         }
         let out = std::env::temp_dir().join(format!("openstudio-drums-breakbeat-{}.flp", std::process::id()));
         let before = a.state.session.project.clone();

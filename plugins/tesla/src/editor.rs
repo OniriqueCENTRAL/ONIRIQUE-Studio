@@ -2152,7 +2152,7 @@ impl Logic {
             m.add(MenuItem::item(n).enabled(has), Cmd::Tool(ToolCmd::GridSlice(i as u8)));
         }
         m.sep(Cmd::None);
-        m.add(MenuItem::item("Send to new Lemon Slicer channel").enabled(has), Cmd::Send(AudioTo::Slicer));
+        m.add(MenuItem::item("Send to new Braise Slicer channel").enabled(has), Cmd::Send(AudioTo::Slicer));
         m
     }
 
@@ -2273,7 +2273,7 @@ impl Logic {
                 m.head("Sequencing", Cmd::None);
                 m.add(item("Send to arranger as audio clip").shortcut("Shift+C").enabled(has), Cmd::Send(AudioTo::Playlist));
                 m.add(item("Send to selected channel").enabled(has), Cmd::Send(AudioTo::Channel));
-                m.add(item("Send to new Lemon Slicer channel").enabled(has), Cmd::Send(AudioTo::Slicer));
+                m.add(item("Send to new Braise Slicer channel").enabled(has), Cmd::Send(AudioTo::Slicer));
             }
             MenuId::Regions => {
                 m.add(item("Add region...").shortcut("Alt+M").enabled(has), Cmd::AddRegion);
@@ -2648,7 +2648,7 @@ impl Logic {
         self.hint = if ok {
             format!("Convert to score: {n} note{} in the selected channel's piano roll", if n == 1 { "" } else { "s" })
         } else {
-            "Convert to score needs Lemon Studio".into()
+            "Convert to score needs ONIRIQUE Studio".into()
         };
     }
 
@@ -2657,8 +2657,8 @@ impl Logic {
         self.hint = match (ok, to) {
             (true, AudioTo::Playlist) => "Sent to the arranger".into(),
             (true, AudioTo::Channel) => "Sent to the selected channel".into(),
-            (true, AudioTo::Slicer) => "Sent to a new Lemon Slicer channel".into(),
-            (false, _) => "Sending needs Lemon Studio".into(),
+            (true, AudioTo::Slicer) => "Sent to a new Braise Slicer channel".into(),
+            (false, _) => "Sending needs ONIRIQUE Studio".into(),
         };
     }
 
@@ -2781,7 +2781,7 @@ impl Logic {
 }
 
 fn about() -> String {
-    format!("Tesla {}: Lemon Studio's audio editor and recorder", env!("CARGO_PKG_VERSION"))
+    format!("Tesla {}: ONIRIQUE Studio's audio editor and recorder", env!("CARGO_PKG_VERSION"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -3708,7 +3708,7 @@ mod tests {
         let m = l.menu(&MenuReq::Main(MenuId::Tools));
         assert_eq!(m.find("Normalize"), Some(Cmd::Tool(ToolCmd::Normalize)));
         assert_eq!(m.find("Send to selected channel"), Some(Cmd::Send(AudioTo::Channel)));
-        assert_eq!(m.find("Send to new Lemon Slicer channel"), Some(Cmd::Send(AudioTo::Slicer)));
+        assert_eq!(m.find("Send to new Braise Slicer channel"), Some(Cmd::Send(AudioTo::Slicer)));
         let m = l.menu(&MenuReq::Main(MenuId::Options));
         assert_eq!(m.find("Zoom out full"), Some(Cmd::ZoomFull));
         assert_eq!(l.key(Key::Char('M'), Mods::default()).last(), Some(&Act::TypeIn(Prompt::Marker, 40.0, 140.0)));
@@ -4188,9 +4188,9 @@ mod tests {
         l.down(tx, ty, Btn::Left, Mods::default(), false);
         assert!(!l.view.mark);
         // The Lemon Slicer send sits in the auto-slicing menu as well.
-        assert_eq!(l.menu(&MenuReq::Slice).find("Send to new Lemon Slicer channel"), Some(Cmd::Send(AudioTo::Slicer)));
+        assert_eq!(l.menu(&MenuReq::Slice).find("Send to new Braise Slicer channel"), Some(Cmd::Send(AudioTo::Slicer)));
         l.sent(true, AudioTo::Slicer);
-        assert_eq!(l.hint, "Sent to a new Lemon Slicer channel");
+        assert_eq!(l.hint, "Sent to a new Braise Slicer channel");
     }
 
     /// Group 5's last tools: Set first downbeat, Convert to score, Turn all points smooth (and Alt+click on a point),

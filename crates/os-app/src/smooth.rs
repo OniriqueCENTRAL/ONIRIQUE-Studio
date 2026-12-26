@@ -30,7 +30,7 @@ use crate::app::{App, Scroll, Win};
 use crate::prefs;
 use os_ui::Rect;
 
-/// General ▸ Display ▸ Smoothing (`prefs::SMOOTHING`), 0 (scrolls jump) to 512, 128 by default.
+/// General ▸ Display ▸ Smoothing (`prefs::SMOOTHING`), 0 (scrolls jump) to 512, 64 by default (FL: 128): the view is there in about a tenth of a second.
 pub fn smoothing() -> f32 {
     f32::from(prefs::slider(&prefs::SMOOTHING))
 }
@@ -230,7 +230,7 @@ impl App {
 
     /// The time zoom of `w` and its time scroll, as the state holds them: px a bar and content px (the playlist), px
     /// a beat and ticks (the piano roll).
-    fn time_view(&self, w: TimeZoom) -> (f32, f32) {
+    pub(crate) fn time_view(&self, w: TimeZoom) -> (f32, f32) {
         let s = &self.state;
         match w {
             TimeZoom::Playlist => (s.playlist_bar_w, s.playlist_scroll.0),
@@ -238,7 +238,7 @@ impl App {
         }
     }
 
-    fn set_time_view(&mut self, w: TimeZoom, (z, x): (f32, f32)) {
+    pub(crate) fn set_time_view(&mut self, w: TimeZoom, (z, x): (f32, f32)) {
         let s = &mut self.state;
         match w {
             TimeZoom::Playlist => (s.playlist_bar_w, s.playlist_scroll.0) = (z, x),
@@ -247,14 +247,14 @@ impl App {
     }
 
     /// The time scroll `x` of `w` (as the state holds it) in content px at zoom `z`, and back.
-    fn scroll_px(&self, w: TimeZoom, z: f32, x: f32) -> f64 {
+    pub(crate) fn scroll_px(&self, w: TimeZoom, z: f32, x: f32) -> f64 {
         match w {
             TimeZoom::Playlist => f64::from(x),
             TimeZoom::Piano => f64::from(x) * f64::from(z) / self.ppq(),
         }
     }
 
-    fn scroll_of(&self, w: TimeZoom, z: f32, px: f64) -> f32 {
+    pub(crate) fn scroll_of(&self, w: TimeZoom, z: f32, px: f64) -> f32 {
         match w {
             TimeZoom::Playlist => px as f32,
             TimeZoom::Piano => (px * self.ppq() / f64::from(z)) as f32,
@@ -266,7 +266,7 @@ impl App {
     }
 
     /// The grid `w`'s time is drawn in, at the last paint.
-    fn time_grid(&self, w: TimeZoom) -> Option<Rect> {
+    pub(crate) fn time_grid(&self, w: TimeZoom) -> Option<Rect> {
         match w {
             TimeZoom::Playlist => self.pl_grid(),
             TimeZoom::Piano => self.piano_grid,
@@ -896,10 +896,10 @@ mod tests {
                 _ => None,
             })
             .expect("Smoothing is a live slider");
-        assert_eq!(smoothing(), 128.0, "128 by default");
+        assert_eq!(smoothing(), 64.0, "64 by default");
         app.mouse_move(r.cx(), r.cy());
         app.wheel(0.0, 1.0, false, false);
-        assert_eq!(smoothing(), 144.0);
+        assert_eq!(smoothing(), 80.0);
         app.mouse_move(x - 5.0, r.cy());
         app.mouse_down();
         app.mouse_up();

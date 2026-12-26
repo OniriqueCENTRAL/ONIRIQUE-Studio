@@ -60,7 +60,7 @@ const CARDS: [Card; 2] = [
 ];
 
 /// A fader carrying the right input (the left's are lemon).
-const FROM_RIGHT: Color = Color::rgb(0xcfcfcf);
+const FROM_RIGHT: Color = Color::rgb(0xd4bfbd);
 /// -100 %, 0 and 100 %.
 const MARKS: &[f32] = &[0.25, 0.5, 0.75];
 

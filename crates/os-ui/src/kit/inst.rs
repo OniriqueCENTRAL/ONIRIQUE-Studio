@@ -63,7 +63,7 @@ pub fn dial(c: &mut Canvas, t: &Palette, cx: f32, cy: f32, r: f32, ring: f32, va
     if r >= 9.0 {
         let a = dial_angle(v, bipolar);
         let d = r - 3.5;
-        let dot = if st.disabled { t.s(0x4a4d50) } else { accent.mix(Color::rgb(0x101010).with_alpha(accent.a), 0.3) };
+        let dot = if st.disabled { t.s(0x4a4d50) } else { accent.mix(Color::rgb(0x090605).with_alpha(accent.a), 0.3) };
         let (x, y) = (cx + d * a.cos(), by + d * a.sin());
         c.fill_rect(Rect::new((x - 1.0).round(), (y - 1.0).round(), 2.0, 2.0), dot);
         c.fill_rect(Rect::new((x - 1.0).round(), (y - 2.0).round(), 2.0, 1.0), dot.mix(t.s(0x26292c), 0.55));
@@ -91,11 +91,11 @@ pub fn big_dial(c: &mut Canvas, cx: f32, cy: f32, value: f32, dot: Color, st: St
     if v > 0.004 {
         c.arc(cx, cy, 22.5, start, sweep * v, 3.0, if hot { dot.mix(Color::rgb(0xffffff), 0.2) } else { dot });
     }
-    let (top, bottom) = if hot { (0x5c5c5c, 0x404040) } else { (0x525252, 0x383838) };
+    let (top, bottom) = if hot { (0x443432, 0x2f201e) } else { (0x3b2c2b, 0x291b19) };
     c.fill_rect_gradient(Rect::new(cx - 19.0, cy - 19.0, 38.0, 38.0), Color::rgb(top), Color::rgb(bottom), 19.0);
     let a = big_dial_angle(value);
     let (s, co) = (a.sin(), -a.cos());
-    c.line(cx + 6.0 * s, cy + 6.0 * co, cx + 16.0 * s, cy + 16.0 * co, 2.4, Color::rgb(0xe6e6e6));
+    c.line(cx + 6.0 * s, cy + 6.0 * co, cx + 16.0 * s, cy + 16.0 * co, 2.4, Color::rgb(0xe6d5d3));
 }
 
 /// Round radio / toggle, 15 px: dark with a grey ring when off, glowing red-orange when on; a disabled option that is
@@ -274,7 +274,7 @@ pub fn ab_switch(c: &mut Canvas, r: Rect, b: bool, st: State) {
 pub fn hslider(c: &mut Canvas, t: &Palette, x0: f32, x1: f32, cy: f32, value: f32, st: State) -> Rect {
     if lemon::on(t) {
         // A thin groove, ticks under it and a rounded cap with a lemon line (the faders' look).
-        c.fill_rrect(Rect::new(x0 + 2.0, cy - 2.5, x1 - x0 - 4.0, 5.0), 2.5, Color::rgb(0x1a1a1a));
+        c.fill_rrect(Rect::new(x0 + 2.0, cy - 2.5, x1 - x0 - 4.0, 5.0), 2.5, Color::rgb(0x100b0a));
         for i in 0..=8 {
             let x = (x0 + 6.0 + (x1 - x0 - 12.0) * i as f32 / 8.0).round() + 0.5;
             c.line(x, cy + 6.0, x, cy + if i % 4 == 0 { 10.0 } else { 8.5 }, 1.0, plug::TICK);
@@ -282,7 +282,7 @@ pub fn hslider(c: &mut Canvas, t: &Palette, x0: f32, x1: f32, cy: f32, value: f3
         let track = Rect::new(x0 + 6.0, cy - 9.0, x1 - x0 - 12.0, 18.0);
         let tx = track.x + track.w * value.clamp(0.0, 1.0);
         let cap = Rect::new(tx - 6.0, cy - 7.0, 12.0, 14.0);
-        c.fill_rrect(cap.outset(1.0), 5.0, Color::rgb(0x151515));
+        c.fill_rrect(cap.outset(1.0), 5.0, Color::rgb(0x0c0807));
         let (top, bot) = if st.hover || st.pressed { (0x7a7a7a, 0x555555) } else { (0x6c6c6c, 0x4b4b4b) };
         c.fill_rect_gradient(cap, Color::rgb(top), Color::rgb(bot), 4.0);
         c.fill_rrect(Rect::new(tx - 0.75, cy - 4.5, 1.5, 9.0), 0.75, os_theme::design::lemon::MAIN);

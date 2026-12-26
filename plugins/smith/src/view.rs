@@ -31,12 +31,12 @@ const DIM: Color = plug::DIM;
 const FAINT: Color = plug::FAINT;
 pub const ACCENT: Color = brand::MAIN;
 /// The grey a fader's groove is lit in where Ogun does not light it in its accent colour.
-const LIT_GREY: Color = Color::rgb(0x6a6a6a);
+const LIT_GREY: Color = Color::rgb(0x534341);
 /// A caption's plate, one step up from the card.
-const PLATE: Color = Color::rgb(0x3b3b3b);
+const PLATE: Color = Color::rgb(0x2b1d1b);
 /// The graph's heavy grid lines, between `plug::GRID` and `plug::TICK`.
-const GRID_HEAVY: Color = Color::rgb(0x424242);
-const GRID_LIGHT: Color = Color::rgb(0x2e2e2e);
+const GRID_HEAVY: Color = Color::rgb(0x30211f);
+const GRID_LIGHT: Color = Color::rgb(0x201514);
 
 const LABEL: Font = Font::new(11);
 const SMALL: Font = Font::new(10);
@@ -346,7 +346,7 @@ fn fader(ui: &mut Ui, f: Field, x: f32, top: f32, bot: f32, look: FaderLook) {
         ui.c.fill_rect(Rect::new(x - 8.0 - w, yy, w, 1.0), plug::TICK);
         ui.c.fill_rect(Rect::new(x + 8.0, yy, w, 1.0), plug::TICK);
     }
-    ui.c.fill_rrect(Rect::new(x - 2.5, top - 2.0, 5.0, bot - top + 4.0), 2.5, Color::rgb(0x1a1a1a));
+    ui.c.fill_rrect(Rect::new(x - 2.5, top - 2.0, 5.0, bot - top + 4.0), 2.5, Color::rgb(0x100b0a));
     let v = ctl::norm(f, ctl::shown(ui.m.st, f));
     let hy = (bot - (bot - top) * v).round();
     if let Some(col) = look.lit {
@@ -355,7 +355,7 @@ fn fader(ui: &mut Ui, f: Field, x: f32, top: f32, bot: f32, look: FaderLook) {
             ui.c.fill_rrect(edges(x - 1.0, x + 1.0, hy.min(zero), hy.max(zero)), 1.0, col);
         }
     }
-    ui.c.fill_rrect(Rect::new(x - 7.0, hy - 6.0, 14.0, 12.0), 4.0, Color::rgb(0x151515));
+    ui.c.fill_rrect(Rect::new(x - 7.0, hy - 6.0, 14.0, 12.0), 4.0, Color::rgb(0x0c0807));
     let (a, b) = if st.hover || st.pressed { (0x7a7a7a, 0x555555) } else { (0x6c6c6c, 0x4b4b4b) };
     ui.c.fill_rect_gradient(Rect::new(x - 6.0, hy - 5.0, 12.0, 10.0), Color::rgb(a), Color::rgb(b), 3.0);
     ui.c.fill_rrect(Rect::new(x - 4.5, hy - 0.75, 9.0, 1.5), 0.75, ACCENT);
@@ -681,7 +681,7 @@ fn scroll_bar(ui: &mut Ui, x0: f32) {
     }
     let track = edges(x0 + 15.0, x1 - 15.0, y0, y1);
     ui.c.fill_rrect(track, 3.0, plug::TRACK);
-    ui.c.fill_rrect(track.inset(1.0), 2.5, Color::rgb(0x3c3c3c));
+    ui.c.fill_rrect(track.inset(1.0), 2.5, Color::rgb(0x2c1d1b));
 }
 
 pub const TOOL_X: [f32; 4] = [353.5, 378.0, 402.0, 425.5];
@@ -772,8 +772,8 @@ fn graph_ground(ui: &mut Ui, id: CurveId, span: f64) {
     lemon::plug_well(ui.c, r, 4.0);
     // The upper half a shade lighter.
     let mid = (r.y + r.h / 2.0).round();
-    ui.c.fill_rect(edges(r.x + 3.0, r.right() - 3.0, r.y + 1.0, r.y + 3.0), Color::rgb(0x232323));
-    ui.c.fill_rect(edges(r.x + 1.0, r.right() - 1.0, r.y + 3.0, mid), Color::rgb(0x232323));
+    ui.c.fill_rect(edges(r.x + 3.0, r.right() - 3.0, r.y + 1.0, r.y + 3.0), Color::rgb(0x170f0e));
+    ui.c.fill_rect(edges(r.x + 1.0, r.right() - 1.0, r.y + 3.0, mid), Color::rgb(0x170f0e));
     let inner = curve_inner();
     if let CurveId::Final(_) = id {
         let rich = ui.m.st.ints[RICH];
@@ -851,7 +851,7 @@ fn lfo_output(ui: &mut Ui, c: &Curve, ts: &[f64], span: f64) {
             (inner.x + px as f32 * inner.w / w as f32, level_to_y(0.5 + (level - 0.5) * shape.wave(phase)))
         })
         .collect();
-    ui.c.polyline(&line, 1.0, Color::rgb(0xa8a8a8));
+    ui.c.polyline(&line, 1.0, Color::rgb(0xaa9592));
 }
 
 /// The curve view: the grid, the curve with the area below it tinted, its points (filled), its tension handles (hollow,
@@ -1097,8 +1097,8 @@ fn keyboard(ui: &mut Ui) {
             let fill = match (black, held) {
                 (false, true) => ACCENT,
                 (true, true) => brand::DEEP,
-                (false, _) => Color::rgb(0xdcdcdc),
-                (true, _) => Color::rgb(0x1f1f1f),
+                (false, _) => Color::rgb(0xdfccca),
+                (true, _) => Color::rgb(0x140d0c),
             };
             // The whites' tops lie under the label band, which is part of each key's hit area.
             let shown = if black { r } else { edges(r.x, r.right(), BAND_Y1, r.bottom()) };
@@ -1107,9 +1107,9 @@ fn keyboard(ui: &mut Ui) {
         }
     }
     // The label band over the whites: the C keys' names.
-    ui.c.fill_rect(edges(0.0, W as f32, KEYS_Y0, BAND_Y1), Color::rgb(0xbababa));
+    ui.c.fill_rect(edges(0.0, W as f32, KEYS_Y0, BAND_Y1), Color::rgb(0xbdaaa8));
     for k in (FIRST_KEY..=LAST_KEY).step_by(12) {
-        ui.left(SMALL.bold(), key_rect(k).x + 1.0, (KEYS_Y0 + BAND_Y1) / 2.0, Color::rgb(0x4a4a4a), &key_name(k));
+        ui.left(SMALL.bold(), key_rect(k).x + 1.0, (KEYS_Y0 + BAND_Y1) / 2.0, Color::rgb(0x352624), &key_name(k));
     }
 }
 

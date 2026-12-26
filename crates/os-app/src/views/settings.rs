@@ -1267,7 +1267,7 @@ fn picker(ui: &mut Ui, s: &State, p: &crate::theme_adjust::Picker, win: Rect) {
         };
         ui.c.fill_rrect(*b, 4.0, frame);
         ui.c.fill_rrect(b.inset(2.0), 3.0, part.colour);
-        let ink = if part.colour.hsl().2 > 0.55 { Color::rgb(0x111111) } else { Color::rgb(0xf2f2f2) };
+        let ink = if part.colour.hsl().2 > 0.55 { Color::rgb(0x090605) } else { Color::rgb(0xf3e5e3) };
         ui.c.text_center(Font::new(12), *b, ink, &part.label);
     }
     // Saturation left to right, brightness bottom to top, at the picked hue; a ring marks the colour.
@@ -1699,7 +1699,7 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
             let warn = Color::rgb(0xffb020);
             let (cx, cy) = (b.right() + 20.0, cy);
             ui.c.fill_circle(cx, cy, 8.0, warn);
-            ui.c.text_center(Font::new(13).bold(), Rect::new(cx - 8.0, cy - 8.0, 16.0, 16.0), Color::rgb(0x1a1a1a), "!");
+            ui.c.text_center(Font::new(13).bold(), Rect::new(cx - 8.0, cy - 8.0, 16.0, 16.0), Color::rgb(0x100b0a), "!");
             ui.c.text_clip(f, cx + 14.0, ty, g.right() - 12.0 - (cx + 14.0), t.text, "Text is hard to read on some surfaces with these colours.");
         }
         // The applied theme's values and colours, edited live (spec: ui/theme-presets.md §C, `crate::theme_adjust`).

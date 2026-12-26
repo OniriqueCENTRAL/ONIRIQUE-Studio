@@ -23,7 +23,7 @@ use crate::{Control, Mark, Spec, MAX};
 /// Dials bigger than this get the thicker arc.
 const SMALL: f32 = 19.0;
 
-const RULE: Color = Color::rgb(0x3c3c3c);
+const RULE: Color = Color::rgb(0x2c1d1b);
 const HEADING: Font = Font::condensed(11, 0).bold();
 const LABEL: Font = Font::new(10).bold();
 const HINT: Font = Font::new(11);

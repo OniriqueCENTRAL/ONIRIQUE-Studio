@@ -49,7 +49,7 @@ const fn mid(i: usize) -> f32 {
     (COLUMNS[i].0 + COLUMNS[i].1) / 2.0
 }
 
-const RULE: Color = Color::rgb(0x3c3c3c);
+const RULE: Color = Color::rgb(0x2c1d1b);
 const HEADING: Font = Font::condensed(11, 0).bold();
 const SMALL: Font = Font::new(11);
 const PILL: Font = Font::new(10).bold();
@@ -246,7 +246,7 @@ fn picture(ui: &mut Ui, look: &Look, hint: &str) {
         let s = if right.is_empty() { left.to_string() } else { format!("{left}  ({right})") };
         let tw = ui.c.text_width(SMALL, &s).min(PICTURE.w - 12.0);
         let lh = ui.c.line_height(SMALL);
-        ui.c.fill_rrect(Rect::new(PICTURE.x + 3.0, PICTURE.y + 3.0, tw + 10.0, lh + 4.0), 4.0, Color::rgb(0x1a1a1a).with_alpha(150));
+        ui.c.fill_rrect(Rect::new(PICTURE.x + 3.0, PICTURE.y + 3.0, tw + 10.0, lh + 4.0), 4.0, Color::rgb(0x100b0a).with_alpha(150));
         ui.c.text_clip(SMALL, PICTURE.x + 8.0, PICTURE.y + 5.0, PICTURE.w - 12.0, brand::TEXT, &s);
     }
     ui.hit(PICTURE, Target::Room);

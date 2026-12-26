@@ -388,9 +388,9 @@ fn tabs(ui: &mut Ui) {
         if sel {
             lemon::lit(ui.c, cell, 7.0, hot);
         } else if hot {
-            ui.c.fill_rrect(cell, 7.0, Color::rgb(0x333333));
+            ui.c.fill_rrect(cell, 7.0, Color::rgb(0x241817));
         }
-        let ink = if sel { brand::COLORED_DARK } else if hot { TEXT } else { DIM };
+        let ink = if sel { brand::LIT_INK } else if hot { TEXT } else { DIM };
         ui.c.text_center(LABEL.bold(), r, ink, name);
         let used = match i {
             1..=9 => ui.m.used[i - 1],
@@ -398,7 +398,7 @@ fn tabs(ui: &mut Ui) {
             _ => false,
         };
         if used {
-            ui.c.fill_circle(r.right() - 7.0, r.cy(), 2.0, if sel { brand::COLORED_DARK } else { ACCENT });
+            ui.c.fill_circle(r.right() - 7.0, r.cy(), 2.0, if sel { brand::LIT_INK } else { ACCENT });
         }
         ui.hit(r, t);
     }
@@ -1013,7 +1013,7 @@ fn tab(ui: &mut Ui, r: Rect, t: Target, label: &str, sel: bool, on: bool) {
     if sel {
         lemon::outlined(ui.c, pill, 6.0, plug::FIELD_LINE, plug::FIELD);
     } else if hot {
-        ui.c.fill_rrect(pill, 6.0, Color::rgb(0x333333));
+        ui.c.fill_rrect(pill, 6.0, Color::rgb(0x241817));
     }
     let ink = if sel { ACCENT } else if hot { TEXT } else { DIM };
     ui.c.text_center(SMALL.bold(), r, ink, label);
@@ -1066,7 +1066,7 @@ fn curve_view(ui: &mut Ui, c: &crate::curve::Curve) {
     let map = c.kind == crate::curve::MAP;
     lemon::plug_well(ui.c, r, 6.0);
     if map {
-        ui.c.fill_rrect(r.inset(1.0), 5.0, Color::rgb(0x1a1a1a));
+        ui.c.fill_rrect(r.inset(1.0), 5.0, Color::rgb(0x100b0a));
     }
     for k in 1..8 {
         let x = (r.x + r.w * k as f32 / 8.0).round();
@@ -1265,7 +1265,7 @@ fn harmonics(ui: &mut Ui, m: usize) {
     lemon::field(ui.c, HARM_SCROLL, Look::hover(hover));
     let tw = HARM_SCROLL.w * HARM_VISIBLE as f32 / 256.0;
     let tx = HARM_SCROLL.x + (HARM_SCROLL.w - tw) * scroll as f32 / (256 - HARM_VISIBLE) as f32;
-    ui.c.fill_rrect(Rect::new(tx + 1.0, HARM_SCROLL.y + 2.0, tw - 2.0, HARM_SCROLL.h - 4.0), 3.0, if hover { Color::rgb(0x666666) } else { EDGE });
+    ui.c.fill_rrect(Rect::new(tx + 1.0, HARM_SCROLL.y + 2.0, tw - 2.0, HARM_SCROLL.h - 4.0), 3.0, if hover { Color::rgb(0x4d3c3b) } else { EDGE });
     ui.hit(HARM_SCROLL, Target::HarmScroll);
     options_arrow(ui, Target::HarmOptions, 335.0);
     lamp(ui, Target::Inert("Smooth"), false, 190.0, 335.0, "SMOOTH", false);
@@ -1457,12 +1457,12 @@ fn keyboard(ui: &mut Ui) {
             let fill = match (black, held) {
                 (false, true) => ACCENT,
                 (true, true) => brand::DEEP,
-                (false, _) => Color::rgb(0xdcdcdc),
-                (true, _) => Color::rgb(0x1f1f1f),
+                (false, _) => Color::rgb(0xdfccca),
+                (true, _) => Color::rgb(0x140d0c),
             };
             ui.c.fill_rrect(Rect::new(r.x + 0.5, r.y - 3.0, r.w - 1.0, r.h + 3.0), 3.0, fill);
             if k % 12 == 0 {
-                ui.label(SMALL, r.cx(), r.bottom() - 9.0, Color::rgb(0x7a7a7a), &key_name(k));
+                ui.label(SMALL, r.cx(), r.bottom() - 9.0, Color::rgb(0x705c59), &key_name(k));
             }
             ui.hit(r, Target::Key(k));
         }

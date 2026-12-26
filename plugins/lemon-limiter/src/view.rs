@@ -41,11 +41,11 @@ const GATE_CARD: Rect = Rect::span(464.0, 623.0, 178.0, 297.0);
 const LAVENDER: Color = Color::rgb(0xbcb4e8);
 const SKY: Color = Color::rgb(0xa9cbe6);
 /// The value arc of a compressor knob while the compressor is off (the Lemon design's disabled arc).
-const IDLE_ARC: Color = Color::rgb(0x666666);
+const IDLE_ARC: Color = Color::rgb(0x4d3c3b);
 /// Section heading rules.
-const RULE: Color = Color::rgb(0x3c3c3c);
+const RULE: Color = Color::rgb(0x2c1d1b);
 /// The COMPARE label (as Lemon Parametric EQ's).
-const LABEL_INK: Color = Color::rgb(0x8f8f8f);
+const LABEL_INK: Color = Color::rgb(0x8a7371);
 
 const HEAD: Font = Font::new(11).bold();
 const SMALL: Font = Font::new(11);
@@ -320,9 +320,9 @@ fn page_tabs(ui: &mut Ui) {
         if on {
             lemon::lit(ui.c, cell, 4.5, st.hover);
         } else if st.hover {
-            ui.c.fill_rrect(cell, 4.5, Color::rgb(0x363636));
+            ui.c.fill_rrect(cell, 4.5, Color::rgb(0x271a18));
         }
-        let ink = if on { brand::COLORED_DARK } else if st.hover { brand::TEXT } else { plug::DIM };
+        let ink = if on { brand::LIT_INK } else if st.hover { brand::TEXT } else { plug::DIM };
         ui.centred(HEAD, cell.cx(), cell.cy(), ink, s);
         ui.hit(r, target);
     }
@@ -359,7 +359,7 @@ fn view_strip(ui: &mut Ui) {
     let r = Rect::new(cx - 9.0, 8.0, 18.0, 16.0);
     let st = ui.state(r, &Target::Menu);
     if st.hover || st.pressed {
-        ui.c.fill_rrect(r.inset(1.0), 4.0, Color::rgb(0x3d3d3d));
+        ui.c.fill_rrect(r.inset(1.0), 4.0, Color::rgb(0x2d1e1c));
     }
     let ink = if st.hover || st.pressed { brand::MAIN } else { plug::DIM };
     kit::triangle(ui.c, cx, 16.0, 5.0, kit::Dir::Down, ink);
@@ -381,9 +381,9 @@ fn view_strip(ui: &mut Ui) {
         ui.c.fill_rect(Rect::new(cx - 9.0, yy, 3.0, 1.0), plug::TICK);
         ui.c.fill_rect(Rect::new(cx + 6.0, yy, 3.0, 1.0), plug::TICK);
     }
-    ui.c.fill_rrect(Rect::new(cx - 2.0, SPEED_TOP - 1.0, 4.0, SPEED_BOT - SPEED_TOP + 2.0), 2.0, Color::rgb(0x1a1a1a));
+    ui.c.fill_rrect(Rect::new(cx - 2.0, SPEED_TOP - 1.0, 4.0, SPEED_BOT - SPEED_TOP + 2.0), 2.0, Color::rgb(0x100b0a));
     let hy = (SPEED_BOT - (SPEED_BOT - SPEED_TOP) * ui.st.speed).round();
-    ui.c.fill_rrect(Rect::new(cx - 8.0, hy - 5.0, 16.0, 10.0), 3.5, Color::rgb(0x151515));
+    ui.c.fill_rrect(Rect::new(cx - 8.0, hy - 5.0, 16.0, 10.0), 3.5, Color::rgb(0x0c0807));
     let (a, b) = if st.hover || st.pressed { (0x7a7a7a, 0x555555) } else { (0x6c6c6c, 0x4b4b4b) };
     ui.c.fill_rect_gradient(Rect::new(cx - 7.0, hy - 4.0, 14.0, 8.0), Color::rgb(a), Color::rgb(b), 2.5);
     ui.c.fill_rrect(Rect::new(cx - 5.0, hy - 0.75, 10.0, 1.5), 0.75, brand::MAIN);
@@ -422,7 +422,7 @@ fn display(ui: &mut Ui, look: &Look) {
     ui.c.push_clip(d.inset(1.0));
     for db in [6.0f32, 0.0, -6.0, -12.0] {
         let y = level_y(10f32.powf(db / 20.0)).round();
-        ui.c.fill_rect(Rect::new(d.x + 1.0, y, d.w - 2.0, 1.0), if db == 0.0 { Color::rgb(0x2e2e2e) } else { plug::GRID });
+        ui.c.fill_rect(Rect::new(d.x + 1.0, y, d.w - 2.0, 1.0), if db == 0.0 { Color::rgb(0x201514) } else { plug::GRID });
     }
     wordmark(ui.c, d.right() - 12.0, d.y + 17.0);
     let [show_in, show_out, show_env, show_marks] = ui.st.layers;

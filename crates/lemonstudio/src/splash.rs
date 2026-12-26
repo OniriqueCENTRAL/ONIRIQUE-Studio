@@ -41,8 +41,8 @@ const CAPTION_GAP: f32 = 22.0;
 const CAPTION_H: f32 = 26.0;
 const CAPTION_PAD: f32 = 14.0;
 const CAPTION_FONT: Font = Font::new(15);
-const CAPTION_BG: u32 = 0x262626;
-const CAPTION_INK: u32 = 0xcfcfcf;
+const CAPTION_BG: u32 = 0x1a1110;
+const CAPTION_INK: u32 = 0xeadcd9;
 
 /// Where startup's steps start on the gauge (0..1). The opened project's loading fills it from `LOADING` to `LOADED`.
 pub const SETTINGS: f32 = 0.06;
@@ -59,8 +59,8 @@ const C: (f32, f32) = (490.4, 488.1);
 const R: f32 = 476.5;
 // The logo's fills: the rind and the slices from the lower right round to the upper left, and the line of the record's
 // gradient (lower right to upper left), the same in every logo.
-const LEMON: u32 = 0xffe066;
-const SLICE_FILLS: [u32; 4] = [0xffe066, 0xffe88a, 0xffeda3, 0xfff1b8];
+const LEMON: u32 = 0xff5a68;
+const SLICE_FILLS: [u32; 4] = [0xe5384a, 0xb8293a, 0x861526, 0x56101b];
 const RECORD_FROM: (f32, f32) = (857.748, 789.317);
 const RECORD_TO: (f32, f32) = (147.545, 158.696);
 
@@ -80,15 +80,15 @@ struct Face {
     center: u32,
 }
 
-/// `assets/logo/logo-colored-lemon.svg`: the shimmer seen through the record's two windows.
+/// ONIRIQUE Studio's (`tools/logo/onirique.py`): a dried-blood record under the emblem.
 const FACE: Face = Face {
-    label: LEMON,
-    under: (logo::SHIMMER, 0xffffff),
+    label: 0x0b0506,
+    under: (logo::SHIMMER, 0x2b1d1b),
     record: logo::RECORD,
-    edge: 0x2d2d2d,
-    stops: [(0.0, 0x2d2d2d), (0.387, 0x171717), (0.8914, 0x000000)],
+    edge: 0x0b0506,
+    stops: [(0.0, 0x0b0506), (0.387, 0x1a0b0d), (0.8914, 0x3a161a)],
     over: None,
-    center: 0x000000,
+    center: 0xf6eeee,
 };
 
 /// `assets/logo/logo-colored-lemon-nightly.svg`: a moon with its craters rising over the wedge's edge, a night sky for
@@ -103,10 +103,10 @@ const NIGHTLY_FACE: Face = Face {
     center: 0x0c0f2e,
 };
 /// The empty part of the gauge: each fill this far toward the workspace grey.
-const EMPTY: (u32, f32) = (0x262626, 0.8);
+const EMPTY: (u32, f32) = (0x120a0b, 0.86);
 /// The pie sector the gauge fills, clockwise from the rind's lower end (degrees clockwise from +x).
-const GAUGE_FROM: f32 = 36.0;
-const GAUGE_SWEEP: f32 = 192.0;
+const GAUGE_FROM: f32 = -3.0;
+const GAUGE_SWEEP: f32 = 276.0;
 /// The groove light: two opposite wedges of this half-angle and reach (degrees, logo units), turning at this speed
 /// (degrees a second), lighting the grooves (rings from 190 units out, 8.4 apart, 1.7 wide) and a faint glow.
 const WEDGE: f32 = 18.0;
@@ -356,6 +356,7 @@ struct Parts {
     over: Option<Path>,
     record_edge: Path,
     center: Path,
+    center_edge: Path,
     rind: Path,
     rind_edge: Path,
     slices: [Path; 4],
@@ -367,7 +368,7 @@ impl Parts {
         // Outlines `w` logo units wide, flattened finely enough for the largest splash.
         let outline = |path: &Path, w: f32| path.stroke(&Stroke { width: w, ..Stroke::default() }, 2.0);
         let [s1, s2, s3, s4] = logo::SLICES;
-        let (record, rind) = (p(face.record)?, p(logo::RIND)?);
+        let (record, rind, center) = (p(face.record)?, p(logo::RIND)?, p(logo::CENTER)?);
         let over = match face.over {
             Some((d, _)) => Some(p(d)?),
             None => None,
@@ -378,7 +379,8 @@ impl Parts {
             record_edge: outline(&record, 1.0)?,
             record,
             over,
-            center: p(logo::CENTER)?,
+            center_edge: outline(&center, 13.0)?,
+            center,
             rind_edge: outline(&rind, 1.0)?,
             rind,
             slices: [p(s1)?, p(s2)?, p(s3)?, p(s4)?],
@@ -502,7 +504,6 @@ impl Painter {
             fill(px, over, c, None);
         }
         fill(px, &p.record_edge, face.edge, None);
-        fill(px, &p.center, face.center, None);
         // The groove light: its two wedges and the grooves inside them, on the record only, brightest along the
         // wedges' middle.
         if look.light > 0.001 {
@@ -541,6 +542,9 @@ impl Painter {
             // The rind's outline, as in the logo.
             fill(px, &p.rind_edge, LEMON, mask);
         }
+        // The emblem over the grooves, on a dark line that lifts it off them.
+        fill(px, &p.center_edge, face.stops[0].1, None);
+        fill(px, &p.center, face.center, None);
         let at = (((DISC.0 - DISC.2 / 2.0) * s).round() as i32, ((DISC.1 + DISC.2 / 2.0 + CAPTION_GAP) * s).round() as i32);
         px.draw_pixmap(at.0, at.1, self.caption.pixmap.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         &self.frame.pixmap

@@ -43,17 +43,17 @@ fn cc(t: &os_theme::Palette, v: u32) -> Color {
     }
     use os_theme::design::lemon as brand;
     match v {
-        CLIP_BORDER => Color::rgb(0x1e1e1e),
-        TITLE_TOP | TITLE_BOTTOM => Color::rgb(0x5c5c5c),
-        TITLE_TEXT => Color::rgb(0xf2f2f2),
+        CLIP_BORDER => Color::rgb(0x130d0c),
+        TITLE_TOP | TITLE_BOTTOM => Color::rgb(0x443432),
+        TITLE_TEXT => Color::rgb(0xf3e5e3),
         SEL_TITLE => t.brand_sel(brand::MAIN),
         SEL_TEXT => t.brand_sel(brand::COLORED_DARK),
         SEL_BODY => Color::rgb(0x2e2810),
-        MUTED_TITLE => Color::rgb(0x2b2b2b),
-        MUTED_TEXT => Color::rgb(0x767676),
-        DEFAULT_BODY => Color::rgb(0x1c1c1c),
-        NOTE => Color::rgb(0xd6d6d6),
-        WAVE => Color::rgb(0xe6e6e6),
+        MUTED_TITLE => Color::rgb(0x1e1412),
+        MUTED_TEXT => Color::rgb(0x695553),
+        DEFAULT_BODY => Color::rgb(0x120c0b),
+        NOTE => Color::rgb(0xdbc7c5),
+        WAVE => Color::rgb(0xe6d5d3),
         CURVE => t.brand_lit(brand::HIGHLIGHT),
         _ => t.s(v),
     }

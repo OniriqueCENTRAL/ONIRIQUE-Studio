@@ -338,7 +338,7 @@ fn well(ui: &mut Ui, look: &Look, hint: &str) {
         let tw = ui.c.text_width(SMALL, &s).min(WAVE.w - 12.0);
         let lh = ui.c.line_height(SMALL);
         let y = WAVE.bottom() - lh - 5.0;
-        ui.c.fill_rrect(Rect::new(WAVE.x + 1.0, y - 2.0, tw + 10.0, lh + 4.0), 4.0, Color::rgb(0x1a1a1a).with_alpha(170));
+        ui.c.fill_rrect(Rect::new(WAVE.x + 1.0, y - 2.0, tw + 10.0, lh + 4.0), 4.0, Color::rgb(0x100b0a).with_alpha(170));
         ui.c.text_clip(SMALL, WAVE.x + 6.0, y, WAVE.w - 12.0, brand::TEXT, &s);
     }
     ui.hit(WAVE, Target::Well);

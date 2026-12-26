@@ -63,7 +63,7 @@ const FOOT: f32 = 253.0;
 /// The right edge of the cards (and of the wordmark).
 const RIGHT: f32 = 776.0;
 
-const RULE: Color = Color::rgb(0x3c3c3c);
+const RULE: Color = Color::rgb(0x2c1d1b);
 const HEADING: Font = Font::condensed(11, 0).bold();
 const LABEL: Font = Font::new(10).bold();
 const HINT: Font = Font::new(11);
@@ -316,7 +316,7 @@ fn slider(ui: &mut Ui, id: &str, cap: &str, disabled: bool) {
         ui.c.fill_rrect(Rect::span(SLIDER_X0, x, SLIDER_Y - 1.0, SLIDER_Y + 1.0), 1.0, line.with_alpha(170));
     }
     let x = x.round();
-    ui.c.fill_rrect(Rect::new(x - 5.0, SLIDER_Y - 6.5, 10.0, 13.0), 3.5, Color::rgb(0x151515));
+    ui.c.fill_rrect(Rect::new(x - 5.0, SLIDER_Y - 6.5, 10.0, 13.0), 3.5, Color::rgb(0x0c0807));
     let (a, b) = if (st.hover || st.pressed) && !disabled { (0x7d7d7d, 0x575757) } else { (0x6f6f6f, 0x4c4c4c) };
     ui.c.fill_rect_gradient(Rect::new(x - 4.0, SLIDER_Y - 5.5, 8.0, 11.0), Color::rgb(a), Color::rgb(b), 2.5);
     ui.c.fill_rect(Rect::new(x - 0.5, SLIDER_Y - 3.5, 1.2, 7.0), line);

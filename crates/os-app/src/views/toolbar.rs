@@ -173,8 +173,9 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     let seps = s.toolbar.separators;
     // Bands.
     if lemon {
-        // Lemon (spec: ui/lemon-design.md §4): flat bands, short rounded separators.
-        ui.c.fill_rect(Rect::new(0.0, 0.0, width, h), t.toolbar);
+        // One anodised front panel over the rows, lit along its upper edge; short engraved separators.
+        ui.c.fill_rect_gradient(Rect::new(0.0, 0.0, width, h), t.toolbar.shade(0.03), t.toolbar.shade(-0.055), 0.0);
+        ui.c.fill_rect(Rect::new(0.0, 0.0, width, 1.0), t.toolbar_edge);
         for r in (1..rows).filter(|_| seps) {
             ui.c.fill_rect(Rect::new(0.0, ROW_H * r as f32, width, 1.0), t.toolbar_line);
         }
@@ -260,7 +261,8 @@ fn separator(ui: &mut Ui, x: f32, row: usize, lemon: bool) {
     let t = ui.t;
     let top = ROW_H * row as f32;
     if lemon {
-        ui.c.fill_rrect(Rect::new(x, top + 9.0, 2.0, 23.0), 1.0, t.toolbar_line);
+        ui.c.fill_rect(Rect::new(x, top + 9.0, 1.0, 23.0), t.toolbar_line);
+        ui.c.fill_rect(Rect::new(x + 1.0, top + 9.0, 1.0, 23.0), t.toolbar_edge.with_alpha(150));
         return;
     }
     let (y, h) = if row == 0 { (2.0, 37.0) } else { (top + 3.0, 35.0) };
@@ -423,7 +425,7 @@ fn transport(ui: &mut Ui, c: &Ctx) {
             ui.c.stroke_circle(rec.cx(), rec.cy(), 11.4, 1.6, dot.shade(0.45));
             ui.c.fill_circle(rec.cx(), rec.cy(), 4.6, dot.shade(-0.6));
         } else {
-            let bg = if lemon { t.toolbar } else { t.button.shade(-0.12) };
+            let bg = if lemon { t.button } else { t.button.shade(-0.12) };
             ui.c.fill_circle(rec.cx(), rec.cy(), 5.6, if hov { dot } else { dot.mix(bg, 0.35) });
         }
     };

@@ -386,7 +386,7 @@ fn tab(ui: &mut Ui, r: Rect, t: Target, label: &str, sel: bool, used: bool) {
     if sel {
         lemon::outlined(ui.c, pill, 5.0, plug::FIELD_LINE, plug::FIELD);
     } else if hot {
-        ui.c.fill_rrect(pill, 5.0, Color::rgb(0x333333));
+        ui.c.fill_rrect(pill, 5.0, Color::rgb(0x241817));
     }
     let ink = if sel { ACCENT } else if hot { TEXT } else { DIM };
     ui.c.text_center(SMALL.bold(), r, ink, label);
@@ -428,7 +428,7 @@ fn filter_row(ui: &mut Ui) {
             let st = Look::hover(hot);
             lemon::field(ui.c, r, st);
         }
-        let ink = if sel { brand::COLORED_DARK } else if !enabled { OFF } else if hot { TEXT } else { DIM };
+        let ink = if sel { brand::LIT_INK } else if !enabled { OFF } else if hot { TEXT } else { DIM };
         ui.c.text_center(Font::new(15).bold(), r, ink, &(f + 1).to_string());
         ui.hit(r, t);
     }

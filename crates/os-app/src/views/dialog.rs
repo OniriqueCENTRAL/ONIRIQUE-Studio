@@ -208,7 +208,7 @@ fn line_width(ui: &mut Ui, font: Font, line: &[(String, bool)]) -> f32 {
 fn icon(ui: &mut Ui, kind: Kind, cx: f32, cy: f32) {
     let t = ui.t;
     let (glyph, back, k) = if lemon(ui) {
-        let tile_c = if kind == Kind::Error { t.record.mix(Color::rgb(0x161616), 0.78) } else { t.brand_lit(brand::COLORED_DARK) };
+        let tile_c = if kind == Kind::Error { t.record.mix(Color::rgb(0x0d0808), 0.78) } else { t.brand_lit(brand::COLORED_DARK) };
         ui.c.fill_rrect(Rect::new(cx - 28.0, cy - 28.0, 56.0, 56.0), lk::r_btn(t) + 4.0, tile_c);
         (if kind == Kind::Error { t.record } else { t.brand_lit(brand::MAIN) }, tile_c, 0.72)
     } else {

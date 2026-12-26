@@ -190,7 +190,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
     c.begin_frame(None);
     c.fill_rect(Rect::new(0.0, 0.0, W as f32, H as f32), plug::BG);
     let small = Font::new(9).bold();
-    let label = Color::rgb(0x8f8f8f);
+    let label = Color::rgb(0x8a7371);
     // Rounded chips (octaves, ranges, frequencies).
     let chip = |c: &mut Canvas, r: Rect, col: Color| c.fill_rrect(r, 3.0, col);
 
@@ -201,7 +201,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
     edges.push(PLOT_X1 + 1.0);
     for (i, w) in edges.windows(2).enumerate() {
         let r = Rect::new(w[0], 7.0, (w[1] - w[0] - 1.0).max(0.0), 10.0);
-        chip(c, r, Color::rgb(0x353535));
+        chip(c, r, Color::rgb(0x261918));
         if (1..=9).contains(&i) {
             c.text(small, r.x + 3.0, r.y - 1.0, label, &format!("C{i}"));
         }
@@ -210,8 +210,8 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
     for (a, b, name) in ranges {
         let (x0, x1) = (fx(a), if b >= 20000.0 { PLOT_X1 + 1.0 } else { fx(b) });
         let r = Rect::new(x0, 20.0, (x1 - x0 - 1.0).max(0.0), 10.0);
-        chip(c, r, Color::rgb(0x3d3d3d));
-        c.text_center(small, Rect::new(r.x, r.y - 1.0, r.w, r.h), Color::rgb(0xbdbdbd), name);
+        chip(c, r, Color::rgb(0x2d1e1c));
+        c.text_center(small, Rect::new(r.x, r.y - 1.0, r.w, r.h), Color::rgb(0xc1adab), name);
     }
 
     // Plot.
@@ -223,9 +223,9 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
         let y = y_of(db).round();
         let major = i % 4 == 0;
         let col = match major {
-            _ if i == 12 => Color::rgb(0x3a3a3a),
-            true => Color::rgb(0x2c2c2c),
-            false => Color::rgb(0x232323),
+            _ if i == 12 => Color::rgb(0x2a1c1a),
+            true => Color::rgb(0x1f1413),
+            false => Color::rgb(0x170f0e),
         };
         c.fill_rect(Rect::new(PLOT.x, y, PLOT.w, 1.0), col);
     }
@@ -236,7 +236,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
         .filter(|(hz, _)| (20.0..=20000.0).contains(hz));
     for (hz, decade) in grid {
         let x = fx(hz).round();
-        let col = if decade { Color::rgb(0x353535) } else { Color::rgb(0x272727) };
+        let col = if decade { Color::rgb(0x261918) } else { Color::rgb(0x1b1110) };
         c.fill_rect(Rect::new(x, PLOT.y, 1.0, PLOT.h), col);
     }
     c.pop_clip();
@@ -253,7 +253,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
         }
         pts.push((PLOT.right(), PLOT.bottom()));
         if flag(look.extra, params::F_HISTOGRAM) {
-            c.fill_polygon(&pts, Color::rgb(0x5a5a5a).with_alpha(110));
+            c.fill_polygon(&pts, Color::rgb(0x423231).with_alpha(110));
         }
         // Heatmap strip: the same levels as colour (top, bottom or behind the whole plot).
         if flag(look.extra, params::F_HEATMAP) {
@@ -332,7 +332,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
     for w in marks.windows(2) {
         let (x0, x1) = (fx(w[0]), if w[1] >= 20000.0 { PLOT_X1 + 1.0 } else { fx(w[1]) });
         let r = Rect::new(x0, 282.0, (x1 - x0 - 1.0).max(0.0), 10.0);
-        chip(c, r, Color::rgb(0x353535));
+        chip(c, r, Color::rgb(0x261918));
         let txt = if w[0] >= 1000.0 { format!("{}k", w[0] / 1000.0) } else { format!("{}", w[0]) };
         c.text(small, r.x + 3.0, r.y - 1.0, label, &txt);
     }
@@ -358,7 +358,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
                 let f = Font::new(11);
                 // The readout on a dark chip.
                 let chip = readout_chip(x, y);
-                c.fill_rrect(chip, 5.0, Color::rgb(0x141414).with_alpha(210));
+                c.fill_rrect(chip, 5.0, Color::rgb(0x0b0707).with_alpha(210));
                 let col = band_color(k);
                 let (rx, ry) = (chip.cx(), chip.y - 1.0);
                 c.text_center(f.bold(), Rect::new(rx - 30.0, ry, 60.0, 13.0), col, &params::hz_text(b.hz()));
@@ -387,7 +387,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
         let tab_st = st(vs, tab, Target::TypeTab(k));
         let tab_col = if tab_st.hover || tab_st.pressed { col.shade(0.15) } else { col };
         c.fill_rrect(Rect::new(x, 4.0, 13.0, 21.0), 4.0, tab_col);
-        let ink = Color::rgb(0x262626);
+        let ink = Color::rgb(0x1a1110);
         type_icon(c, b.kind, x + 6.5, 10.5, ink);
         order_mark(c, b.order, x + 6.5, 17.5, ink, b.kind);
         hits.push(Hit { r: Rect::new(x, 4.0, 13.0, 12.0), t: Target::TypeTab(k) });
@@ -400,7 +400,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
         // Mute / solo switch.
         let sw = Rect::new(x, 294.0, 13.0, 5.0);
         let sst = st(vs, sw.outset(2.0), Target::Switch(k));
-        let swc = if s.audible(k) { col } else { Color::rgb(0x3d3d3d) };
+        let swc = if s.audible(k) { col } else { Color::rgb(0x2d1e1c) };
         c.fill_rrect(Rect::new(x, 293.0, 13.0, 6.0), 3.0, if sst.hover { swc.mix(Color::rgb(0xffffff), 0.25) } else { swc });
         hits.push(Hit { r: sw.outset(2.0), t: Target::Switch(k) });
         // Knobs.
@@ -412,7 +412,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
         }
     }
     let cap = Font::condensed(12, 0).bold();
-    let cap_col = Color::rgb(0x7a7a7a);
+    let cap_col = Color::rgb(0x705c59);
     // Right-aligned at x ~545 (spec §3), 2 px clear of band 1's knobs (their arcs reach x 546).
     c.text_right(cap, 543.0, FREQ_Y - 8.0, cap_col, "FREQ");
     c.text_right(cap, 543.0, BW_Y - 8.0, cap_col, "BW");
@@ -422,7 +422,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
     let pcol = match (on, pst.hover) {
         (true, _) => brand::MAIN,
         (false, true) => brand::TEXT,
-        (false, false) => Color::rgb(0x8f8f8f),
+        (false, false) => Color::rgb(0x8a7371),
     };
     headphones(c, 532.0, 296.0, pcol);
     hits.push(Hit { r: ph, t: Target::Phones });
@@ -469,7 +469,7 @@ pub fn paint(c: &mut Canvas, look: &Look, vs: &ViewState) -> Vec<Hit> {
         }
     }
     let lab = Font::condensed(11, 0).bold();
-    let lab_col = Color::rgb(0x8f8f8f);
+    let lab_col = Color::rgb(0x8a7371);
     c.text_center(lab, Rect::new(394.0, 333.0, 60.0, 13.0), lab_col, "MONITOR");
     let s6 = button(c, 467.0, 321.0, 10.0, Target::Store, false);
     kit::triangle(c, 467.0, 322.0, 6.0, kit::Dir::Down, keq::ink(s6));
@@ -489,7 +489,7 @@ fn heat(v: f32) -> Color {
             return Color::rgb(ca).mix(Color::rgb(cb), (v - a) / (b - a));
         }
     }
-    Color::rgb(0xfff1c0)
+    Color::rgb(0xff9aa5)
 }
 
 /// The type glyph on a band tab (spec §3): curves for pass filters, ≻ / ≺ for shelves, a star for peaking.

@@ -318,7 +318,7 @@ fn tab(ui: &mut Ui, r: Rect, t: Target, label: &str, sel: bool, ink: Option<Colo
     if sel {
         lemon::outlined(ui.c, pill, 5.0, plug::FIELD_LINE, plug::FIELD);
     } else if hot {
-        ui.c.fill_rrect(pill, 5.0, Color::rgb(0x333333));
+        ui.c.fill_rrect(pill, 5.0, Color::rgb(0x241817));
     }
     let col = if sel { ACCENT } else if hot { TEXT } else { ink.unwrap_or(DIM) };
     ui.c.text_center(SMALL.bold(), r, col, label);

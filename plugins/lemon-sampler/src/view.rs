@@ -499,7 +499,7 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
     let ext_w = ui.c.text_width(LABEL, ext);
     let (stem, ext) = if ext_w <= 50.0 { (elide(ui.c, LABEL, stem, 150.0 - ext_w), ext) } else { (elide(ui.c, LABEL, file, 150.0), "") };
     let w = ui.c.text_width(LABEL, &stem).min(150.0);
-    let (name_col, ext_col) = (brand::TEXT, Color::rgb(0x8c8c8c));
+    let (name_col, ext_col) = (brand::TEXT, Color::rgb(0x87706e));
     ui.c.text_clip(LABEL, 46.0, ty, 150.0, name_col, &stem);
     ui.c.text_clip(LABEL, 46.0 + w, ty, 150.0 - w, ext_col, ext);
     ui.hit(rr(44.0, 200.0, 85.0, 107.0), Target::FileName);
@@ -513,7 +513,7 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
         let r = rr(x0, x1, 85.0, 107.0);
         let st = ui.state(r, &target);
         if st.hover || st.pressed {
-            ui.c.fill_rrect(r.inset(1.0), 4.0, if st.pressed { Color::rgb(0x1f1f1f) } else { Color::rgb(0x353535) });
+            ui.c.fill_rrect(r.inset(1.0), 4.0, if st.pressed { Color::rgb(0x140d0c) } else { Color::rgb(0x261918) });
         }
         if x0 > 205.0 {
             ui.c.fill_rect(rr(x0 - 1.0, x0 - 1.0, 88.0, 104.0), plug::FIELD_LINE);
@@ -562,9 +562,9 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
         if on {
             lemon::lit(ui.c, face, 6.0, st.hover);
         } else if st.hover {
-            ui.c.fill_rrect(face, 6.0, Color::rgb(0x3d3d3d));
+            ui.c.fill_rrect(face, 6.0, Color::rgb(0x2d1e1c));
         }
-        icon(ui.c, ic, x, y(172.0), 16.0, if on { brand::COLORED_DARK } else if st.hover { brand::TEXT } else { plug::DIM });
+        icon(ui.c, ic, x, y(172.0), 16.0, if on { brand::LIT_INK } else if st.hover { brand::TEXT } else { plug::DIM });
         ui.hit(r, target);
     }
     // A panel title like the others.
@@ -590,7 +590,7 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
         }
     } else {
         // BOOST + CLIP share a darker group box.
-        lemon::outlined(ui.c, rr(291.0, 334.0, 187.0, 255.0), 8.0, plug::PANEL_LINE, Color::rgb(0x2d2d2d));
+        lemon::outlined(ui.c, rr(291.0, 334.0, 187.0, 255.0), 8.0, plug::PANEL_LINE, Color::rgb(0x1f1513));
         knob(ui, "fx_boost", 312.5, 206.5, BIG, ORANGE, false, "BOOST");
         radio(ui, "fx_clip", 302.0, 246.0, "");
         let lh = ui.c.line_height(CAP);
@@ -677,24 +677,24 @@ fn waveform(ui: &mut Ui, sv: &SampleView) {
     lemon::lemon_mark(ui.c, sx - 8.0, wy, 4.0, brand::MAIN);
     // Overview bar: an outlined strip with arrows at both ends and the visible range as a lighter thumb.
     let ov = overview_track();
-    lemon::outlined(ui.c, rr(12.0, 555.0, 437.0, 453.0), 6.0, Color::rgb(0x1a1a1a), Color::rgb(0x232323));
+    lemon::outlined(ui.c, rr(12.0, 555.0, 437.0, 453.0), 6.0, Color::rgb(0x100b0a), Color::rgb(0x170f0e));
     for (x, dir) in [(19.5, -1i8), (548.5, 1)] {
         let r = Rect::new(x - 7.0, y(437.0), 15.0, 17.0);
         let target = Target::WaveArrow(dir);
         let st = ui.state(r, &target);
-        let col = if st.hover { brand::MAIN } else { Color::rgb(0x8a8a8a) };
+        let col = if st.hover { brand::MAIN } else { Color::rgb(0x856e6c) };
         kit::chevron(ui.c, x, y(445.5), 3.5, if dir < 0 { kit::Dir::Left } else { kit::Dir::Right }, col);
         ui.hit(r, target);
     }
     {
         let (a, b) = thumb_span(ui.st, ov);
         let st = ui.state(ov, &Target::Overview(ov));
-        ui.c.fill_rrect(Rect::new(a, ov.y + 2.0, b - a, ov.h - 4.0), 5.0, if st.hover || st.pressed { Color::rgb(0x474747) } else { Color::rgb(0x3d3d3d) });
+        ui.c.fill_rrect(Rect::new(a, ov.y + 2.0, b - a, ov.h - 4.0), 5.0, if st.hover || st.pressed { Color::rgb(0x332422) } else { Color::rgb(0x2d1e1c) });
     }
     ui.hit(ov, Target::Overview(ov));
     ui.hit(area, Target::Wave(area));
     let Some(s) = sv.sample else {
-        ui.c.fill_rect(Rect::new(area.x + 1.0, area.cy().round(), area.w - 2.0, 1.0), Color::rgb(0x3a3a3a));
+        ui.c.fill_rect(Rect::new(area.x + 1.0, area.cy().round(), area.w - 2.0, 1.0), Color::rgb(0x2a1c1a));
         return;
     };
     let n = s.frames;
@@ -707,7 +707,7 @@ fn waveform(ui: &mut Ui, sv: &SampleView) {
         let r = Rect::new(a.max(area.x), area.y, (b.min(area.right()) - a.max(area.x)).max(0.0), area.h);
         ui.c.fill_rect(r, brand::MAIN.with_alpha(12));
     }
-    let wave = Color::rgb(0xc9c9c9);
+    let wave = Color::rgb(0xceb9b7);
     if ui.st.spectrum {
         if let Some((w, h, px)) = sv.spectrum {
             ui.c.image(area, w, h, px);
@@ -747,14 +747,14 @@ fn waveform(ui: &mut Ui, sv: &SampleView) {
         }
     }
     let inner = Rect::new(ov.x + 1.0, ov.y, ov.w - 2.0, ov.h);
-    wave_line(ui.c, &s.whole, Side::Mid, n, inner, (0.0, n as f64), ov.h * 0.42, Color::rgb(0x9a9a9a), 1.3, sv.tones);
+    wave_line(ui.c, &s.whole, Side::Mid, n, inner, (0.0, n as f64), ov.h * 0.42, Color::rgb(0x998280), 1.3, sv.tones);
     // Bit depth and channel readout on a dark chip.
     let bits = format!("{}", sv.bits & 0xff);
     let zw = ui.c.text_width(LABEL, &bits);
     let info = Rect::new(526.0 - zw, y(418.0), zw + 30.0, 16.0);
     let st = ui.state(info, &Target::WaveInfo);
     ui.c.fill_rrect(info, 4.0, Color::rgb(0x000000).with_alpha(115));
-    let col = if st.hover { brand::MAIN } else { Color::rgb(0xd0d0d0) };
+    let col = if st.hover { brand::MAIN } else { Color::rgb(0xd5c0be) };
     let lh = ui.c.line_height(LABEL);
     ui.c.text(LABEL, 537.0 - zw, (y(426.5) - lh / 2.0).round(), col, &bits);
     ui.c.stroke_rrect(rr(541.0, 551.0, 423.0, 430.0).inset(0.5), 2.0, 1.2, col);
@@ -1497,7 +1497,7 @@ fn hand_keyboard(ui: &mut Ui, root: i32) {
             (t.s(0x1a1b1c), t.s(0x2f3031))
         };
         ui.c.fill_rect(r, edge);
-        ui.c.fill_rect_gradient(Rect::new(r.x + 2.0, r.y, r.w - 4.0, r.h - 4.0), face.mix(Color::rgb(0x505152), 0.15), face, 0.0);
+        ui.c.fill_rect_gradient(Rect::new(r.x + 2.0, r.y, r.w - 4.0, r.h - 4.0), face.mix(Color::rgb(0x3a2b2a), 0.15), face, 0.0);
         ui.c.fill_rect(Rect::new(r.x + 2.0, r.bottom() - 4.0, r.w - 4.0, 1.0), t.s(0x3c3d3e));
         ui.key_hit(r, area, k);
     }

@@ -16,6 +16,10 @@ const SKIP: &str = "OPENSTUDIO_NO_PLUGIN_BUILD";
 /// Runs `bundle-plugins --install` when this release build was started by `cargo run` in the checkout it was built
 /// from. A failed build is reported and Lemon Studio starts anyway, with the plugins installed before.
 pub fn run() {
+    // A published build (tools/package/publier.sh) never does, and keeps no path of the computer that built it.
+    if option_env!("LEMON_CHANNEL").is_some() {
+        return;
+    }
     let manifest = env!("CARGO_MANIFEST_DIR");
     // Cargo gives the programs it runs their package's variables; started any other way, the program has none.
     let from_cargo = std::env::var_os("CARGO_MANIFEST_DIR").is_some_and(|d| d == manifest);

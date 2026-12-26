@@ -1,5 +1,9 @@
 # Installers
 
+> Document de Lemon Studio, gardé pour référence. ONIRIQUE Studio se publie avec
+> [tools/package/publier.sh](../tools/package/publier.sh) et son installeur est
+> [tools/package/windows/ONIRIQUE-Studio.iss](../tools/package/windows/ONIRIQUE-Studio.iss).
+
 How Lemon Studio is installed on each platform, where it goes, and how installing fits with the updater. The release
 workflow and the updater are in [releasing.md](releasing.md). The decisions here were made on 2026-11-29.
 

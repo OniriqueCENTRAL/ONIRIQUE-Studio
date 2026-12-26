@@ -1,5 +1,9 @@
 # Releasing Lemon Studio
 
+> Document de Lemon Studio, gardé pour référence. ONIRIQUE Studio se publie avec
+> [tools/package/publier.sh](../tools/package/publier.sh) et son installeur est
+> [tools/package/windows/ONIRIQUE-Studio.iss](../tools/package/windows/ONIRIQUE-Studio.iss).
+
 Lemon Studio is released by [.github/workflows/release.yml](../.github/workflows/release.yml) on two channels. Each
 build updates itself on its own channel. A build from source has no channel and never updates itself.
 

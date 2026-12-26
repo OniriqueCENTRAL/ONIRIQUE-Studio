@@ -1894,6 +1894,7 @@ impl Command {
         // `Taken::Links`, not by following the rows again).
         let rows_before = matches!(self, Command::MoveChannel { .. } | Command::DeleteChannel { .. } | Command::CloneChannel { .. })
             .then(|| s.project.channels.iter().map(|c| c.id.0).collect::<Vec<u32>>());
+        crate::control::host::own(s);
         let result = match self.change(s) {
             Ok(r) => r,
             // A command checks what it is given as it goes, so a late check (one of several settings) finds the earlier

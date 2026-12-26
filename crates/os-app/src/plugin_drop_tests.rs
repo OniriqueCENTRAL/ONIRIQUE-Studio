@@ -32,7 +32,7 @@ fn app(first: &str) -> (App, usize) {
     (a, slicer)
 }
 
-fn wav(name: &str) -> PathBuf {
+pub(crate) fn wav(name: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("os-app-plugin-drop-{}-{name}.wav", std::process::id()));
     let ramp: Vec<f32> = (0..22050).flat_map(|k| [(k % 100) as f32 / 100.0 - 0.5; 2]).collect();
     os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&p).unwrap(), 44100, &ramp).unwrap();

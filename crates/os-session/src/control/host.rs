@@ -81,32 +81,7 @@ pub fn follow_apply(ses: &mut crate::session::Session, plan: FollowPlan) {
         ses.dirty = true;
     }
 
-    // Instances without an owner (just hosted) take the id of what is under their key; a container's effect, the id
-    // made of its container's slot's and its own (`member_owner`), once the slot has one.
-    let p = &ses.project;
-    let row_id = |r: usize| p.channels.get(r).map(|c| c.id);
-    let slot_id = |t: u16, k: u8| p.mixer.iter().find(|m| m.index == t).and_then(|m| m.slots.get(usize::from(k))?.as_ref()).map(|s| s.id);
-    let session = &*ses;
-    let member_id = |key: usize| session.plugin_members.get(&key).and_then(|&(t, k, id)| crate::control::command::member_owner(crate::edit::container::place_id(session, t, k)?.0, id)).map(Id);
-    let owners: Vec<(usize, Id)> = session
-        .plugins
-        .hosted
-        .iter()
-        .filter(|(_, h)| h.owner.is_none())
-        .map(|(&key, _)| {
-            let id = match fx_of(key) {
-                None if key >= crate::plugins::MEMBER_KEY => member_id(key),
-                None => row_id(key),
-                Some((t, k)) => slot_id(t, k),
-            };
-            (key, id.unwrap_or(Id::NONE))
-        })
-        .collect();
-    for (key, id) in owners {
-        if let Some(h) = ses.plugins.hosted.get_mut(&key) {
-            h.owner = id;
-        }
-    }
+    own(ses);
 
     // Channels and slots back from an undo: hosted again from the state kept when they went.
     if !(rows_too || fx_too) || ses.plugins.stash.is_empty() {
@@ -141,6 +116,36 @@ pub fn follow_apply(ses: &mut crate::session::Session, plan: FollowPlan) {
             ses.transport.set_effects(ses.plugins.effects());
         }
         ses.dirty = true;
+    }
+}
+
+/// Instances without an owner (just hosted) take the id of what is under their key; a container's effect, the id made of
+/// its container's slot's and its own (`member_owner`), once the slot has one. Every command starts with it: one that
+/// moves rows in the tick that hosted an instance would leave it on another channel's.
+pub fn own(ses: &mut crate::session::Session) {
+    let p = &ses.project;
+    let row_id = |r: usize| p.channels.get(r).map(|c| c.id);
+    let slot_id = |t: u16, k: u8| p.mixer.iter().find(|m| m.index == t).and_then(|m| m.slots.get(usize::from(k))?.as_ref()).map(|s| s.id);
+    let session = &*ses;
+    let member_id = |key: usize| session.plugin_members.get(&key).and_then(|&(t, k, id)| crate::control::command::member_owner(crate::edit::container::place_id(session, t, k)?.0, id)).map(Id);
+    let owners: Vec<(usize, Id)> = session
+        .plugins
+        .hosted
+        .iter()
+        .filter(|(_, h)| h.owner.is_none())
+        .map(|(&key, _)| {
+            let id = match fx_of(key) {
+                None if key >= crate::plugins::MEMBER_KEY => member_id(key),
+                None => row_id(key),
+                Some((t, k)) => slot_id(t, k),
+            };
+            (key, id.unwrap_or(Id::NONE))
+        })
+        .collect();
+    for (key, id) in owners {
+        if let Some(h) = ses.plugins.hosted.get_mut(&key) {
+            h.owner = id;
+        }
     }
 }
 

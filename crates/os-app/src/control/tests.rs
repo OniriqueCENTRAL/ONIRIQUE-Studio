@@ -1882,6 +1882,30 @@ fn a_delete_s_undo_puts_back_what_it_took_with_its_ids() {
     assert_eq!((mixer(&a), outs(&a)), deleted, "and redone, the empty track it makes with the id it had");
 }
 
+/// A channel deleted before the tick that gives the instances just hosted their owners: they stay with their channels,
+/// and an audio clip added after keeps its sample through a save.
+#[test]
+fn a_delete_right_after_an_add_keeps_instances_with_their_channels() {
+    let wav = crate::plugin_drop_tests::wav("own.wav").to_string_lossy().into_owned();
+    let mut a = App::new(None);
+    let s = &mut a.state.session;
+    s.control.settle(s.project.get_mut());
+    let first = s.project.channels[0].id.0;
+    let run = |a: &mut App, c: Value| {
+        apply(&mut a.state, &test_client(), None, vec![cmd(c)]).unwrap();
+        crate::project_io::host_tick(&mut a.state.session);
+    };
+    run(&mut a, json!({"op": "add_channel", "name": "Trio", "plugin": crate::osc3::LEMON_TRIO}));
+    run(&mut a, json!({"op": "delete_channel", "channel": first}));
+    run(&mut a, json!({"op": "add_audio_clip", "path": wav, "track": 1, "position": 0}));
+    let s = &mut a.state.session;
+    for (row, h) in s.plugins.hosted.range(..crate::plugins::FX_KEY) {
+        assert_eq!(s.project.channels.get(*row).map(|c| c.id), Some(h.owner), "row {row}");
+    }
+    crate::project_io::store_samplers(s);
+    assert_eq!(s.project.channels.last().unwrap().sample_path.as_deref(), Some(&*wav));
+}
+
 /// Every kind of project knob turns through its command (control-plane step 14): a drag is one step named for the
 /// knob, its undo gives the project back as it was and its redo as the drag left it, and a knob whose thing is gone
 /// makes no step.

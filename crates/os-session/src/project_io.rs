@@ -21,7 +21,7 @@ pub fn store_samplers(ses: &mut Session) {
             if let Some(st) = ses.plugins.state(row).filter(|_| lemon) {
                 crate::plugins::store_sampler(&ses.settings, &mut ses.project.get_mut().channels[row], &st);
             }
-            if let Some(p) = ses.plugins.sampler_path(row) {
+            if let Some(p) = ses.plugins.sampler_path(row).filter(|_| lemon) {
                 // A placeholder path that still names the same file is kept as the project wrote it.
                 let ch = &mut ses.project.get_mut().channels[row];
                 if ch.sample_path.as_deref().is_some_and(|old| crate::plugins::resolve_sample(&ses.settings, old) == p) {

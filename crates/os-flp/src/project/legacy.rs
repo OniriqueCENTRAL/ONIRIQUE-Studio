@@ -78,9 +78,25 @@ fn saved_by(events: &[Event]) -> (u32, u32) {
 pub fn is_legacy(events: &[Event]) -> bool {
     let version = saved_by(events);
     if events.iter().any(|e| e.id == id::CH_END) {
-        return version.0 <= 11;
+        return version.0 <= 11 || has_open_block(events);
     }
     version < (24, 2) || events.iter().any(|e| e.id == id::CH_START)
+}
+
+/// Whether a channel block runs into the next one, or into the playlist, without its event 51. FL opens files that mix
+/// such blocks with closed ones: programs that add channels to a project write them.
+fn has_open_block(events: &[Event]) -> bool {
+    let mut open = false;
+    for e in events {
+        match e.id {
+            id::CH_START if open => return true,
+            id::CH_START => open = true,
+            id::CH_END => open = false,
+            id::ARR_START => break,
+            _ => {}
+        }
+    }
+    open
 }
 
 /// Rewrites a file of an older generation into the current layout; `Ok(false)` leaves a current file as it is. What
@@ -97,6 +113,13 @@ pub fn upgrade(file: &mut FlpFile) -> Result<bool, ProjectError> {
     }
     let version = saved_by(events);
     let mut ev = std::mem::take(events);
+    // A current file with some blocks left open: only its channels need converting.
+    if version >= (24, 2) && ev.iter().any(|e| e.id == id::CH_END) {
+        channel_blocks(&mut ev, version);
+        scan(&ev)?;
+        *events_of_mut(file)? = ev;
+        return Ok(true);
+    }
     if version.0 <= 11 {
         text_to_utf16(&mut ev);
     }

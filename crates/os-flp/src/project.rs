@@ -5139,6 +5139,32 @@ mod tests {
         ]);
     }
 
+    /// A current file whose channel blocks are only partly closed by event 51, the open ones with their mixer track in
+    /// event 22 (channels another program added), opens with every channel on its track, and saves in one layout.
+    #[test]
+    fn channels_added_without_an_end_event_open() {
+        let mut p = new_project();
+        p.channels = vec![sampler(0, "Kick", 1), sampler(1, "Voix", 7), sampler(2, "Double", 9)];
+        p.arrangements.push(default_arrangement());
+        let mut file = FlpFile::parse(&create(&p).unwrap().to_bytes().unwrap()).unwrap();
+        let whole = load(&file).unwrap();
+        let events = events_of_mut(&mut file).unwrap();
+        let first = events.iter().position(|e| e.id == id::CH_END).unwrap();
+        let mut n = 0;
+        events.retain(|e| e.id != id::CH_END || std::mem::replace(&mut n, n + 1) == 0);
+        for e in &mut events[first + 1..] {
+            if e.id == id::CH_TARGET {
+                *e = Event::new(22, Value::U8(int(e) as u8));
+            }
+        }
+        let back = load(&file).unwrap();
+        assert_eq!(back.channels, whole.channels);
+        assert_eq!(back.mixer, whole.mixer);
+        assert!(upgrade(&mut file).unwrap());
+        assert_eq!(events_of(&file).unwrap().iter().filter(|e| e.id == id::CH_END).count(), 3);
+        assert!(!upgrade(&mut file).unwrap(), "converted once");
+    }
+
     /// The mute lock is flag 0x0800 of event 236, byte 5 bit 0x08, beside the separator (spec: flp/layouts.md "A mixer
     /// track's record", ui/mixer-selection.md §4: FL's locked.flp against unlocked.flp).
     #[test]

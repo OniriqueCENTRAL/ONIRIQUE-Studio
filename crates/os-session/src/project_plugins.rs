@@ -307,7 +307,7 @@ pub fn find(list: &[Available], r: &PluginRef) -> Option<usize> {
 pub fn switched_format(d: &Descriptor, r: &PluginRef) -> Option<String> {
     let saved = Format::parse(&r.format)?;
     let same = saved == d.format || (!r.path.is_empty() && same_file(&d.path, &r.path));
-    (!same).then(|| format!("{} ({} as {})", r.name, format_name(saved), format_name(d.format)))
+    (!same).then(|| format!("{} ({} as {})", shown_name(r), format_name(saved), format_name(d.format)))
 }
 
 /// The native plugin of `list` that a project names by its file id (event 201 = the plugin's folder name, which is
@@ -329,14 +329,38 @@ fn name_list(mut names: Vec<String>, max: usize) -> String {
     s
 }
 
+/// The names the plugins found on this computer give themselves, by id (`Plugins::merge`).
+static NAMES: std::sync::RwLock<std::collections::BTreeMap<String, String>> = std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+pub fn learn_names<'a>(found: impl Iterator<Item = &'a Descriptor>) {
+    if let Ok(mut names) = NAMES.write() {
+        names.extend(found.filter(|d| !d.id.is_empty() && !d.name.is_empty()).map(|d| (d.id.to_ascii_uppercase(), d.name.clone())));
+    }
+}
+
+/// What wrapped plugin `r` is called on screen. FL Studio keeps the name of the plugin's file, the same one for every
+/// plugin of a shell ("WaveShell1-VST3 17.1_x64"): the plugin's own name when it is on this computer, else, for a
+/// Waves plugin, the start of its name, which its class id holds ("VST", four letters, nine letters of the name).
+pub fn shown_name(r: &PluginRef) -> String {
+    let own = NAMES.read().ok().and_then(|names| {
+        let id = r.id.to_ascii_uppercase();
+        names.get(&id).or_else(|| names.get(&wrapper::other_order(&id)?)).cloned()
+    });
+    own.unwrap_or_else(|| {
+        let id = Some(&r.id).filter(|id| r.name.starts_with("WaveShell") && id.len() == 32 && id.starts_with("565354"));
+        let start: String = (14..32).step_by(2).filter_map(|i| u8::from_str_radix(id?.get(i..i + 2)?, 16).ok()).take_while(|b| *b != 0).map(char::from).collect();
+        if start.is_empty() { r.name.clone() } else { format!("{start} ({})", r.name) }
+    })
+}
+
 /// What a channel's plugin is called on screen: a wrapped plugin's own name, else the plugin name.
 pub fn plugin_title(ch: &Channel) -> Option<String> {
-    wrapped_channel(ch).map(|r| r.name).filter(|n| !n.is_empty()).or_else(|| ch.plugin.as_deref().map(|n| crate::osc3::label(n).to_string()))
+    wrapped_channel(ch).map(|r| shown_name(&r)).filter(|n| !n.is_empty()).or_else(|| ch.plugin.as_deref().map(|n| crate::osc3::label(n).to_string()))
 }
 
 /// What a mixer slot shows: a wrapped plugin's own name, else the slot's label (spec: ui/mixer.md §7).
 pub fn slot_title(s: &SlotPlugin) -> String {
-    match wrapped_slot(s).map(|r| r.name).filter(|n| !n.is_empty()) {
+    match wrapped_slot(s).map(|r| shown_name(&r)).filter(|n| !n.is_empty()) {
         Some(n) => n,
         None => crate::plugins::slot_label(&s.name).to_string(),
     }
@@ -458,11 +482,24 @@ pub fn host_native(ses: &mut crate::session::Session, scanning: bool) {
     }
 }
 
+/// How many of the project's plugins that are not playing are on this computer after all: a scan that ended since found
+/// them (the first scan runs for minutes, and a project may be opened meanwhile).
+pub fn now_listed(ses: &crate::session::Session) -> usize {
+    let listed = |&&key: &&usize| match fx_of(key) {
+        None => ses.project.channels.get(key).and_then(wrapped_channel).is_some_and(|r| find(&ses.plugins.available, &r).is_some()),
+        Some((t, k)) => {
+            let slot = ses.project.mixer.iter().find(|m| m.index == t).and_then(|m| m.slots.get(usize::from(k))?.as_ref());
+            slot.and_then(wrapped_slot).is_some_and(|r| find(&ses.plugins.effects, &r).is_some())
+        }
+    };
+    ses.plugins.wrap_failed.iter().filter(listed).count()
+}
+
 /// Hosts the wrapped plugins of an opened project (spec: flp/events/plugins.md §4): each wrapped channel and slot
 /// whose plugin is found starts from the state the file holds, or from its defaults when only a copy in another
 /// format is found (the hint bar names those; a save keeps the file's wrapper for them until they are changed,
 /// `Hosted::stand_in`). A plugin that is not found keeps its saved data (written back unchanged) and is not looked
-/// for again.
+/// for again before a scan finds it (`now_listed`).
 pub fn sync_wrapped(ses: &mut crate::session::Session) {
     use crate::plugins::fx_key;
     let mut added = (false, false);
@@ -495,11 +532,11 @@ pub fn sync_wrapped(ses: &mut crate::session::Session) {
             }
             Some((_, Err(e))) => {
                 ses.plugins.wrap_failed.push(row);
-                missing.push(format!("{} ({e})", r.name));
+                missing.push(format!("{} ({e})", shown_name(&r)));
             }
             None => {
                 ses.plugins.wrap_failed.push(row);
-                missing.push(r.name);
+                missing.push(shown_name(&r));
             }
         }
     }
@@ -530,11 +567,11 @@ pub fn sync_wrapped(ses: &mut crate::session::Session) {
             }
             Some((_, Err(e))) => {
                 ses.plugins.wrap_failed.push(fx_key(t, k));
-                missing.push(format!("{} ({e})", r.name));
+                missing.push(format!("{} ({e})", shown_name(&r)));
             }
             None => {
                 ses.plugins.wrap_failed.push(fx_key(t, k));
-                missing.push(r.name);
+                missing.push(shown_name(&r));
             }
         }
     }
@@ -547,7 +584,8 @@ pub fn sync_wrapped(ses: &mut crate::session::Session) {
     let mut parts = Vec::new();
     if !missing.is_empty() {
         ses.plugins.add_not_found(&missing);
-        parts.push(format!("Plugins not found (kept in the project): {}", name_list(ses.plugins.not_found.clone(), 6)));
+        let what = if ses.plugins.scanning { "Plugins not found yet, the search for plugins is still running" } else { "Plugins not found (kept in the project)" };
+        parts.push(format!("{what}: {}", name_list(ses.plugins.not_found.clone(), 6)));
     }
     if !switched.is_empty() {
         let names = name_list(switched, 4);

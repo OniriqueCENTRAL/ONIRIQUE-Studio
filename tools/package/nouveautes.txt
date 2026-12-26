@@ -1,3 +1,5 @@
-Nouvelle interface Lune, à choisir en haut de la page OPTIONS > Themes : une piste par ligne avec ses commandes, la tranche de la piste choisie à gauche, et une console complète.
-On passe de Studio à Lune quand on veut : le projet, le son et les raccourcis ne changent pas.
-L'interface Outils est annoncée au même endroit, elle viendra plus tard.
+Les plugins Waves portent leur vrai nom dans les listes et les fenêtres, au lieu de « WaveShell ».
+Des plugins manquaient sur certains PC (kHs, par exemple) : ceux qui ont échoué ou pris trop de temps sont réessayés d'eux-mêmes, et les dossiers réglés dans FL Studio sont cherchés aussi.
+Studio et Lune sont séparées pour de bon : chacune a ses thèmes, son navigateur, ses fenêtres et ses réglages. Lune gagne quatre thèmes à elle.
+Lune a les raccourcis de LUNA, au clavier et à la souris : on sélectionne du temps, puis on coupe, colle, sépare, ressoude, rogne ou fond ce qui est allumé. La liste est dans HELP > Keyboard shortcuts.
+Dans Studio, les raccourcis restent ceux de FL Studio.

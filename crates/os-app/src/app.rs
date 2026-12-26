@@ -136,6 +136,9 @@ pub enum Cursor {
     NsResize,
     NwseResize,
     NeswResize,
+    /// Lune's timeline: time is selected there, a clip is picked up there.
+    Text,
+    Grab,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1276,6 +1279,8 @@ pub struct State {
     /// The main toolbar's snap, which the editors' Main follows (spec: ui/global-snap.md).
     pub global_snap: crate::snap::Global,
     pub lune: crate::lune::Lune,
+    /// The windows and the browser of the interface not in use.
+    pub away: Option<crate::lune::Place>,
     pub pat_ui: crate::patterns::PatternUi,
     /// Playlist, Mixer, Piano roll (see `Win::slot`).
     pub wins: [WinState; 3],
@@ -1564,6 +1569,8 @@ pub struct App {
     /// The physical key behind the key now passed to [`App::key`], when known: shortcuts named by a digit key (Shift+4,
     /// Shift+5) go by the key, not by the character the layout gives it with Shift.
     pub code: Option<crate::keys::KeyCode>,
+    /// What is written on that key: its character without Shift, Ctrl or Alt.
+    pub base: Option<char>,
     /// Playlist regions from the last paint (grid, ruler, marker lane).
     pl_grid: Option<Rect>,
     /// Playlist scrolls since the last paint: how far the content moved (logical px, right and down), see
@@ -1639,6 +1646,7 @@ impl App {
         // Each test's app looks for missing samples only in its own project's folders, never another test's.
         #[cfg(test)]
         os_engine::sample::set_thread_search_folders(Vec::new());
+        crate::lune::split_themes();
         let transport = Transport::new(crate::factory_folder::dir(&crate::settings_file::store()));
         // Tests keep the old five-channel template; a new session starts with one Lemon Sampler channel.
         #[cfg(test)]
@@ -1656,10 +1664,9 @@ impl App {
                 tweaks: Vec::new(),
                 rack_views: Default::default(),
                 plugdb: Default::default(),
-                // Lune opens on its timeline alone.
-                z: if crate::lune::kept() { vec![Win::Playlist] } else { vec![Win::Playlist, Win::ChannelRack] },
+                z: crate::lune::first_windows(crate::lune::kept()),
                 no_focus: false,
-                show_browser: true,
+                show_browser: !crate::lune::kept() || crate::lune::browser_kept(),
                 chord_held: None,
                 browser_tucked: false,
                 rack_pos: crate::arrange::RACK_POS,
@@ -1677,8 +1684,8 @@ impl App {
                 menu_sub: None,
                 lane_menu: false,
                 settings: views::settings::SettingsUi { native: os_session::native::settings_shown(), ..Default::default() },
-                fl_text: saved_fl_text(),
-                theme_base: saved_fl_text(),
+                fl_text: saved_fl_text(crate::lune::kept()),
+                theme_base: saved_fl_text(crate::lune::kept()),
                 playlist_scroll: (0.0, 0.0),
                 playlist_bar_w: views::playlist::BAR_W,
                 mixer_scroll: 0.0,
@@ -1708,7 +1715,7 @@ impl App {
                 browser_opts: crate::browser::load_opts(),
                 browser_hist: Vec::new(),
                 browser_hist_pos: 0,
-                browser_w: crate::browser::load_width(),
+                browser_w: crate::browser::load_width(crate::lune::kept()),
                 browser_split_click: None,
                 browser_marquee: Default::default(),
                 browser_play: None,
@@ -1731,7 +1738,7 @@ impl App {
                 note_props: Default::default(),
                 arp: Default::default(),
                 piano_dlg: Default::default(),
-                toggles: vec!["typing"],
+                toggles: if crate::lune::kept() { Vec::new() } else { vec!["typing"] },
                 clock: crate::clock::Clock::load(),
                 toolbar: views::toolbar::Opts::load(),
                 bar: crate::toolbar::Bar::load(),
@@ -1741,9 +1748,10 @@ impl App {
                 auto_links: Default::default(),
                 maximized: true,
                 piano: PianoState::default(),
-                playlist: crate::playlist::PlaylistState { row_h: crate::lune::row_h(crate::lune::kept(), crate::playlist::ROW_H), ..Default::default() },
+                playlist: crate::playlist::PlaylistState { row_h: crate::lune::row_h(crate::lune::kept(), crate::playlist::ROW_H), tool: crate::lune::first_tool(crate::lune::kept()), ..Default::default() },
                 global_snap: Default::default(),
                 lune: crate::lune::Lune::load(),
+                away: None,
                 pat_ui: Default::default(),
                 wins: crate::arrange::default_wins(),
                 screen: (1920.0, 1080.0),
@@ -1758,7 +1766,7 @@ impl App {
                 drag_on: None,
                 drop_on: None,
             },
-            theme: load_theme(),
+            theme: load_theme(crate::lune::kept()),
             hits: Vec::new(),
             keep: Keep::default(),
             live: Vec::new(),
@@ -1821,6 +1829,7 @@ impl App {
             rshift: false,
             repeat: false,
             code: None,
+            base: None,
             pl_grid: None,
             scrolled: None,
             shifts: Vec::new(),
@@ -2475,6 +2484,7 @@ impl App {
         s.selected_mixer = 1;
         s.mixer = Default::default();
         s.playlist_scroll = (0.0, 0.0);
+        (s.lune.range, s.lune.tracks, s.lune.copied, s.lune.zoomed) = (None, (0, 0), None, None);
         s.rack_scroll = 0.0;
         s.rack_scroll_x = 0.0;
         s.mixer_scroll = 0.0;
@@ -2561,7 +2571,8 @@ impl App {
     /// instances start a few per tick (`loading::HOST_BUDGET`) so the progress panel keeps moving. Without a loading
     /// project, new sampler rows are hosted at once.
     fn loading_tick(&mut self) {
-        let scanning = self.sweep.is_some();
+        let scanning = self.scanning();
+        self.state.session.plugins.scanning = scanning;
         match self.host(|s| crate::loading::tick(s, scanning)) {
             None => {}
             // What was not found is listed now (spec: ui/project-loading.md §6).
@@ -5089,7 +5100,7 @@ impl App {
     }
 
     /// `load_theme_file`; `remember` = keep it for the next start. A `.flstheme` colours the skin in use; a `theme.txt`
-    /// sets Citrus's tokens, so it switches to Citrus.
+    /// sets Citrus's tokens, so it switches to Citrus. A theme of the other interface is turned down.
     pub fn load_theme_file_ex(&mut self, path: &std::path::Path, remember: bool) {
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let fl = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("flstheme"));
@@ -5108,7 +5119,12 @@ impl App {
         } else {
             theme_from_file(path).map(|t| (t, None))
         };
+        let on = self.state.lune.on;
         match loaded {
+            Ok((_, text)) if text.as_deref().is_some_and(crate::lune::is_lune) != on => {
+                let (of, not) = if on { (crate::lune::STUDIO, crate::lune::LUNE) } else { (crate::lune::LUNE, crate::lune::STUDIO) };
+                self.state.message = Some(format!("{name} is a theme for the interface {of}: {not} has its own themes"));
+            }
             Ok((t, text)) => {
                 self.theme_mark(crate::theme_library::Step::Other);
                 let to_citrus = !fl && self.design() != Design::Citrus;
@@ -5123,12 +5139,8 @@ impl App {
                     save_design(Design::Citrus);
                 }
                 // Kept as the text taken in: its picture names made absolute.
-                if remember && fl && let (Some(d), Some(text)) = (os_paths::user_dir(), &self.state.fl_text) {
-                    let _ = std::fs::create_dir_all(&d);
-                    let keep = d.join("current.flstheme");
-                    if keep.as_path() != path {
-                        let _ = std::fs::write(keep, text);
-                    }
+                if remember && fl {
+                    self.theme_store();
                 }
                 self.sync_preset();
                 self.state.message = Some(if to_citrus { format!("Theme: {name} (Citrus skin)") } else { format!("Theme: {name}") });
@@ -5170,11 +5182,8 @@ impl App {
         let palette = os_theme::design::palette(self.design(), Some(&os_theme::FlTheme::parse(&text)));
         self.theme = os_theme::Theme::new(&self.theme.name.clone(), palette, self.theme.adjust);
         os_theme::set_current(&self.theme.colors);
-        if let Some(d) = theme_dir() {
-            let _ = std::fs::create_dir_all(&d);
-            let _ = std::fs::write(d.join("current.flstheme"), &text);
-        }
         self.state.fl_text = Some(text);
+        self.theme_store();
         self.sync_preset();
         self.state.message = Some(format!("{label}: {}", if on { "on" } else { "off" }));
         self.invalidate();
@@ -5723,15 +5732,12 @@ impl App {
             }
             SAct::Button("Reset") => {
                 self.theme_mark(crate::theme_library::Step::Other);
-                self.theme = design_theme(self.design(), false);
-                os_theme::set_current(&self.theme.colors);
-                if let Some(d) = theme_dir() {
-                    let _ = std::fs::remove_file(d.join("current.flstheme"));
-                }
-                self.state.fl_text = None;
-                self.state.theme_base = None;
-                self.sync_preset();
-                self.state.message = Some(format!("Theme: {} (the skin's own colours)", self.design().label()));
+                let text = self.state.lune.on.then(crate::lune::default_theme);
+                self.theme_restore(crate::theme_library::Snap { base: text.clone(), text });
+                self.state.message = Some(match self.state.lune.on {
+                    true => format!("Theme: {}", crate::lune::LUNE),
+                    false => format!("Theme: {} (the skin's own colours)", self.design().label()),
+                });
             }
             SAct::Preset(i) => {
                 if let Some((name, text)) = st.themes.get(i).cloned() {
@@ -5741,10 +5747,7 @@ impl App {
                     self.state.fl_text = Some(text.clone());
                     self.state.theme_base = Some(text.clone());
                     // Remembered like an imported theme (loaded at the next start).
-                    if let Some(d) = theme_dir() {
-                        let _ = std::fs::create_dir_all(&d);
-                        let _ = std::fs::write(d.join("current.flstheme"), &text);
-                    }
+                    self.theme_store();
                     self.sync_preset();
                     self.state.message = Some(format!("Theme: {name}"));
                 }
@@ -5772,6 +5775,7 @@ impl App {
             SAct::Button("Rescan all") => self.start_scan(crate::plugin_db::Mode::All),
             SAct::Button("Add folder...") => self.add_plugin_folder(),
             SAct::Button(views::settings::RESET_WORK_TIME) => self.reset_work_time(),
+            SAct::Button(views::settings::MANAGE_SHORTCUTS) if self.state.lune.on => return crate::lune_keys::show(self),
             SAct::Button(views::settings::MANAGE_SHORTCUTS) => return self.open_shortcuts(),
             SAct::Button(crate::data_folder::RENAME) => self.open_rename(),
             SAct::Button(crate::data_folder::SET_FOLDER) => self.data_folder_pick(),
@@ -6394,6 +6398,9 @@ impl App {
                 None => self.invalidate(),
             }
         }
+        if self.state.lune.on {
+            hint = crate::lune_keys::hint(hint);
+        }
         let changed = hover != self.hover || hint != self.hint || resize != self.resize_cursor;
         self.resize_cursor = resize;
         if changed {
@@ -6694,6 +6701,9 @@ impl App {
 
     /// Cursor for the current hover / drag.
     pub fn cursor(&self) -> Cursor {
+        if let Some(c) = crate::lune_edit::cursor(self) {
+            return c;
+        }
         let win_edges = match (&self.drag, &self.hover) {
             (Some(Drag::WinResize { edges, .. }), _) => *edges,
             (None, Some(Action::WinResize(_, e))) => *e,
@@ -7256,7 +7266,7 @@ impl App {
             Some(Drag::SongPos { .. } | Drag::LuneSong) => self.song_pos_release(),
             Some(Drag::Bar(d)) => self.bar_drop(d),
             Some(Drag::PianoSplit { .. }) => crate::piano_split::save(self.state.piano.split),
-            Some(Drag::BrowserSplit { .. }) => crate::browser::save_width(self.state.browser_w),
+            Some(Drag::BrowserSplit { .. }) => crate::browser::save_width(&self.state),
             Some(Drag::Marker) if self.state.session.transport.playing() && !self.state.session.transport.song() => {
                 self.start_playback();
             }
@@ -8197,6 +8207,13 @@ impl App {
             }
             return;
         }
+        // Lune has LUNA's keys; a box or a list with the keyboard, then the windows' own keys, go before and after.
+        if self.state.lune.on {
+            if !self.box_key(key, ctrl, alt) && !crate::lune_keys::key(self, key, ctrl, alt) && !self.recent_key(key, ctrl, alt) {
+                self.lune_window_key(key, ctrl, alt);
+            }
+            return;
+        }
         // Ctrl+J: Multilink to controllers (spec: ui/remote-control.md §4).
         if let Key::Character(c) = key
             && ctrl
@@ -8220,32 +8237,11 @@ impl App {
         {
             return self.toggle_groups();
         }
-        // Alt+1 .. Alt+9, Alt+0: FILE's recent projects (spec: ui/recent-projects.md §2).
-        if let Key::Character(c) = key
-            && alt
-            && !ctrl
-            && !self.shift
-            && let Some(n) = crate::recent::alt_digit(c).filter(|_| self.code.is_none()).or_else(|| (0..10).find(|&d| self.digit_key(key, d)).map(|d| (usize::from(d) + 9) % 10))
-        {
-            return self.act(Action::MenuItem(0, views::menus::RECENT_PICK + n));
-        }
-        if self.plugin_find_key(key, ctrl) {
+        if self.recent_key(key, ctrl, alt) {
             return;
         }
-        if self.state.perf.finding && self.perf_key(key, ctrl) {
+        if self.box_key(key, ctrl, alt) {
             return;
-        }
-        if crate::patterns::key(&mut self.state, key, ctrl) {
-            self.rack_pending();
-            return;
-        }
-        if self.browser_key(key, ctrl, alt) {
-            return;
-        }
-        // While Settings > Theme is open, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo theme changes
-        // (`crate::theme_library`).
-        if !alt && self.theme_undo_key(key, ctrl) {
-            return self.invalidate();
         }
         // Ctrl+Z / Ctrl+Alt+Z: the project's undo history, whichever window is in front; Ctrl+Shift+Z redoes (spec:
         // ui/settings-choices.md "Undo history: the four checks (2026-10-16)").
@@ -8264,6 +8260,55 @@ impl App {
         if crate::fl_keys::key(self, key, ctrl, alt) {
             return;
         }
+        self.studio_key(key, ctrl, alt);
+    }
+
+    /// Alt+1 .. Alt+9, Alt+0: FILE's recent projects (spec: ui/recent-projects.md §2).
+    fn recent_key(&mut self, key: &crate::keys::Key, ctrl: bool, alt: bool) -> bool {
+        let crate::keys::Key::Character(c) = key else { return false };
+        if !alt || ctrl || self.shift || self.repeat {
+            return false;
+        }
+        let Some(n) = crate::recent::alt_digit(c).filter(|_| self.code.is_none()).or_else(|| (0..10).find(|&d| self.digit_key(key, d)).map(|d| (usize::from(d) + 9) % 10)) else { return false };
+        self.act(Action::MenuItem(0, views::menus::RECENT_PICK + n));
+        true
+    }
+
+    /// The keys of a box being typed in, of a list and of the Theme page's undo.
+    fn box_key(&mut self, key: &crate::keys::Key, ctrl: bool, alt: bool) -> bool {
+        if self.plugin_find_key(key, ctrl) || self.state.perf.finding && self.perf_key(key, ctrl) {
+            return true;
+        }
+        if crate::patterns::key(&mut self.state, key, ctrl) {
+            self.rack_pending();
+            return true;
+        }
+        if self.browser_key(key, ctrl, alt) {
+            return true;
+        }
+        // While Settings > Theme is open, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo theme changes
+        // (`crate::theme_library`).
+        if !alt && self.theme_undo_key(key, ctrl) {
+            self.invalidate();
+            return true;
+        }
+        false
+    }
+
+    /// Lune, a key LUNA has no use for: Escape, and the keys of the event editor, the instrument rack and the piano
+    /// roll while they are in front.
+    fn lune_window_key(&mut self, key: &crate::keys::Key, ctrl: bool, alt: bool) {
+        use crate::keys::{Key, NamedKey};
+        let s = &self.state;
+        let own = matches!(s.z.last(), Some(Win::Events | Win::ChannelRack | Win::PianoRoll)) && s.playlist.popup.is_none() && !s.settings.open;
+        if *key == Key::Named(NamedKey::Escape) || own && (!self.repeat || self.piano_keys() && crate::piano_tools::repeats(key, ctrl, alt, self.shift)) {
+            self.studio_key(key, ctrl, alt);
+        }
+    }
+
+    /// The Studio interface's keys, by the window in front.
+    pub fn studio_key(&mut self, key: &crate::keys::Key, ctrl: bool, alt: bool) {
+        use crate::keys::{Key, NamedKey};
         // The event editor's keys while it is in front (spec: ui/event-editor.md §4).
         let s = &self.state;
         if s.z.last() == Some(&Win::Events) && s.menu_open.is_none() && !s.settings.open && s.playlist.edit.is_none() && s.playlist.popup.is_none() && self.events_key(key, ctrl, alt) {
@@ -9225,7 +9270,7 @@ impl App {
             Action::MenuSub(m, i) => self.open_menu_sub(m, i),
             // Show a hidden window, bring a covered one to the front, hide one already in front
             // (spec: ui/channel-rack.md §5).
-            Action::ToggleWin(Win::Browser) => s.show_browser = !s.show_browser,
+            Action::ToggleWin(Win::Browser) => self.toggle_browser(),
             Action::ToggleWin(Win::Perf) => self.toggle_perf(),
             Action::ToggleWin(Win::Tapper) => self.toggle_tapper(),
             Action::ToggleWin(Win::Touch) => self.toggle_touch(),
@@ -9922,6 +9967,7 @@ impl App {
             MenuCmd::Rescan => self.start_scan(crate::plugin_db::Mode::Changed),
             // The plugin menus' display mode, as their own radios set it (spec: ui/plugin-menu.md §2-3).
             MenuCmd::View(v) => self.state.message = crate::plugin_menu::run(self, crate::plugin_menu::PlugCmd::View(v)),
+            MenuCmd::Web(crate::help_links::SHORTCUTS_URL) if self.state.lune.on => crate::lune_keys::show(self),
             MenuCmd::Web(url) => self.open_web(url),
             MenuCmd::SaveMidiClip => self.save_midi_clipboard(),
             MenuCmd::SaveAudioClip => self.save_audio_clipboard(),
@@ -10395,8 +10441,10 @@ pub fn theme_from_file(path: &std::path::Path) -> Result<Theme, String> {
 
 /// The theme: the saved design's (spec: ui/lemon-design.md); for Classic `theme.txt` in the user folder
 /// (`os_paths::user_dir`), else the last imported `current.flstheme`, else the default.
-fn load_theme() -> Theme {
-    let t = design_theme(saved_design(), true);
+///
+/// `on`: the interface Lune's, always on its own shapes.
+pub fn load_theme(on: bool) -> Theme {
+    let t = if on { skin_theme(Design::Lemon, crate::lune::LUNE, Some(&crate::lune::theme())) } else { design_theme(saved_design(), true) };
     os_theme::set_current(&t.colors);
     t
 }
@@ -10439,7 +10487,7 @@ fn save_design(d: Design) {
 /// saved `current.flstheme`; Citrus `theme.txt` (Lemon Studio's token file, Citrus only), else `current.flstheme`.
 pub fn design_theme(d: Design, saved: bool) -> Theme {
     match d {
-        Design::Lemon => skin_theme(Design::Lemon, "Nuit & Braise", saved.then(saved_fl_text).flatten().as_deref()),
+        Design::Lemon => skin_theme(Design::Lemon, "Nuit & Braise", saved.then(|| saved_fl_text(false)).flatten().as_deref()),
         Design::Citrus if saved => load_theme_inner(),
         Design::Citrus => Theme::default(),
     }
@@ -10452,20 +10500,20 @@ pub fn skin_theme(d: Design, name: &str, fl: Option<&str>) -> Theme {
 }
 
 /// The text of the `current.flstheme` the Classic design loads at start (`load_theme_inner`; `None` when `theme.txt`
-/// comes first, or there is none). Tests have none.
-fn saved_fl_text() -> Option<String> {
+/// comes first, or there is none). Tests have none. `on`: the interface Lune's, which always has one.
+pub fn saved_fl_text(on: bool) -> Option<String> {
+    if on {
+        return Some(crate::lune::theme());
+    }
     let dir = theme_dir()?;
     if dir.join("theme.txt").exists() {
         return None;
     }
-    std::fs::read(dir.join("current.flstheme")).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    std::fs::read(dir.join("current.flstheme")).ok().map(|b| String::from_utf8_lossy(&b).into_owned()).filter(|t| !crate::lune::is_lune(t))
 }
 
 fn load_theme_inner() -> Theme {
-    if cfg!(test) {
-        return Theme::default();
-    }
-    let Some(dir) = os_paths::user_dir() else { return Theme::default() };
+    let Some(dir) = theme_dir() else { return Theme::default() };
     for f in ["theme.txt", "current.flstheme"] {
         let p = dir.join(f);
         if p.exists() {
@@ -11280,10 +11328,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lemon-skins-themes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         THEME_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+        /// The interface Lune's themes are not listed here.
+        const LUNES: usize = 5;
         let mut app = App::new(None);
         app.open_settings(THEME);
         let st = &app.state.settings;
-        assert_eq!((st.skin_previews.len(), st.theme_previews.len()), (2, PRESETS.len() + 2));
+        assert!(st.themes.iter().all(|(_, t)| !crate::lune::is_lune(t)));
+        assert_eq!((st.skin_previews.len(), st.theme_previews.len()), (2, PRESETS.len() - LUNES + 2));
         assert_eq!(st.themes[..2].iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Nuit & Braise", "Citrus"]);
         assert_eq!((st.skin, st.preset), (1, 1), "Citrus skin, no theme: the Citrus theme's tile");
         // A theme in Citrus, then the Lemon skin keeps it.
@@ -11327,7 +11378,7 @@ mod tests {
         // The page draws both lists of tiles with their hits.
         if let Ok(mut c) = Canvas::new(1920, 1080, 1.0) {
             frame(&mut app, &mut c, None);
-            for a in [SAct::Skin(0), SAct::Skin(1), SAct::Preset(0), SAct::Preset(PRESETS.len() + 1)] {
+            for a in [SAct::Skin(0), SAct::Skin(1), SAct::Preset(0), SAct::Preset(PRESETS.len() - LUNES + 1)] {
                 hit_rect(&app, &Action::Settings(a));
             }
         }
@@ -23338,7 +23389,7 @@ mod tests {
             for it in m.cols.iter().flat_map(|(_, items)| items.iter()).filter(|it| matches!(it.kind, Kind::Item)) {
                 let Some(h) = app.hits.iter().rev().find(|h| h.hint == it.label || h.action == Action::Placeholder(it.label)) else { continue };
                 let label = c.text_width(f, &label_now(&app.state, menu, it));
-                let key = if it.shortcut.is_empty() { 0.0 } else { c.text_width(f.italic(), shortcut_now(it)) + 4.0 };
+                let key = if it.shortcut.is_empty() { 0.0 } else { c.text_width(f.italic(), shortcut_now(&app.state, it)) + 4.0 };
                 let end = h.rect.right() - if it.sub { 13.0 } else { 8.0 } - key;
                 assert!(h.rect.x + 20.0 + label <= end, "{}: {:?} ends at {} past {end}", m.title, it.label, h.rect.x + 20.0 + label);
             }

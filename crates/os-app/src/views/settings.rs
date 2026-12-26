@@ -559,7 +559,7 @@ pub enum Row {
     /// Settings > Theme tiles with rendered previews (`theme_preview`): which list, the names, the chosen one.
     Tiles(TileList, Vec<String>, usize),
     /// Theme adjustment knobs and colour circles.
-    ThemeKnobs,
+    ThemeKnobs(bool),
     /// Theme: the applied theme's text is hard to read; a Fix text button (`crate::theme_library`).
     ThemeWarn,
     Gap(f32),
@@ -942,23 +942,24 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
         THEME => {
             // Skins (shapes and base colours) and themes (`.flstheme` colours for either skin), spec:
             // ui/theme-presets.md "Settings".
-            let skins = os_theme::Design::ALL.iter().map(|d| d.label().to_string()).collect();
+            // The interface Lune has themes of its own and one shape: no skins, no option of FL's themes.
+            let studio = !s.lune.on;
+            let skins = || os_theme::Design::ALL.iter().map(|d| d.label().to_string()).collect();
             let themes = st.themes.iter().map(|(n, _)| n.clone()).collect();
-            vec![
-                g("Interface", vec![Buttons(INTERFACES.iter().map(|&n| (n, 116.0)).collect())]),
-                g("Skins", vec![Tiles(TileList::Skins, skins, st.skin)]),
-                g("Themes", vec![Tiles(TileList::Themes, themes, st.preset)]),
-            ]
-            .into_iter()
-            .chain(st.unreadable.map(|_| g("", vec![ThemeWarn])))
-            .chain([
-                gf("Adjustments", false, vec![ThemeKnobs]),
-                g("Options", vec![Check(NOTE_COLORS_CHECK, s.fl_theme().override_clips)]),
-                g(
+            [
+                Some(g("Interface", vec![Buttons(INTERFACES.iter().map(|&n| (n, 116.0)).collect())])),
+                studio.then(|| g("Skins", vec![Tiles(TileList::Skins, skins(), st.skin)])),
+                Some(g("Themes", vec![Tiles(TileList::Themes, themes, st.preset)])),
+                st.unreadable.map(|_| g("", vec![ThemeWarn])),
+                Some(gf("Adjustments", false, vec![ThemeKnobs(studio)])),
+                studio.then(|| g("Options", vec![Check(NOTE_COLORS_CHECK, s.fl_theme().override_clips)])),
+                Some(g(
                     "",
                     vec![Buttons(vec![("Load theme...", 110.0), ("Reset", 64.0), (SAVE_PRESET, 100.0), (THEME_UNDO, 64.0), (THEME_REDO, 64.0)])],
-                ),
-            ])
+                )),
+            ]
+            .into_iter()
+            .flatten()
             .collect()
         }
         STREAM => stream_page(s),
@@ -1096,7 +1097,7 @@ fn row_h(r: &Row) -> f32 {
         Row::Text(_, dim) => if *dim { 16.0 } else { 20.0 },
         Row::Big(_) => 28.0,
         Row::Tiles(_, t, _) => t.len().div_ceil(TILES_PER_ROW) as f32 * TILE_PITCH_Y + 4.0,
-        Row::ThemeKnobs => 140.0,
+        Row::ThemeKnobs(colours) => if *colours { 140.0 } else { 70.0 },
         Row::ThemeWarn => 36.0,
         Row::Gap(h) => *h,
         Row::Pair(a, b) => row_h(a).max(row_h(b)),
@@ -1725,7 +1726,7 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
                 let b = Rect::new(x0 + col * TILE_PITCH_X, y + 4.0 + rowi * TILE_PITCH_Y, TILE_W, TILE_H);
                 let (act, hint) = match kind {
                     TileList::Skins => (SAct::Skin(i), "Use this skin: its shapes and own colours"),
-                    TileList::Themes if i < os_theme::Design::ALL.len() => {
+                    TileList::Themes if !s.lune.on && i < os_theme::Design::ALL.len() => {
                         (SAct::Preset(i), "Use this skin's own colours, on either skin (right-click to duplicate)")
                     }
                     TileList::Themes if i >= s.settings.user_from => {
@@ -1775,11 +1776,12 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
             ui.c.text_clip(f, cx + 14.0, ty, g.right() - 12.0 - (cx + 14.0), t.text, "Text is hard to read on some surfaces with these colours.");
         }
         // The applied theme's values and colours, edited live (spec: ui/theme-presets.md §C, `crate::theme_adjust`).
-        Row::ThemeKnobs => {
+        Row::ThemeKnobs(colours) => {
             use crate::theme_adjust::{self as adj, KNOBS, SWATCHES};
             let text = adj::applied_text(s, t.style.design);
             let th = os_theme::FlTheme::parse(&text);
-            for (i, k) in KNOBS.iter().enumerate() {
+            // The last knob is for FL's browser.
+            for (i, k) in KNOBS[..KNOBS.len() - usize::from(!colours)].iter().enumerate() {
                 let cx = x0 + 28.0 + i as f32 * 61.0;
                 let v = adj::knob_value(&th, i);
                 let act = Action::Settings(SAct::ThemeKnob(i as u8));
@@ -1790,7 +1792,7 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
                 ui.c.text_center(Font::new(13), Rect::new(cx - 30.0, y + 42.0, 60.0, 18.0), t.text, k.label);
             }
             let open = s.settings.picker.as_ref().map(|p| p.swatch);
-            for (i, k) in SWATCHES.iter().enumerate() {
+            for (i, k) in SWATCHES.iter().enumerate().take(if *colours { SWATCHES.len() } else { 0 }) {
                 let (cx, cy) = (x0 + 28.0 + i as f32 * 61.0, y + 92.0);
                 let parts = adj::parts(&text, i);
                 let cr = Rect::new(cx - 16.0, cy - 16.0, 32.0, 32.0);

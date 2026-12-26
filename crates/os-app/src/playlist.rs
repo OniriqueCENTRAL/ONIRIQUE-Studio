@@ -503,6 +503,9 @@ pub enum Cmd {
     ArrRename,
     ArrDelete,
     ArrMerge(u16),
+    /// A key of the interface Lune, by its place in the table (`crate::lune_keys`), and a track to go to.
+    LuneKey(usize),
+    LuneTrack(u16),
     /// Tools (§10): render every track to its own file; move clip starts onto the snap grid.
     ExportTracks,
     QuantizeStarts,
@@ -1244,7 +1247,7 @@ pub fn snap_place(s: &State, g: &PGeom, tick: f32, alt: bool) -> u32 {
 }
 
 /// The song position set on the ruler: down to the unit (Alt: the tick under the pointer).
-fn snap_down(s: &State, g: &PGeom, tick: f32, alt: bool) -> u32 {
+pub fn snap_down(s: &State, g: &PGeom, tick: f32, alt: bool) -> u32 {
     let t = tick.max(0.0) as u32;
     if alt {
         return t;
@@ -1330,7 +1333,7 @@ pub fn delete(s: &mut State, mut idx: Vec<usize>) {
 
 /// Delete clips by index with no ripple, for edits that move what is around them too. `idx` is sorted, without
 /// duplicates.
-fn remove(s: &mut State, idx: Vec<usize>) {
+pub fn remove(s: &mut State, idx: Vec<usize>) {
     let a = arr_mut(&mut s.session);
     for &i in idx.iter().rev() {
         if i < a.clips.len() {
@@ -2538,6 +2541,8 @@ pub enum PlDrag {
     /// A slot held with the mouse in performance mode (Press Hold & stop, Hold & motion).
     Perform,
     TimeSel { t0: u32 },
+    /// Lune's selection, from tick `t0` on track `row` (`crate::lune_edit`).
+    Span { t0: u32, row: u16 },
     Marker { i: usize, dt: i64, t0: u32 },
     Point { ch: u16, clip: usize, i: usize, x0: f32, y0: f32, beat0: f64, v0: f64, lock: Option<bool> },
     Tension { ch: u16, i: usize, y0: f32, t0: f32 },
@@ -2653,7 +2658,7 @@ pub fn handle_hint(c: &Clip, h: Handle) -> String {
 }
 
 /// Edge of a clip under x: -1 left, 1 right, 0 body.
-fn edge(r: Rect, x: f32) -> i32 {
+pub fn edge(r: Rect, x: f32) -> i32 {
     let z = EDGE.min(r.w / 4.0);
     if x <= r.x + z {
         -1
@@ -2675,6 +2680,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
     let hit = clip_at(&s.session, &g, x, y);
     let tool = s.playlist.tool;
     let alt = app.alt;
+    let lune = s.lune.on && tool == PlTool::Select;
 
     // Performance mode: a click on a clip in the zone launches it, a right click stops its track (spec:
     // ui/performance-mode.md §3).
@@ -2751,7 +2757,8 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
             };
             if audio.is_some() || auto.is_some() || matches!(c.source, ClipSource::Pattern(_)) {
                 let now = crate::anim::now();
-                let double = s.playlist.last_clip.is_some_and(|(i, t)| i == ci && now.duration_since(t).as_millis() < 450);
+                // Lune selects time inside a clip: two clicks apart are not a double click.
+                let double = s.playlist.last_clip.is_some_and(|(i, t)| i == ci && now.duration_since(t).as_millis() < 450) && (!lune || crate::lune_edit::twice(s, x, y));
                 s.playlist.last_clip = (!double).then_some((ci, now));
                 let opens = audio.map(|_| crate::shortcuts::clip_double_click(alt));
                 if double && opens != Some(None) {
@@ -2813,7 +2820,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
         }
         // The title strip's icon opens the clip menu (§10).
         let r = g.clip_rect(&c);
-        if !right && x < r.x + 14.0 && y < r.y + TITLE_H && r.w > 20.0 {
+        if !right && !lune && x < r.x + 14.0 && y < r.y + TITLE_H && r.w > 20.0 {
             s.playlist.popup = Some(clip_menu(&s.session, ci, r.x, r.y + TITLE_H));
             return;
         }
@@ -2838,6 +2845,13 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
         }
         app.invalidate();
         return;
+    }
+
+    // Lune's one pointer: a clip is moved by its name, its edges trim it, elsewhere time is selected.
+    let (mut tool, mut copies) = (tool, app.shift);
+    if lune {
+        let Some(copy) = crate::lune_edit::press(app, &g, hit, right) else { return };
+        (tool, copies, app.state.lune.copying) = (PlTool::Draw, copy, copy);
     }
 
     // A right click on empty grid clears the selection, in any tool (as FL's).
@@ -2975,8 +2989,8 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                 group.retain(|&j| j != i);
                 group.insert(0, i);
                 let r = g.clip_rect(&c);
-                let e = edge(r, x);
-                if app.shift && e == 0 {
+                let e = if lune && y < r.y + TITLE_H.min(r.h) { 0 } else { edge(r, x) };
+                if copies && e == 0 {
                     // Shift+drag copies: the copies move, the originals stay.
                     let arr = arr_mut(&mut s.session);
                     let first = arr.clips.len();
@@ -3011,10 +3025,10 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                 app.drag = Some(Drag::Pl(match e {
                     -1 => PlDrag::ResizeL { x0: x, orig },
                     1 => PlDrag::ResizeR { x0: x, orig },
-                    _ => PlDrag::Move { x0: x, y0: y, orig, fresh: app.shift },
+                    _ => PlDrag::Move { x0: x, y0: y, orig, fresh: copies },
                 }));
                 // Held without a move, the clips are cloned (Click-and-hold & special gesture functions).
-                if e == 0 && !app.shift {
+                if e == 0 && !copies && !lune {
                     app.hold_start(crate::hold::Kind::Clips);
                 }
             }
@@ -3024,7 +3038,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
 }
 
 /// Round a tick to the nearest snap line (Slice tool).
-fn snap_round(s: &State, g: &PGeom, tick: f32, alt: bool) -> u32 {
+pub fn snap_round(s: &State, g: &PGeom, tick: f32, alt: bool) -> u32 {
     if alt {
         return tick.max(0.0).round() as u32;
     }
@@ -3068,6 +3082,7 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             | PlDrag::Marquee { .. }
             | PlDrag::ZoomBox { .. }
             | PlDrag::TimeSel { .. }
+            | PlDrag::Span { .. }
             | PlDrag::Marker { .. }
             | PlDrag::Point { .. }
             | PlDrag::Tension { .. }
@@ -3091,7 +3106,7 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
     };
     let before = moved.as_deref().map(|idx| rects(&app.state, idx));
     let (x, y) = app.mouse;
-    let alt = app.alt;
+    let alt = app.alt && !app.state.lune.copying;
     let shift = app.shift;
     let s = &mut app.state;
     let g = PGeom::new(s, grid);
@@ -3129,6 +3144,7 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             }
             s.session.dirty = true;
         }
+        PlDrag::Span { t0, row } => crate::lune_edit::drag(s, &g, t0, row, (x, y), alt),
         PlDrag::ResizeR { x0, orig } => {
             let skip: Vec<usize> = orig.iter().map(|&(i, _)| i).collect();
             let dt = orig.first().map_or(0, |(_, c)| snap_edge(s, &g, c.end(), (x - x0) / g.ppt, alt, &skip));
@@ -3410,6 +3426,7 @@ pub fn drag_end(app: &mut App, d: PlDrag, grid: Rect) {
                 }
             }
         }
+        PlDrag::ZoomBox { x0, .. } if s.lune.on && (app.mouse.0 - x0).abs() < 4.0 => crate::lune_edit::zoom_back(s),
         PlDrag::ZoomBox { x0, y0 } => zoom_to(app, grid, x0, y0),
         PlDrag::Playback => app.state.session.transport.stop(),
         PlDrag::SongPos => {
@@ -3456,6 +3473,10 @@ pub fn drag_end(app: &mut App, d: PlDrag, grid: Rect) {
         _ => {}
     }
     let _ = g;
+    app.state.lune.copying = false;
+    if app.state.lune.on {
+        crate::lune_edit::follow(&mut app.state);
+    }
     app.invalidate();
 }
 
@@ -3661,7 +3682,15 @@ pub fn press_header(app: &mut App, t: u16, right: bool, at: (f32, f32)) {
     let s = &mut app.state;
     let now = crate::anim::now();
     let double = s.playlist.last_header.is_some_and(|(lt, when)| lt == t && now.duration_since(when).as_millis() < 450);
+    if app.shift && s.lune.on {
+        // Shift+click: every track from the current one to this one.
+        let (a, b) = crate::lune_edit::tracks(s);
+        s.lune.tracks = (a.min(t), b.max(t));
+        s.playlist.track = a.min(t);
+        return app.invalidate();
+    }
     s.playlist.track = t;
+    s.lune.tracks = (t, t);
     s.playlist.last_header = Some((t, now));
     // Lune: the track in focus, its strip beside the arranger.
     if let (true, crate::lune::Heard::On(n)) = (s.lune.on, crate::views::lune::heard(s, t)) {
@@ -3885,6 +3914,14 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
     let was = app.state.playlist.popup.take();
     // Commands that need the whole app.
     match cmd {
+        Cmd::LuneKey(i) => {
+            crate::lune_keys::run(app, i);
+            return None;
+        }
+        Cmd::LuneTrack(t) => {
+            crate::lune_edit::go_to_track(app, t);
+            return None;
+        }
         Cmd::Browser(b) => return app.browser_cmd(b),
         // A handle's Type in value...: the box where its menu was (spec: ui/playlist-fades-gain.md §2).
         Cmd::Handle(i, crate::clip_handles::HCmd::TypeIn(h)) => {
@@ -4198,7 +4235,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
     let grid_w = grid.map_or(1400.0, |g| g.w);
     let grid_wh = grid.map_or((1400.0, 800.0), |g| (g.w, g.h));
     let msg = match cmd {
-        Cmd::Nothing | Cmd::Pick(..) | Cmd::Browser(_) | Cmd::Plugin(_) | Cmd::Project(_) | Cmd::Rack(_) | Cmd::Tempo(_) | Cmd::Mixer(_) | Cmd::SlotWin(..) | Cmd::Param(_) | Cmd::EditEvents(..) | Cmd::EditEventsWindow(..) | Cmd::Events(_) | Cmd::Preset(_) | Cmd::Misc(..) | Cmd::PluginMenu(..) | Cmd::PluginDetach(..) | Cmd::Detach(..) | Cmd::PluginCpu(..) | Cmd::ChannelState(_) | Cmd::SetIcon(..) | Cmd::Piano(_) | Cmd::Audio(_) | Cmd::Cpu(_) | Cmd::MetronomeSound(_) | Cmd::MetronomeVolume(_) | Cmd::Record(_) | Cmd::RecPrecountBars(_) | Cmd::OneClick(..) | Cmd::OneClickEditor | Cmd::Rec(_) | Cmd::ContinuousScrolling | Cmd::Pattern(_) | Cmd::ClockMode(_) | Cmd::ClockBeat(_) | Cmd::Toolbar(_) | Cmd::ToolbarPreset(_) | Cmd::ToolbarSave | Cmd::ToolbarDelete | Cmd::Arrange(_) | Cmd::Wallpaper | Cmd::BackColor(_) | Cmd::TimeSig(..) | Cmd::AddSignature | Cmd::MarkerSigAt(_) | Cmd::MarkerEveryMenu | Cmd::Bar(..) | Cmd::PanningLaw(_) | Cmd::TimeMode(_) | Cmd::Timebase(_) | Cmd::KeyMarkerMenu | Cmd::KeyRoot(_) | Cmd::PerfPrepare | Cmd::PerfMarkerPick(..) => None,
+        Cmd::Nothing | Cmd::LuneKey(_) | Cmd::LuneTrack(_) | Cmd::Pick(..) | Cmd::Browser(_) | Cmd::Plugin(_) | Cmd::Project(_) | Cmd::Rack(_) | Cmd::Tempo(_) | Cmd::Mixer(_) | Cmd::SlotWin(..) | Cmd::Param(_) | Cmd::EditEvents(..) | Cmd::EditEventsWindow(..) | Cmd::Events(_) | Cmd::Preset(_) | Cmd::Misc(..) | Cmd::PluginMenu(..) | Cmd::PluginDetach(..) | Cmd::Detach(..) | Cmd::PluginCpu(..) | Cmd::ChannelState(_) | Cmd::SetIcon(..) | Cmd::Piano(_) | Cmd::Audio(_) | Cmd::Cpu(_) | Cmd::MetronomeSound(_) | Cmd::MetronomeVolume(_) | Cmd::Record(_) | Cmd::RecPrecountBars(_) | Cmd::OneClick(..) | Cmd::OneClickEditor | Cmd::Rec(_) | Cmd::ContinuousScrolling | Cmd::Pattern(_) | Cmd::ClockMode(_) | Cmd::ClockBeat(_) | Cmd::Toolbar(_) | Cmd::ToolbarPreset(_) | Cmd::ToolbarSave | Cmd::ToolbarDelete | Cmd::Arrange(_) | Cmd::Wallpaper | Cmd::BackColor(_) | Cmd::TimeSig(..) | Cmd::AddSignature | Cmd::MarkerSigAt(_) | Cmd::MarkerEveryMenu | Cmd::Bar(..) | Cmd::PanningLaw(_) | Cmd::TimeMode(_) | Cmd::Timebase(_) | Cmd::KeyMarkerMenu | Cmd::KeyRoot(_) | Cmd::PerfPrepare | Cmd::PerfMarkerPick(..) => None,
         Cmd::NotYet(name) => Some(format!("{name}: not available yet")),
         Cmd::Tool(t) => {
             s.playlist.tool = t;

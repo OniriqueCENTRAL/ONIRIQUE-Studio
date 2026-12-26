@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! Built-in themes, `.flstheme` files in `themes/` (parsed by `FlTheme::parse`). They colour either skin.
+//! Built-in themes, `.flstheme` files in `themes/` (parsed by `FlTheme::parse`). They colour either skin; those with
+//! `FlTheme::square` are the interface Lune's, listed and used there only.
 // spec: ui/theme-presets.md
 //
 // Settings > Theme > Themes lists the Lemon and Citrus themes (the skins' own colours), these, then the user's own
@@ -16,7 +17,7 @@ macro_rules! presets {
 }
 
 /// The first `OWN` are ONIRIQUE's.
-pub const OWN: usize = 5;
+pub const OWN: usize = 9;
 
 presets!(
     "Minuit",
@@ -24,6 +25,10 @@ presets!(
     "Éclipse",
     "Aube",
     "Lune",
+    "Nouvelle lune",
+    "Clair de lune",
+    "Lune bleue",
+    "Lune rousse",
     "Graphite",
     "Frost",
     "Persimmon",
@@ -57,7 +62,7 @@ mod tests {
     /// Every built-in theme parses, none is the stock Dark theme (each is its own colours), and all differ.
     #[test]
     fn presets_parse_and_differ() {
-        assert_eq!(PRESETS.len(), 28);
+        assert_eq!(PRESETS.len(), 32);
         let themes: Vec<FlTheme> = PRESETS.iter().map(|(_, t)| FlTheme::parse(t)).collect();
         for (th, (name, _)) in themes.iter().zip(PRESETS) {
             assert!(th.selected.is_some() && th.highlight.is_some() && th.text_color.is_some(), "{name}");

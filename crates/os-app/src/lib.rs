@@ -208,6 +208,8 @@ pub use os_session::song_pos;
 pub mod song_pos_ui;
 pub mod toolbar;
 pub mod lune;
+pub mod lune_edit;
+pub mod lune_keys;
 #[cfg(test)]
 mod lune_tests;
 pub use os_session::stall;

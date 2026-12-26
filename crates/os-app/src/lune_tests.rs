@@ -94,6 +94,102 @@ fn the_theme_page_switches_the_interface_and_back() {
     end(&dir);
 }
 
+/// Studio and Lune are apart: neither lists, loads or keeps the other's themes, and each has its own browser and windows.
+#[test]
+fn each_interface_keeps_its_own_settings() {
+    let (mut a, mut c, dir) = app("apart", 1600, 900);
+    let file = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap_or_default();
+    let names = |a: &App| a.state.settings.themes.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    a.open_settings(THEME);
+    assert_eq!(names(&a), ["Lune", "Nouvelle lune", "Clair de lune", "Lune bleue", "Lune rousse"]);
+    still(&mut a, &mut c);
+    let offered = |a: &App, act: SAct| a.hits.iter().any(|h| h.action == Action::Settings(act.clone()));
+    assert!(offered(&a, SAct::Preset(4)) && !offered(&a, SAct::Skin(0)), "no skins in Lune");
+    a.settings_act(SAct::Preset(3));
+    let blue = a.theme.colors.clone();
+    assert!(file("lune.flstheme").contains("OniriqueSquare=1") && file("current.flstheme").is_empty());
+
+    // A theme of FL's is turned down in Lune, one of Lune's in Studio.
+    let fl = dir.join("Night.flstheme");
+    std::fs::write(&fl, "Hue=-18\nSaturation=6\nLightness=-57\nSelected=-4546441\n").unwrap();
+    a.load_theme_file(&fl);
+    assert_eq!(a.theme.colors, blue);
+    assert!(a.state.message.as_deref().unwrap().contains("Studio"));
+    a.settings_act(SAct::Button(crate::views::settings::SAVE_PRESET));
+    a.name_ok();
+    assert!(dir.join("themes-lune/Lune bleue custom.flstheme").exists());
+    a.settings_act(SAct::Button("Reset"));
+    assert_eq!(a.state.settings.preset, 0, "Lune's own theme");
+
+    // Lune starts without the browser; each has it as it was left.
+    assert!(!a.state.show_browser);
+    a.act(Action::ToggleWin(Win::Browser));
+    a.state.browser_w = 320.0;
+    a.state.raise(Win::Mixer);
+    a.set_interface(STUDIO);
+    assert!(a.state.show_browser && a.state.browser_w == crate::views::BROWSER_W);
+    assert!(a.state.shown(Win::ChannelRack) && !a.state.shown(Win::Mixer));
+    assert!(!names(&a).iter().any(|n| n.contains("une")), "{:?}", names(&a));
+    a.theme_undo(false);
+    assert_eq!(a.theme.colors, os_theme::Palette::default(), "Lune's steps are not Studio's");
+    a.load_theme_file(&dir.join("lune.flstheme"));
+    assert_eq!(a.theme.colors, os_theme::Palette::default());
+    a.load_theme_file(&fl);
+    let night = a.theme.colors.clone();
+    a.act(Action::ToggleWin(Win::Browser));
+    a.set_interface(LUNE);
+    assert!(a.state.show_browser && a.state.browser_w == 320.0 && a.state.docked() == Some(Win::Mixer));
+    assert!(App::new(None).state.show_browser, "Lune's browser, left open, opens at the next start");
+    a.set_interface(STUDIO);
+    assert!(!a.state.show_browser && a.theme.colors == night && file("current.flstheme").contains("Hue=-18"));
+    end(&dir);
+}
+
+/// The browser in Lune: its tabs, its rows and its search answer, and it repaints in parts as in whole.
+#[test]
+fn lunes_browser_answers() {
+    let (mut a, mut c, dir) = app("browser", 1600, 900);
+    click(&mut a, &mut c, &Action::ToggleWin(Win::Browser));
+    for tab in [0, 1, 2, 3] {
+        click(&mut a, &mut c, &Action::BrowserTab(tab));
+        let whole = c.pixmap.clone();
+        a.paint(&mut c, Some(Rect::new(40.0, 200.0, 90.0, 300.0)));
+        assert!(whole.data() == c.pixmap.data(), "tab {tab}");
+    }
+    click(&mut a, &mut c, &Action::BrowserTab(2));
+    let n = crate::views::browser::rows(&a.state).len();
+    let i = crate::views::browser::rows(&a.state).iter().position(|r| r.open == Some(false)).expect("a folder");
+    click(&mut a, &mut c, &Action::BrowserRow(i));
+    assert!(crate::views::browser::rows(&a.state).len() > n, "it opened");
+    let list = at(&a, &Action::BrowserList);
+    assert_eq!((list.bottom(), a.state.screen.1), (900.0 - crate::views::lune::STATUS_H - 6.0, 900.0), "{list:?}");
+    click(&mut a, &mut c, &Action::BrowserSearch);
+    assert!(a.state.browser_search_focus);
+    end(&dir);
+}
+
+/// The two files 0.2.0 left: the theme laid over Lune goes, each interface has its own again.
+#[test]
+fn themes_kept_by_0_2_0_are_split() {
+    let dir = std::env::temp_dir().join(format!("onirique-lune-split-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("themes")).unwrap();
+    THEME_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+    let put = |n: &str, t: &str| std::fs::write(dir.join(n), t).unwrap();
+    let lune = crate::lune::default_theme();
+    crate::settings_file::write("interface", LUNE);
+    put("current.flstheme", "Hue=40\n");
+    put("interface-studio.txt", "Citrus\nHue=-18\n");
+    put("interface-lune.txt", &format!("Lemon\n{lune}"));
+    put("themes/Mienne.flstheme", &lune);
+    let a = App::new(None);
+    assert_eq!(a.state.fl_text.as_deref(), Some(lune.as_str()));
+    let read = |n: &str| std::fs::read_to_string(dir.join(n)).ok();
+    assert_eq!((read("current.flstheme").as_deref(), read("design.txt").as_deref()), (Some("Hue=-18\n"), Some("Citrus")));
+    assert!(read("interface-studio.txt").is_none() && read("themes/Mienne.flstheme").is_none() && read("themes-lune/Mienne.flstheme").is_some());
+    end(&dir);
+}
+
 /// Every view at the smallest, a usual and a large window: nothing reaches outside, and a repaint of any part draws
 /// what a whole one does.
 #[test]
@@ -227,5 +323,172 @@ fn the_console_acts_on_the_strip_clicked() {
 
     a.lune_act(LHit::Row(Row::Eq), false);
     assert!(!a.state.lune.rows[Row::Eq as usize]);
+    end(&dir);
+}
+
+/// Presses `key` with "Ctrl+Shift+" ... before it, as typed on an American keyboard.
+fn press(a: &mut App, keys: &str) {
+    use crate::keys::{Key, NamedKey};
+    let mut parts: Vec<&str> = keys.split('+').collect();
+    let k = parts.pop().unwrap();
+    a.shift = parts.contains(&"Shift");
+    let key = match k {
+        "Del" => Key::Named(NamedKey::Delete),
+        "Enter" => Key::Named(NamedKey::Enter),
+        "Esc" => Key::Named(NamedKey::Escape),
+        "Space" => Key::Named(NamedKey::Space),
+        "Tab" => Key::Named(NamedKey::Tab),
+        "Up" => Key::Named(NamedKey::ArrowUp),
+        "Down" => Key::Named(NamedKey::ArrowDown),
+        "F1" => Key::Named(NamedKey::F1),
+        k => Key::Character(k.into()),
+    };
+    a.key(&key, parts.contains(&"Ctrl"), parts.contains(&"Alt"));
+    a.shift = false;
+}
+
+/// The clips as (start, length, track), in time order.
+fn layout(a: &App) -> Vec<(u32, u32, u16)> {
+    let mut v: Vec<_> = crate::playlist::clips(&a.state.session).iter().map(|c| (c.position, c.length, c.track)).collect();
+    v.sort_unstable();
+    v
+}
+
+/// Where tick `t` of track `row` is on the screen, `dy` below its top.
+fn spot(a: &App, t: u32, row: u16, dy: f32) -> (f32, f32) {
+    let g = crate::playlist::PGeom::new(&a.state, a.pl_grid().unwrap());
+    (g.x_of(t as f32), g.y_of(row) + dy)
+}
+
+fn drag(a: &mut App, c: &mut Canvas, from: (f32, f32), to: (f32, f32)) {
+    a.mouse_move(from.0, from.1);
+    a.mouse_down();
+    a.mouse_move((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    a.mouse_move(to.0, to.1);
+    a.mouse_up();
+    still(a, c);
+}
+
+#[test]
+fn the_one_pointer_selects_time_and_moves_clips() {
+    let (mut a, mut c, dir) = app("pointer", 1600, 900);
+    // Below a clip's name: time, on the tracks the mouse goes over.
+    let (from, to) = (spot(&a, 384, 0, 50.0), spot(&a, 1152, 1, 50.0));
+    drag(&mut a, &mut c, from, to);
+    assert_eq!((a.state.lune.range, a.state.lune.tracks), (Some((384, 1152)), (0, 1)));
+    assert_eq!(layout(&a), [(0, 1536, 0), (1536, 1536, 1)], "no clip moved");
+    assert_eq!(a.state.session.song_pos, 384, "it plays from there");
+    // A click: the place, nothing lit.
+    let p = spot(&a, 768, 0, 50.0);
+    drag(&mut a, &mut c, p, p);
+    assert_eq!((a.state.lune.range, a.state.session.song_pos), (None, 768));
+    // Its name: the clip, and the light goes with it.
+    let (from, to) = (spot(&a, 700, 0, 6.0), spot(&a, 700 + 1536, 0, 6.0));
+    drag(&mut a, &mut c, from, to);
+    assert_eq!(layout(&a), [(1536, 1536, 0), (1536, 1536, 1)]);
+    assert_eq!(a.state.lune.range, Some((1536, 3072)));
+    // Alt: a copy, still on the grid.
+    a.alt = true;
+    let (from, to) = (spot(&a, 1700, 0, 6.0), spot(&a, 1700 - 1536, 0, 6.0));
+    drag(&mut a, &mut c, from, to);
+    a.alt = false;
+    assert_eq!(layout(&a), [(0, 1536, 0), (1536, 1536, 0), (1536, 1536, 1)]);
+    // Its edge: a trim.
+    let (from, to) = (spot(&a, 3070, 1, 50.0), spot(&a, 2304, 1, 50.0));
+    drag(&mut a, &mut c, from, to);
+    assert_eq!(layout(&a), [(0, 1536, 0), (1536, 768, 1), (1536, 1536, 0)]);
+    end(&dir);
+}
+
+#[test]
+fn an_edit_takes_what_is_lit() {
+    let (mut a, _c, dir) = app("edits", 1600, 900);
+    let light = |a: &mut App, r: (u32, u32), t: (u16, u16)| {
+        a.state.playlist.sel.clear();
+        (a.state.playlist.track, a.state.lune.tracks, a.state.lune.range) = (t.0, t, Some(r));
+    };
+    let start = layout(&a);
+    light(&mut a, (384, 768), (0, 0));
+    press(&mut a, "Ctrl+c");
+    assert_eq!(layout(&a), start, "a copy cuts nothing");
+    press(&mut a, "x");
+    assert_eq!(layout(&a), [(0, 384, 0), (768, 768, 0), (1536, 1536, 1)]);
+    // One step back.
+    press(&mut a, "Ctrl+z");
+    assert_eq!(layout(&a), start);
+    light(&mut a, (384, 768), (0, 0));
+    press(&mut a, "Shift+Del");
+    assert_eq!(layout(&a), [(0, 384, 0), (384, 768, 0), (1536, 1536, 1)], "what follows on the track closes the gap");
+    // The pieces are not one clip: 384 ticks are missing between them.
+    light(&mut a, (0, 1152), (0, 0));
+    press(&mut a, "Ctrl+h");
+    assert_eq!(layout(&a).len(), 3);
+    press(&mut a, "Ctrl+z");
+    assert_eq!(layout(&a), start);
+    // Split and heal.
+    light(&mut a, (384, 768), (0, 1));
+    press(&mut a, "b");
+    assert_eq!(layout(&a), [(0, 384, 0), (384, 384, 0), (768, 768, 0), (1536, 1536, 1)]);
+    press(&mut a, "Ctrl+h");
+    assert_eq!(layout(&a), start);
+    // Duplicate after itself, over what is there.
+    light(&mut a, (0, 384), (0, 0));
+    press(&mut a, "Ctrl+d");
+    assert_eq!(layout(&a), [(0, 384, 0), (384, 384, 0), (768, 768, 0), (1536, 1536, 1)]);
+    assert_eq!(a.state.lune.range, Some((384, 768)), "the copy is lit");
+    // Trims.
+    light(&mut a, (1920, 2304), (1, 1));
+    press(&mut a, "Ctrl+t");
+    assert!(layout(&a).contains(&(1920, 384, 1)));
+    // Nudges: 1/4 at first.
+    press(&mut a, ".");
+    assert!(layout(&a).contains(&(1920 + 96 * 4 / 4, 384, 1)), "{:?}", layout(&a));
+    press(&mut a, "Esc");
+    assert_eq!(a.state.lune.range, None);
+    press(&mut a, "x");
+    assert!(layout(&a).iter().any(|c| c.2 == 1), "nothing lit: nothing goes");
+    end(&dir);
+}
+
+#[test]
+fn each_interface_has_its_own_keys() {
+    let (mut a, mut c, dir) = app("keys", 1600, 900);
+    let typing = |a: &App| a.typing_on();
+    assert!(!typing(&a) && a.state.playlist.tool == crate::playlist::PlTool::Select, "Lune's letters are commands");
+    // K is the metronome, B splits; Studio's Ctrl+M mutes in Lune.
+    let click = crate::metronome::on();
+    press(&mut a, "k");
+    assert_ne!(crate::metronome::on(), click);
+    press(&mut a, "k");
+    a.state.lune.range = Some((0, 1536));
+    press(&mut a, "Ctrl+m");
+    assert!(crate::metronome::on() == click && crate::playlist::clips(&a.state.session)[0].muted);
+    // The console, and back.
+    press(&mut a, "Ctrl+=");
+    still(&mut a, &mut c);
+    assert_eq!(a.state.docked(), Some(Win::Mixer));
+    press(&mut a, "Ctrl+F1");
+    assert_eq!(a.state.docked(), Some(Win::Playlist));
+    // The menus write them.
+    let key = |a: &App, label: &str| {
+        let it = crate::views::menus::MENUS.iter().flat_map(|m| m.cols).flat_map(|(_, i)| i.iter()).find(|i| i.label == label).unwrap();
+        crate::views::menus::shortcut_now(&a.state, it)
+    };
+    assert_eq!((key(&a, "Mixer"), key(&a, "Save new version")), ("Ctrl+F2", "Ctrl+Shift+S"));
+    // The list of them all, whole on the screen.
+    crate::lune_keys::show(&mut a);
+    still(&mut a, &mut c);
+    let popup = a.state.playlist.popup.clone().unwrap();
+    assert!(popup.items.iter().any(|i| i.label == "Heal" && i.key == "Ctrl+H"));
+    a.state.playlist.popup = None;
+    // Studio keeps FL's, with its typing keyboard and its tool.
+    a.set_interface(STUDIO);
+    assert!(typing(&a) && a.state.playlist.tool == crate::playlist::PlTool::Draw);
+    assert_eq!((key(&a, "Mixer"), key(&a, "Save new version")), ("F9", "Ctrl+N"));
+    press(&mut a, "Ctrl+m");
+    assert_ne!(crate::metronome::on(), click);
+    press(&mut a, "Ctrl+m");
+    a.set_interface(LUNE);
+    assert!(!typing(&a));
     end(&dir);
 }

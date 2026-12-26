@@ -39,7 +39,7 @@ impl crate::app::App {
     /// once the scan is over and kept in the project; one that does not start is reported and kept too. An instance
     /// that does not give the file's state back byte for byte keeps the file's bytes on a save (`Hosted::keep_file_state`).
     pub fn host_native(&mut self) {
-        let scanning = self.sweep.is_some();
+        let scanning = self.scanning();
         self.host(|s| host_native(s, scanning));
     }
 
@@ -601,6 +601,57 @@ mod tests {
         a.state.session.plugins.available = vec![native_stand_in("Harmor", os_host::Kind::Instrument, true)];
         a.host_native();
         assert!(a.state.session.hosted_rows.contains(&row));
+    }
+
+    /// Every plugin of a shell is shown by its own name, not the shell file's, which is what FL Studio keeps; one that is
+    /// not on this computer by the start of its name, which its class id holds.
+    #[test]
+    fn a_shells_plugins_show_their_own_names() {
+        let cla = |id: &str| PluginRef { format: "vst3".into(), id: id.into(), name: "WaveShell1-VST3 17.1_x64".into(), ..Default::default() };
+        let title = |r: &PluginRef| slot_title(&SlotPlugin { id: os_model::Id::NONE, name: WRAPPER.into(), state: wrapper::encode(None, r) });
+        let (here, gone) = (cla("5653543736434D636C612D3736206D6F"), cla("5653543736434E636C612D3736206D70"));
+        let found = Descriptor { format: Format::Vst3, id: here.id.to_lowercase(), name: "CLA-76 Mono".into(), ..native_stand_in("x", os_host::Kind::Effect, true).desc };
+        crate::project_plugins::learn_names([&found].into_iter());
+        assert_eq!(title(&here), "CLA-76 Mono");
+        assert_eq!(title(&PluginRef { id: wrapper::other_order(&here.id).unwrap(), ..here.clone() }), "CLA-76 Mono", "an id in the other order");
+        assert_eq!(title(&gone), "cla-76 mp (WaveShell1-VST3 17.1_x64)");
+        assert_eq!(title(&PluginRef { name: "Pro-Q 4".into(), ..cla("00112233445566778899AABBCCDDEEFF") }), "Pro-Q 4");
+    }
+
+    /// A project opened while the first scan runs: its plugins are not given up on, and the box of missing files waits.
+    /// Once a scan has found one, the project's plugins are started again; a scan that finds none only tells what is
+    /// missing.
+    #[test]
+    fn a_project_opened_during_the_scan_gets_its_plugins_after_it() {
+        use crate::plugin_db::{Cache, FileScan, Mode, Record, Status};
+        let mut a = App::new(None);
+        a.state.session.project = crate::locked::Locked::new(crate::projects::test_project());
+        let r = PluginRef { format: "clap".into(), name: "kHs Gain".into(), path: "C:/Plugins/kHs Gain.clap".into(), ..Default::default() };
+        a.state.session.project.get_mut().mixer[3].slots[0] = Some(SlotPlugin { id: os_model::Id::NONE, name: WRAPPER.into(), state: wrapper::encode(None, &r) });
+        a.state.session.missing.pending = true;
+        a.sweep = Some(crate::plugin_scan::Sweep::idle());
+        a.state.session.plugins.scanning = true;
+        a.sync_wrapped();
+        assert!(a.state.message.as_deref().is_some_and(|m| m.starts_with("Plugins not found yet")), "{:?}", a.state.message);
+        crate::missing_ui::loaded(&mut a);
+        assert!(a.state.session.missing.pending, "the box waits for the scan");
+        let mut ends_with = |a: &mut App, cache: Cache| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(crate::plugin_scan::Msg::Done(cache)).unwrap();
+            a.sweep = Some(crate::plugin_scan::Sweep { rx, mode: Mode::Changed });
+            a.scan_tick();
+        };
+        let plugin = Record { id: "test.khs.gain".into(), name: r.name.clone(), vendor: String::new(), version: String::new(), features: vec![], kind: "effect".into() };
+        let file = FileScan { path: r.path.clone(), format: r.format.clone(), size: 0, modified: 0, status: Status::Ok, error: String::new(), plugins: vec![plugin], retried: String::new() };
+        let found = Cache { version: 1, files: vec![file] };
+        ends_with(&mut a, found.clone());
+        assert!(a.state.session.loading.take().is_some() && a.state.session.plugins.wrap_failed.is_empty(), "started again");
+        assert!(a.state.session.missing.pending, "told when that is done");
+        // Its file does not load here: another scan has nothing new for the project.
+        a.sync_wrapped();
+        assert_eq!(a.state.session.plugins.wrap_failed.len(), 1);
+        ends_with(&mut a, found);
+        assert!(a.state.session.loading.is_none() && !a.state.session.missing.pending, "only the box");
     }
 
     /// A wrapped plugin found only as its copy in another format starts from its defaults (the saved state is the other

@@ -41,20 +41,26 @@ impl App {
         found
     }
 
-    /// Starts a scan, or queues it after the running one (one at a time).
+    /// Plugins are being looked for: one that is not listed may still come. Second tries of files that failed
+    /// (`Mode::Failed`) do not count: nothing waits for those.
+    pub fn scanning(&self) -> bool {
+        self.sweep.as_ref().is_some_and(|s| s.mode != Mode::Failed)
+    }
+
+    /// Starts a scan, or queues it after the running one (one at a time). Second tries make way for any other scan.
     pub fn start_scan(&mut self, mode: Mode) {
-        if self.sweep.is_some() {
+        if self.scanning() || (self.sweep.is_some() && mode == Mode::Failed) {
             let q = &mut self.scan_queued;
             *q = Some(if *q == Some(Mode::All) { Mode::All } else { mode });
             return;
         }
         let db = &mut self.state.plugdb;
         let first = db.cache.files.is_empty();
-        db.progress = Some(db::Progress { first, ..db::Progress::default() });
+        db.progress = (mode != Mode::Failed).then(|| db::Progress { first, ..db::Progress::default() });
         if first {
             self.state.message = Some("Looking for plugins...".into());
         }
-        self.sweep = Some(start(&self.state.plugdb.prefs, self.state.plugdb.cache.clone(), mode));
+        self.sweep = Some(start(&self.state.plugdb.prefs, self.state.plugdb.cache.clone(), mode, crate::fl_import::plugin_database()));
         self.invalidate();
     }
 
@@ -80,23 +86,40 @@ impl App {
             }
             return;
         };
+        let mode = sw.mode;
         self.sweep = None;
-        self.apply_scan(cache);
+        self.apply_scan(cache, mode);
         if let Some(mode) = self.scan_queued.take() {
             self.start_scan(mode);
         }
     }
 
-    /// A scan ended: its results are kept, the lists updated in place, the hint bar says what changed.
-    fn apply_scan(&mut self, cache: Cache) {
+    /// A scan ended: its results are kept, the lists updated in place, the hint bar says what changed. The files that
+    /// failed get their second try next. A project opened meanwhile starts the plugins the scan found, then tells what is
+    /// still missing.
+    fn apply_scan(&mut self, cache: Cache, mode: Mode) {
         let report = db::compare(&self.state.plugdb.cache, &cache);
         cache.save();
+        if self.scan_queued.is_none() && cache.files.iter().any(db::FileScan::second_try) {
+            self.scan_queued = Some(Mode::Failed);
+        }
+        let before = crate::project_plugins::now_listed(&self.state.session);
         self.state.session.plugins.merge(&cache);
+        let again = crate::project_plugins::now_listed(&self.state.session) > before;
         let db = &mut self.state.plugdb;
         db.cache = cache;
         db.progress = None;
         db.rebuild(&self.state.session.plugins);
-        self.state.message = Some(report.message());
+        if mode != Mode::Failed || report.added > 0 {
+            self.state.message = Some(report.message());
+        }
+        if again {
+            self.state.session.plugins.wrap_failed.clear();
+            self.state.session.plugins.not_found.clear();
+            crate::project_io::start_loading(&mut self.state.session);
+        } else if self.state.session.loading.is_none() {
+            crate::missing_ui::loaded(self);
+        }
         self.invalidate();
     }
 

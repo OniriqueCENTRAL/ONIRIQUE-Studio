@@ -473,6 +473,8 @@ impl Shell {
                 app::Cursor::NsResize => CursorIcon::NsResize,
                 app::Cursor::NwseResize => CursorIcon::NwseResize,
                 app::Cursor::NeswResize => CursorIcon::NeswResize,
+                app::Cursor::Text => CursorIcon::Text,
+                app::Cursor::Grab => CursorIcon::Grab,
             });
         }
     }
@@ -1076,6 +1078,14 @@ impl ApplicationHandler for Shell {
                         event
                     };
                     self.app.repeat = event.repeat;
+                    #[cfg(any(windows, target_os = "macos"))]
+                    {
+                        use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+                        self.app.base = match event.key_without_modifiers() {
+                            winit::keyboard::Key::Character(c) => c.chars().next(),
+                            _ => None,
+                        };
+                    }
                     self.app.code = match event.physical_key {
                         winit::keyboard::PhysicalKey::Code(code) => Some(crate::winit_keys::code(code)),
                         _ => None,
@@ -1085,7 +1095,7 @@ impl ApplicationHandler for Shell {
                     let (key, c, alt) = (&crate::winit_keys::key(&event.logical_key), ctrl(self.mods), self.mods.alt_key());
                     self.app.key_on(self.key_on, key, c, alt);
                     self.app.repeat = false;
-                    self.app.code = None;
+                    (self.app.code, self.app.base) = (None, None);
                     window.request_redraw();
                 }
             }

@@ -83,6 +83,11 @@ fn folder(text: &str) -> Option<(PathBuf, String)> {
     (!path.is_empty()).then(|| (PathBuf::from(path), name.trim().trim_matches('"').to_string()))
 }
 
+/// FL Studio's plugin database: what its own search for plugins found (`plugin_db::add_known_to_fl`).
+pub fn plugin_database() -> Option<PathBuf> {
+    value(r"Shared\Paths", "Shared data").map(|d| PathBuf::from(d).join(r"FL Studio\Presets\Plugin database\Installed")).filter(|d| d.is_dir())
+}
+
 /// Reads what FL Studio holds; `None` when it was never used here.
 pub fn look() -> Option<Found> {
     let version = (20..60).rev().map(|n| format!("FL Studio {n}")).find(|v| value(&format!(r"{v}\MRU"), "0").is_some() || value(&format!(r"{v}\Search paths"), "0").is_some())?;
@@ -155,7 +160,7 @@ impl App {
         say(new, "mixer preset");
 
         let mut new = 0;
-        if let Some(dir) = crate::theme_library::user_dir().filter(|d| std::fs::create_dir_all(d).is_ok()) {
+        if let Some(dir) = crate::theme_library::user_dir(false).filter(|d| std::fs::create_dir_all(d).is_ok()) {
             for p in &f.themes {
                 // The theme in use, as FL keeps it.
                 let name = if stem(p) == "__current" { "FL Studio".to_string() } else { stem(p) };

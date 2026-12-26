@@ -689,7 +689,8 @@ pub fn is_favorite(s: &State, row: &Row) -> bool {
 
 /// Height of the list viewport for a browser of height `h` (from `WORK_Y`).
 pub fn list_h(s: &State) -> f32 {
-    (s.screen.1 - list_top(s) - FOOTER_H - info_h(&rows(s), s)).max(0.0)
+    let foot = if s.lune.on { super::lune::margins(s).2 + LUNE_PAD } else { FOOTER_H };
+    (s.screen.1 - list_top(s) - foot - info_h(&rows(s), s)).max(0.0)
 }
 
 /// The selected disk entry, shown in the info panel (spec §6), unless it is a sample (its waveform panel, §7b).
@@ -892,12 +893,20 @@ fn paint_info(ui: &mut Ui, s: &State, path: &Path, r: Rect) {
 
 /// Top of the rows: below the search box when "Search box on top" is on (spec §4).
 pub fn list_top(s: &State) -> f32 {
+    if s.lune.on {
+        return super::work_y(s) + LUNE_PAD + LUNE_TAB_H + 5.0 + LUNE_SEARCH_H + 6.0;
+    }
     let lift = super::work_y(s) - super::WORK_Y;
     lift + if opt(s, OPT_TOP) { LIST_Y + SEARCH_ROW } else { LIST_Y }
 }
 
 /// Height of the search row above the list ("Search box on top").
 const SEARCH_ROW: f32 = 27.0;
+
+/// The interface Lune's browser (`paint_lune`): its margin, its tabs' and its search box's height.
+const LUNE_PAD: f32 = 6.0;
+const LUNE_TAB_H: f32 = 26.0;
+const LUNE_SEARCH_H: f32 = 24.0;
 
 /// Largest useful scroll offset.
 pub fn max_scroll(s: &State) -> f32 {
@@ -932,7 +941,142 @@ pub fn marquee_offset(t: f32, over: f32) -> f32 {
     ((out - back) * MARQUEE_SPEED).round()
 }
 
+/// What an empty list says instead of its rows.
+fn empty_lines(s: &State) -> &'static [&'static str] {
+    if s.browser_search.is_empty() {
+        &["No favorites yet: right-click a", "file or a plugin, tick Favorite"]
+    } else if opt(s, OPT_INDEX) && s.browser_index.building() {
+        &["No matches yet (indexing folders)"]
+    } else {
+        &["No matches"]
+    }
+}
+
+/// The browser as the interface Lune draws it: its tabs by name, the search under them, one panel with the tree. What
+/// the tabs, rows and menus do is the same as in Studio's.
+fn paint_lune(ui: &mut Ui, s: &State, r: Rect) {
+    use super::lune::{bold, center, mid, EDGE, GLYPH, LABEL, METAL, PANEL, WHITE, YELLOW};
+    let t = ui.t;
+    ui.hit(r, Action::Swallow, "");
+    ui.c.fill_rect(r, t.tone(METAL));
+    let (x, w) = (r.x + LUNE_PAD, r.w - 2.0 * LUNE_PAD - 1.0);
+    let y = r.y + LUNE_PAD;
+    let tab_w = w / 4.0;
+    for (i, (name, hint)) in [("FILES", "Every sound, preset and project"), ("PROJECT", "Current project"), ("PLUG-INS", "Plugin library"), ("FAVORITES", "Favorites")].into_iter().enumerate() {
+        let b = Rect::new((x + tab_w * i as f32).round(), y, tab_w.round() - 1.0, LUNE_TAB_H);
+        let hov = ui.hit(b, Action::BrowserTab(i), hint);
+        let on = i == s.browser_tab;
+        if on {
+            ui.c.fill_rect(Rect::new(b.x, b.y, b.w, 2.0), WHITE);
+        } else {
+            ui.c.fill_rect(b, t.tone(PANEL));
+        }
+        let f = ui.c.fit_font(bold(12), name, b.w - 6.0);
+        center(ui, f, b, if on { WHITE } else if hov { GLYPH } else { LABEL }, name);
+    }
+
+    let field = Rect::new(x, y + LUNE_TAB_H + 5.0, w - 24.0, LUNE_SEARCH_H);
+    ui.c.fill_rrect(field, 2.0, t.tone(EDGE));
+    search_box(ui, s, Rect::new(field.x + 1.0, field.y + 1.0, field.w - 2.0, field.h - 2.0));
+    let g = Rect::new(field.right() - 21.0, field.y + 3.0, 18.0, 18.0);
+    let (icon, act, hint) = match s.browser_search.is_empty() {
+        true => (Icon::Search, Action::BrowserSearch, "Search the browser (Enter = find next, Esc = clear)"),
+        false => (Icon::Close, Action::BrowserClear, "Clear the search"),
+    };
+    let hov = ui.hit(g, act, hint);
+    icons::draw(ui.c, icon, g.inset(1.5), if hov { WHITE } else { LABEL });
+    let m = Rect::new(field.right() + 4.0, field.y, 20.0, field.h);
+    let at = menu_at(s);
+    let open = s.playlist.popup.as_ref().is_some_and(|p| p.x == at.0 && p.y == at.1);
+    let hov = ui.hit(m, Action::BrowserMenu, "Browser options");
+    for k in [-1.0, 0.0, 1.0] {
+        ui.c.fill_rrect(Rect::new(m.cx() - 2.0, m.cy() - 2.0 + 7.0 * k, 4.0, 4.0), 1.0, if hov || open { YELLOW } else { WHITE });
+    }
+
+    let rows = rows(s);
+    let (info, wave, ih) = (info_path(&rows, s), wave_of(&rows, s), info_h(&rows, s));
+    let top = list_top(s);
+    let list = Rect::new(x, top, w, list_h(s));
+    ui.c.fill_rrect(list.outset(1.0), 3.0, t.tone(EDGE));
+    ui.c.fill_rrect(list, 2.0, t.browser_list);
+    ui.hit(list, Action::BrowserList, "");
+    ui.c.push_clip(list);
+    let scroll = s.browser_scroll.min((rows.len() as f32 * ROW_H - list.h).max(0.0)).max(0.0);
+    const STEP: f32 = 15.0;
+    for (i, row) in rows.iter().enumerate() {
+        let y = top + ROW_H * i as f32 - scroll;
+        if y + ROW_H < list.y || y > list.bottom() {
+            continue;
+        }
+        let rect = Rect::new(list.x, y, list.w, ROW_H);
+        let hint = match row.item {
+            Item::Param(key, index) if ui.hovering(rect) => crate::params_ui::row_hint(s, key, index),
+            _ => row.label.clone(),
+        };
+        let hov = ui.hit(rect, Action::BrowserRow(i), hint);
+        let picked = s.browser_sel.as_deref() == Some(row.key.as_str()) || crate::browser_pick::selected(s, &row.key);
+        if picked || hov {
+            ui.c.fill_rect(rect, if picked { t.browser_row_hi } else { t.browser_row_hi.mix(t.browser_list, 0.5) });
+        }
+        // The tree: a line down from each folder the row is in, and a branch from the nearest to it.
+        let line = t.tone(os_theme::Color::rgb(0x565d61));
+        let at = |depth: u8| list.x + 12.0 + STEP * f32::from(depth);
+        for d in 0..row.depth {
+            ui.c.fill_rect(Rect::new(at(d).round(), y, 1.0, ROW_H), line);
+        }
+        let (tx, cy) = (at(row.depth), y + ROW_H / 2.0);
+        if row.depth > 0 {
+            let from = at(row.depth - 1).round();
+            ui.c.fill_rect(Rect::new(from, cy.round(), tx - 4.0 - from, 1.0), line);
+        }
+        let folder = row.open.is_some();
+        let ink = match row.item {
+            Item::History(e) if s.session.history.undone(e) => LABEL,
+            _ if folder && !row.bright => GLYPH,
+            _ => WHITE,
+        };
+        let mut lx = tx + if row.depth > 0 { 1.0 } else { -5.0 };
+        if let Some(open) = row.open {
+            let c = lx + 4.0;
+            let v = if open { [(c - 4.0, cy - 2.0), (c, cy + 2.0), (c + 4.0, cy - 2.0)] } else { [(c - 2.0, cy - 4.0), (c + 2.0, cy), (c - 2.0, cy + 4.0)] };
+            for p in v.windows(2) {
+                ui.c.line(p[0].0, p[0].1, p[1].0, p[1].1, 1.6, ink);
+            }
+            lx += 13.0;
+        } else if row.cat == FILE {
+            icons::draw(ui.c, row.icon, Rect::new(lx, cy - 7.0, 14.0, 14.0), GLYPH);
+            lx += 18.0;
+        }
+        let fav = is_favorite(s, row);
+        if fav {
+            icons::draw(ui.c, Icon::Star, Rect::new(list.right() - 19.0, cy - 6.5, 13.0, 13.0), YELLOW);
+        }
+        let room = list.right() - lx - if fav { 22.0 } else { 6.0 };
+        let f = bold(13);
+        let label = if row.path.is_some() { middle_cut(ui, f, &row.label, room) } else { row.label.clone() };
+        mid(ui, f, lx, cy, room, ink, &label);
+    }
+    if rows.is_empty() && (s.browser_tab == FAV_TAB || !s.browser_search.is_empty()) {
+        for (k, line) in empty_lines(s).iter().enumerate() {
+            ui.c.text(os_ui::Font::new(13), list.x + 12.0, top + 10.0 + 18.0 * k as f32, LABEL, line);
+        }
+    }
+    ui.c.pop_clip();
+    *s.browser_marquee.borrow_mut() = None;
+    s.browser_wave_rect.set(None);
+    if let Some(sample) = &wave {
+        paint_wave(ui, s, sample, Rect::new(x, list.bottom() + 1.0, w, ih - 1.0), list);
+    } else if let Some(p) = &info {
+        paint_info(ui, s, p, Rect::new(x, list.bottom() + 6.0, w, ih - 6.0));
+    }
+    ui.c.fill_rect(Rect::new(r.right() - 1.0, r.y, 1.0, r.h), t.tone(EDGE));
+    ui.hit(Rect::new(r.right() - LUNE_PAD, r.y, LUNE_PAD, r.h), Action::BrowserSplitter, "Browser: drag to resize, double-click for the default width");
+}
+
 pub fn paint(ui: &mut Ui, s: &State, r: Rect) {
+    if s.lune.on {
+        return paint_lune(ui, s, r);
+    }
     let t = ui.t;
     // Measured with the browser top at `WORK_Y`; it moves up with a hidden toolbar (spec: ui/toolbar-menu.md §5).
     let dy = r.y - super::WORK_Y;
@@ -1075,16 +1219,8 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect) {
         ui.c.text_clip(f, x + 25.0, ty, w, c, &label);
     }
     *s.browser_marquee.borrow_mut() = marquee;
-    let indexing = opt(s, OPT_INDEX) && s.browser_index.building();
-    let empty: &[&str] = if s.browser_search.is_empty() {
-        &["No favorites yet: right-click a", "file or a plugin, tick Favorite"]
-    } else if indexing {
-        &["No matches yet (indexing folders)"]
-    } else {
-        &["No matches"]
-    };
     if rows.is_empty() && (s.browser_tab == FAV_TAB || !s.browser_search.is_empty()) {
-        for (k, line) in empty.iter().enumerate() {
+        for (k, line) in empty_lines(s).iter().enumerate() {
             ui.c.text(os_ui::Font::new(14).italic(), 22.0, top + 6.0 + 18.0 * k as f32, t.text_faint, line);
         }
     }
@@ -1149,6 +1285,9 @@ fn middle_cut(ui: &mut Ui, f: os_ui::Font, text: &str, w: f32) -> String {
 
 /// Where the options menu opens (just below the title bar's ▸, spec §4).
 pub fn menu_at(s: &State) -> (f32, f32) {
+    if s.lune.on {
+        return (super::browser_w(s) - LUNE_PAD - 20.0, list_top(s) - 4.0);
+    }
     (1.0, 105.0 + super::work_y(s) - super::WORK_Y)
 }
 

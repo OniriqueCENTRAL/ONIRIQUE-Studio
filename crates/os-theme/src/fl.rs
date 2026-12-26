@@ -108,7 +108,7 @@ pub struct FlTheme {
     pub colors: Option<crate::Design>,
     /// An ONIRIQUE theme (`OniriqueColors=1`, ignored by FL): laid over the brand colours on either skin.
     pub onirique: bool,
-    /// Corners nearly square on either skin (`OniriqueSquare`; the theme Lune).
+    /// A theme of the interface Lune (`OniriqueSquare`), which takes no other: its steel, corners nearly square.
     pub square: bool,
 }
 

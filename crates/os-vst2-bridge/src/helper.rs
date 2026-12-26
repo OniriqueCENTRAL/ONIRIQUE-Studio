@@ -148,7 +148,9 @@ fn entry(path: &str) -> Result<Main, String> {
         return Ok(crate::testplug::main);
     }
     unsafe {
-        let lib = libloading::Library::new(path).map_err(|e| format!("{path}: {e}"))?;
+        // The libraries the plugin needs are next to it (`os_host::load_module`).
+        use libloading::os::windows::{Library, LOAD_WITH_ALTERED_SEARCH_PATH};
+        let lib = libloading::Library::from(Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH).map_err(|e| format!("{path}: {e}"))?);
         let main = ["VSTPluginMain\0", "main\0"]
             .iter()
             .find_map(|n| lib.get::<Main>(n.as_bytes()).ok().map(|s| *s))

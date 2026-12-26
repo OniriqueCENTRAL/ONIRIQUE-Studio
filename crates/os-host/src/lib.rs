@@ -414,6 +414,9 @@ pub fn wake() {
 /// On Linux and macOS the module stays mapped after it is closed (`RTLD_NODELETE`), as other hosts there do: plugins
 /// leave threads and thread-local destructors behind, and once the code is unmapped those crash the host when they run.
 ///
+/// On Windows the libraries a plugin needs are looked for in its own folder first (they are installed next to it), then
+/// where Windows looks for any program's.
+///
 /// # Safety
 /// Loading runs the module's initialisers (see `libloading::Library::new`).
 pub unsafe fn load_module(path: &Path) -> Result<libloading::Library, String> {
@@ -424,9 +427,17 @@ pub unsafe fn load_module(path: &Path) -> Result<libloading::Library, String> {
         const RTLD_NODELETE: std::ffi::c_int = if cfg!(target_os = "macos") { 0x80 } else { 0x1000 };
         unsafe { Library::open(Some(path), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE) }.map(libloading::Library::from)
     };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    let lib = {
+        use libloading::os::windows::{Library, LOAD_WITH_ALTERED_SEARCH_PATH};
+        // The flag is for full paths written with backslashes only.
+        let full: std::path::PathBuf = path.components().collect();
+        unsafe { Library::load_with_flags(&full, if full.is_absolute() { LOAD_WITH_ALTERED_SEARCH_PATH } else { 0 }) }.map(libloading::Library::from)
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let lib = unsafe { libloading::Library::new(path) };
-    lib.map_err(|e| format!("{}: {e}", path.display()))
+    // The system's own reason, where there is one: "LoadLibraryExW failed" alone tells nothing.
+    lib.map_err(|e| format!("{}: {}", path.display(), std::error::Error::source(&e).map_or_else(|| e.to_string(), |s| s.to_string())))
 }
 
 /// `OS_DEBUG` is set: backends log activation and levels to stderr.

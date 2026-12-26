@@ -56,9 +56,10 @@ pub fn missing_samples(s: &State) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// The project has loaded: the box lists its missing samples and plugins, once per opened project (none: no box).
+/// The project has loaded: the box lists its missing samples and plugins, once per opened project (none: no box). While
+/// plugins are being looked for, it waits for the end of the scan.
 pub fn loaded(app: &mut App) {
-    if !std::mem::take(&mut app.state.session.missing.pending) {
+    if app.scanning() || !std::mem::take(&mut app.state.session.missing.pending) {
         return;
     }
     let samples: Vec<String> = missing_samples(&app.state).iter().map(|(_, p)| file_name(p).to_string()).collect();

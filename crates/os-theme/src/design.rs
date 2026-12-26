@@ -385,7 +385,8 @@ fn overrides(d: Design) -> Vec<(&'static str, Color)> {
 /// Citrus through `fl::palette` and is laid over Lemon's colours by a `Retint`. The theme's workspace picture goes with
 /// it on either skin, also where it keeps the skin's own colours (spec: ui/flstheme.md §3).
 /// The interface Lune's surfaces: blue-grey steel, near-black wells, and menus of light steel with dark text.
-fn lune(p: &mut Palette) {
+fn lune(p: &mut Palette, tone: crate::tone::Tone) {
+    p.lune = Some(tone);
     for (name, hex) in [
         ("toolbar", 0x2b3439),
         ("toolbar_line", 0x1b2125),
@@ -464,7 +465,7 @@ fn lune(p: &mut Palette) {
         ("velocity", 0x62b0ff),
     ] {
         if let Some(c) = p.get_mut(name) {
-            *c = Color::rgb(hex);
+            *c = tone.apply(Color::rgb(hex));
         }
     }
 }
@@ -472,9 +473,9 @@ fn lune(p: &mut Palette) {
 pub fn palette(design: Design, theme: Option<&FlTheme>) -> Palette {
     let mut p = skin_palette(design, theme);
     p.wallpaper = theme.and_then(fl::wallpaper);
-    if theme.is_some_and(|t| t.square) {
+    if let Some(t) = theme.filter(|t| t.square) {
         p.style = Style { radius: 3.0, radius_small: 2.0, radius_panel: 4.0, ..p.style };
-        lune(&mut p);
+        lune(&mut p, crate::tone::Tone::of(&t.surface));
     }
     p
 }

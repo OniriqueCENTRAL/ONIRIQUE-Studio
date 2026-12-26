@@ -11,7 +11,7 @@ use crate::playlist::{self as pl, Cmd, PItem, Popup};
 use crate::meters;
 use crate::settings_file as settings;
 use os_model::{ChannelKind, ClipSource};
-use os_theme::Design;
+use std::path::PathBuf;
 
 /// The Theme page's three interfaces, in the buttons' order.
 pub const STUDIO: &str = "Studio";
@@ -20,6 +20,7 @@ pub const TOOLS: &str = "Outils";
 
 const KEY: &str = "interface";
 const VIEW: &str = "lune_view";
+const BROWSER: &str = "lune_browser";
 
 /// The track height each interface opens with.
 pub const ROW_H: f32 = 112.0;
@@ -94,6 +95,22 @@ pub struct Lune {
     pub mute: bool,
     /// The loop the ⟳ key brings back.
     pub last_loop: Option<(u32, u32)>,
+    /// The timeline's selection (`crate::lune_edit`): a stretch of time (none: the song position), and the tracks
+    /// selected with the current one, first to last.
+    pub range: Option<(u32, u32)>,
+    pub tracks: (u16, u16),
+    /// What was cut or copied, and the stretch it lay on.
+    pub copied: Option<(crate::lune_edit::Span, Vec<os_model::Clip>)>,
+    /// The last press on the timeline, to tell a double click.
+    pub pressed: Option<(std::time::Instant, f32, f32)>,
+    /// Alt+drag of a clip's name moves a copy: Alt does not take it off the grid too.
+    pub copying: bool,
+    /// The view before the zoom on the selection: bar width, scroll.
+    pub zoomed: Option<(f32, f32, f32)>,
+    /// The nudge's step, a place in `lune_edit::NUDGES`.
+    pub nudge: usize,
+    /// How much taller than they are the waveforms are drawn.
+    pub waves: f32,
     /// What the playlist tracks in view play through, worked out by each paint of the arranger.
     pub heard: std::cell::RefCell<Vec<(u16, Heard)>>,
 }
@@ -113,6 +130,14 @@ impl Default for Lune {
             dim: false,
             mute: false,
             last_loop: None,
+            range: None,
+            tracks: (0, 0),
+            copied: None,
+            pressed: None,
+            copying: false,
+            zoomed: None,
+            nudge: 2,
+            waves: 1.0,
             heard: Default::default(),
         }
     }
@@ -121,6 +146,146 @@ impl Default for Lune {
 /// Whether the next start opens in Lune.
 pub fn kept() -> bool {
     settings::get(KEY).as_deref() == Some(LUNE)
+}
+
+// Each interface has its own themes, kept in its own file and folder: one's never colours the other.
+
+/// Whether the `.flstheme` `text` is a theme of Lune's.
+pub fn is_lune(text: &str) -> bool {
+    os_theme::FlTheme::parse(text).square
+}
+
+/// The file with the theme in use in Lune (`on`) or in Studio.
+pub fn theme_file(on: bool) -> Option<PathBuf> {
+    Some(crate::user_dir::theme_dir()?.join(if on { "lune.flstheme" } else { "current.flstheme" }))
+}
+
+/// The theme Lune starts with.
+pub fn default_theme() -> String {
+    os_theme::presets::PRESETS.iter().find(|p| p.0 == LUNE).expect("Lune's theme").1.to_string()
+}
+
+/// The theme kept for Lune.
+pub fn theme() -> String {
+    let kept = theme_file(true).and_then(|f| std::fs::read_to_string(f).ok());
+    kept.filter(|t| is_lune(t)).unwrap_or_else(default_theme)
+}
+
+/// Version 0.2.0 kept one theme for both interfaces, and the look of the one left aside in `interface-<name>.txt` (the
+/// skin on its first line, then the theme): each gets its own back, once.
+pub fn split_themes() {
+    let Some(d) = crate::user_dir::theme_dir() else { return };
+    let aside = |name: &str| d.join(format!("interface-{name}.txt"));
+    let read = |f: PathBuf| std::fs::read_to_string(f).ok().and_then(|t| t.split_once('\n').map(|(d, t)| (d.trim().to_string(), t.to_string())));
+    let (studio, lune) = (read(aside("studio")), read(aside("lune")));
+    if studio.is_none() && lune.is_none() {
+        return;
+    }
+    let current = d.join("current.flstheme");
+    let now = std::fs::read_to_string(&current).ok();
+    if let Some(t) = [now, lune.map(|l| l.1)].into_iter().flatten().find(|t| is_lune(t)) {
+        let _ = std::fs::write(d.join("lune.flstheme"), t);
+    }
+    if let Some((skin, text)) = studio.filter(|_| kept()) {
+        let _ = std::fs::write(d.join("design.txt"), skin);
+        let _ = if text.trim().is_empty() { std::fs::remove_file(&current) } else { std::fs::write(&current, text) };
+    }
+    if let (Some(from), Some(to)) = (crate::theme_library::user_dir(false), crate::theme_library::user_dir(true)) {
+        for (name, _) in crate::theme_library::user_themes(false).iter().filter(|(_, t)| is_lune(t)) {
+            let _ = std::fs::create_dir_all(&to);
+            let _ = std::fs::rename(from.join(format!("{name}.flstheme")), to.join(format!("{name}.flstheme")));
+        }
+    }
+    for name in ["studio", "lune"] {
+        let _ = std::fs::remove_file(aside(name));
+    }
+}
+
+/// Whether Lune opens with its browser: as it was left, away at first.
+pub fn browser_kept() -> bool {
+    settings::get(BROWSER).as_deref() == Some("1")
+}
+
+/// The windows whose place is each interface's own.
+const PLACED: [Win; 4] = [Win::Playlist, Win::Mixer, Win::PianoRoll, Win::ChannelRack];
+
+/// What each interface keeps for itself while the other is in use: its windows, the tracks' height, its browser.
+#[derive(Clone)]
+pub struct Place {
+    wins: [crate::app::WinState; 3],
+    /// Those of `PLACED` shown, bottom to top.
+    z: Vec<Win>,
+    row_h: f32,
+    /// The arranger's tool, and whether the computer's keyboard plays notes: Lune's letters are commands.
+    tool: pl::PlTool,
+    typing: bool,
+    browser: bool,
+    browser_w: f32,
+    browser_tab: usize,
+    browser_scroll: f32,
+    browser_search: String,
+}
+
+impl Place {
+    fn of(s: &State) -> Place {
+        Place {
+            wins: s.wins,
+            z: s.z.iter().copied().filter(|w| PLACED.contains(w)).collect(),
+            row_h: s.playlist.row_h,
+            tool: s.playlist.tool,
+            typing: s.toggles.contains(&"typing"),
+            browser: s.show_browser,
+            browser_w: s.browser_w,
+            browser_tab: s.browser_tab,
+            browser_scroll: s.browser_scroll,
+            browser_search: s.browser_search.clone(),
+        }
+    }
+
+    /// The one interface `on` (Lune) opens with; `row_h`: the track height the other had.
+    fn first(on: bool, row_h: f32) -> Place {
+        let (from, to) = if on { (pl::ROW_H, ROW_H) } else { (ROW_H, pl::ROW_H) };
+        Place {
+            wins: crate::arrange::default_wins(),
+            z: first_windows(on),
+            row_h: if row_h == from { to } else { row_h },
+            tool: first_tool(on),
+            typing: !on,
+            browser: !on || browser_kept(),
+            browser_w: crate::browser::load_width(on),
+            browser_tab: 0,
+            browser_scroll: 0.0,
+            browser_search: String::new(),
+        }
+    }
+
+    fn apply(self, s: &mut State) {
+        s.wins = self.wins;
+        // A window on its own (Options ▸ Detached) stays where it is; the others' order above them stays too.
+        let free = |s: &State, w: Win| PLACED.contains(&w) && !s.is_detached(w);
+        let mut z: Vec<Win> = self.z.into_iter().filter(|&w| free(s, w)).collect();
+        z.extend(s.z.iter().copied().filter(|&w| !free(s, w)));
+        (s.z, s.no_focus) = (z, false);
+        s.playlist.row_h = self.row_h;
+        s.playlist.tool = self.tool;
+        s.toggles.retain(|t| *t != "typing");
+        if self.typing {
+            s.toggles.push("typing");
+        }
+        (s.show_browser, s.browser_tucked, s.browser_w) = (self.browser, false, self.browser_w);
+        (s.browser_tab, s.browser_scroll) = (self.browser_tab, self.browser_scroll);
+        (s.browser_search, s.browser_search_focus) = (self.browser_search, false);
+    }
+}
+
+/// The windows an interface opens with: Lune on its timeline alone.
+pub fn first_windows(on: bool) -> Vec<Win> {
+    if on { vec![Win::Playlist] } else { vec![Win::Playlist, Win::ChannelRack] }
+}
+
+/// The arranger's tool an interface opens with: Lune's one pointer does it all (`crate::lune_edit`).
+pub fn first_tool(on: bool) -> pl::PlTool {
+    if on { pl::PlTool::Select } else { pl::PlTool::default() }
 }
 
 impl Lune {
@@ -213,6 +378,8 @@ pub enum LHit {
     Mono,
     Dim,
     Mute,
+    /// How far the nudge keys go: the next step.
+    Nudge,
 }
 
 /// Where a playlist track's clips are heard.
@@ -278,14 +445,9 @@ pub fn name(s: &State) -> &'static str {
     if s.lune.on { LUNE } else { STUDIO }
 }
 
-/// The look (skin, theme) interface `name` had when it was left: `interface-<name>.txt`, the skin on its first line.
-fn look_file(name: &str) -> Option<std::path::PathBuf> {
-    Some(crate::user_dir::theme_dir()?.join(format!("interface-{}.txt", name.to_lowercase())))
-}
-
 impl App {
-    /// Settings ▸ Theme: the interface `name`, with the skin and theme it was left with. The project, the sound and the
-    /// windows stay.
+    /// Settings ▸ Theme: the interface `name`, with its own theme, windows and browser as it was left. The project and
+    /// the sound stay.
     pub fn set_interface(&mut self, name: &str) -> String {
         if name == TOOLS {
             return format!("{TOOLS}: coming in a later version");
@@ -297,49 +459,32 @@ impl App {
         if self.state.bar.editing {
             self.toolbar_edit(false);
         }
-        if let Some(f) = look_file(crate::lune::name(&self.state)) {
-            let text = self.state.fl_text.clone().unwrap_or_default();
-            let _ = f.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(f, format!("{}\n{text}", self.design().name()));
-        }
-        let kept = look_file(name).and_then(|f| std::fs::read_to_string(f).ok());
-        let (design, text) = match kept.as_deref().and_then(|k| k.split_once('\n')) {
-            Some((d, t)) => (Design::parse(d.trim()), (!t.trim().is_empty()).then(|| t.to_string())),
-            None if on => (Some(Design::Lemon), os_theme::presets::PRESETS.iter().find(|p| p.0 == LUNE).map(|p| p.1.to_string())),
-            None => (None, None),
-        };
-        self.theme_mark(crate::theme_library::Step::Other);
-        if let Some(d) = design.filter(|&d| d != self.design()) {
-            self.set_design(d, true);
-        }
-        self.theme_restore(crate::theme_library::Snap { base: text.clone(), text });
-
+        self.typing_release_all();
         let s = &mut self.state;
-        let (from, to) = if on { (pl::ROW_H, ROW_H) } else { (ROW_H, pl::ROW_H) };
-        if s.playlist.row_h == from {
-            s.playlist.row_h = to;
-        }
+        let left = Place::of(s);
+        let next = s.away.take().unwrap_or_else(|| Place::first(on, left.row_h));
+        s.away = Some(left);
         let top = crate::views::work_y(s);
+        settings::write(KEY, name);
         s.lune = Lune { on, ..Lune::load() };
         s.lune.listen();
         let dy = crate::views::work_y(s) - top;
         if dy != 0.0 {
             crate::app::lift_windows(s, dy);
         }
-        settings::write(KEY, name);
-        if on {
-            for w in [Win::Playlist, Win::Mixer] {
-                if let Some(i) = w.slot() {
-                    (s.wins[i].maxed, s.wins[i].mini) = (true, false);
-                }
-            }
-            s.hide(Win::ChannelRack);
-            if !s.shown(Win::Playlist) && !s.shown(Win::Mixer) {
-                s.raise(Win::Playlist);
-            }
-        }
+        next.apply(s);
+        self.theme_of_interface();
         self.invalidate();
         format!("Interface: {name}")
+    }
+
+    /// Shows or hides the browser; Lune's stays as it was left for the next start.
+    pub fn toggle_browser(&mut self) {
+        let s = &mut self.state;
+        s.show_browser = !s.show_browser;
+        if s.lune.on {
+            settings::write(BROWSER, if s.show_browser { "1" } else { "0" });
+        }
     }
 
     /// A press (or a right click) on one of Lune's own controls.
@@ -500,6 +645,10 @@ impl App {
                 mx::select(&mut self.state, n, false);
                 let items = destinations(&self.state, n, matches!(h, LHit::OutTo(_)));
                 self.state.playlist.popup = Some(Popup { x: at.0, y: at.1 + 10.0, items, sub: None, scroll: [0; 2] });
+                None
+            }
+            LHit::Nudge => {
+                self.state.lune.nudge = (self.state.lune.nudge + 1) % crate::lune_edit::NUDGES.len();
                 None
             }
             LHit::Level if right || self.alt => {

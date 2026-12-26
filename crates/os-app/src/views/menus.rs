@@ -519,8 +519,8 @@ pub fn label_of(menu: usize, item: &Item) -> std::borrow::Cow<'static, str> {
 
 /// The key shown beside `item`: the browser's and the pickers' follow General ▸ Input ▸ Manage shortcuts
 /// (`crate::shortcuts::menu_key`).
-pub fn shortcut_now(item: &Item) -> &'static str {
-    crate::shortcuts::menu_key(item.label, item.shortcut)
+pub fn shortcut_now(s: &State, item: &Item) -> &'static str {
+    if s.lune.on { crate::lune_keys::of(item.label) } else { crate::shortcuts::menu_key(item.label, item.shortcut) }
 }
 
 /// `label_of` for the project as it is now: EDIT's entries name the step they act on, "Undo step seq edit" (spec:
@@ -770,7 +770,7 @@ pub fn bar_model(s: &State) -> Vec<BarMenu> {
                     // Native submenus are not built yet: a ▸ entry the dropdown opens stays greyed out there.
                     let enabled = item.kind == Kind::Item && active(s, mi, item) && !opens_sub(mi, item);
                     let pick = enabled.then_some((mi, flat));
-                    rows.push(BarRow { kind: item.kind, label: label_now(s, mi, item).into_owned(), shortcut: shortcut_now(item), enabled, mark: mark_of(s, mi, item), pick });
+                    rows.push(BarRow { kind: item.kind, label: label_now(s, mi, item).into_owned(), shortcut: shortcut_now(s, item), enabled, mark: mark_of(s, mi, item), pick });
                     flat += 1;
                 }
             }
@@ -833,7 +833,10 @@ pub fn paint_dropdown(ui: &mut Ui, s: &State, menu: usize, k: f32) {
         let f = Font::new(14);
         let mut need = *w;
         for it in items.iter().filter(|it| matches!(it.kind, Kind::Item) && in_menu(s, menu, it)) {
-            let key = if it.shortcut.is_empty() { 0.0 } else { ui.c.text_width(f.italic(), shortcut_now(it)) + 16.0 };
+            let key = match shortcut_now(s, it) {
+                "" => 0.0,
+                k => ui.c.text_width(f.italic(), k) + 16.0,
+            };
             need = need.max(20.0 + ui.c.text_width(f, &label_now(s, menu, it)) + key + if it.sub { 18.0 } else { 8.0 });
         }
         if has_recent(items) {
@@ -958,7 +961,7 @@ pub fn paint_dropdown(ui: &mut Ui, s: &State, menu: usize, k: f32) {
                             }
                             _ => {}
                         }
-                        let key = if item.shortcut.is_empty() { "" } else { shortcut_now(item) };
+                        let key = shortcut_now(s, item);
                         let caption = s.motion.borrow().caption(Slot::Dropdown, lit.next());
                         row_text(ui, rr, &label_now(s, menu, item), key, item.sub, ok, caption);
                     }

@@ -30,23 +30,23 @@ const DECK_H: f32 = 49.0;
 const FLOW_Y: f32 = 85.0;
 const FLOW_H: f32 = 30.0;
 
-const WHITE: Color = Color::rgb(0xf2f4f5);
+pub(super) const WHITE: Color = Color::rgb(0xf2f4f5);
 const BLACK: Color = Color::rgb(0x0a0b0c);
 const INK: Color = Color::rgb(0x121416);
-const LABEL: Color = Color::rgb(0x868d92);
-const GLYPH: Color = Color::rgb(0xb0b7bb);
+pub(super) const LABEL: Color = Color::rgb(0x868d92);
+pub(super) const GLYPH: Color = Color::rgb(0xb0b7bb);
 /// The metal around the panels, the heads on it, the panels between, the wells and the bars.
-const METAL: Color = Color::rgb(0x4b5054);
+pub(super) const METAL: Color = Color::rgb(0x4b5054);
 const HEAD: Color = Color::rgb(0x6a6f72);
-const PANEL: Color = Color::rgb(0x303437);
+pub(super) const PANEL: Color = Color::rgb(0x303437);
 const WELL: Color = Color::rgb(0x262e31);
 const BAR: Color = Color::rgb(0x2b3439);
 const STATUS: Color = Color::rgb(0x242529);
 const STRIP: Color = Color::rgb(0x474c50);
 const LIGHT: Color = Color::rgb(0xbcc1c4);
-const EDGE: Color = Color::rgb(0x101213);
+pub(super) const EDGE: Color = Color::rgb(0x101213);
 
-const YELLOW: Color = Color::rgb(0xf7b733);
+pub(super) const YELLOW: Color = Color::rgb(0xf7b733);
 const RED: Color = Color::rgb(0xe2382e);
 const GREEN: Color = Color::rgb(0x6fd421);
 const READ: Color = Color::rgb(0xa8d85a);
@@ -97,6 +97,39 @@ pub fn ink_on(face: Color) -> Color {
 }
 
 // ------------------------------------------------------------------------------------------------ geometry
+
+/// The interface in little, for the tiles of its themes (`theme_preview`).
+pub fn preview(c: &mut os_ui::Canvas, p: &os_theme::Palette, r: Rect) {
+    c.fill_rect(r, p.workspace);
+    c.fill_rect(Rect::new(r.x, r.y, r.w, 15.0), p.tone(Color::rgb(0x656d70)));
+    c.fill_rrect(Rect::new(r.cx() - 38.0, r.y + 4.0, 76.0, 8.0), 1.0, BLACK);
+    for (k, on) in [WHITE, YELLOW, GLYPH, RED, GLYPH].into_iter().enumerate() {
+        c.fill_rect(Rect::new(r.cx() - 12.0 + 7.0 * k as f32, r.y + 5.5, 5.0, 5.0), on.mix(BLACK, if k == 1 { 0.0 } else { 0.35 }));
+    }
+    c.fill_rect(Rect::new(r.x, r.y + 15.0, r.w, 6.0), p.tone(BAR));
+    c.fill_rect(Rect::new(r.x, r.y + 20.0, r.w, 1.0), ORANGE);
+    let (left, right) = (Rect::new(r.x, r.y + 21.0, 14.0, r.h - 21.0), Rect::new(r.right() - 12.0, r.y + 21.0, 12.0, r.h - 21.0));
+    for b in [left, right] {
+        c.fill_rect(b, p.tone(METAL));
+        c.fill_rect(Rect::new(b.x + 2.0, b.y + 3.0, b.w - 4.0, b.h * 0.55), p.tone(PANEL));
+    }
+    c.fill_rect(Rect::new(right.cx() - 2.0, right.y + 14.0, 1.5, 26.0), GREEN);
+    c.fill_rect(Rect::new(right.cx() + 0.5, right.y + 18.0, 1.5, 22.0), GREEN);
+    let grid = left.right() + 32.0;
+    for (k, hex) in TINTS[..5].iter().enumerate() {
+        let (y, tint) = (left.y + 5.0 + 14.0 * k as f32, Color::rgb(*hex));
+        c.fill_rect(Rect::new(left.right(), y, 32.0, 13.0), p.track_header);
+        c.fill_rect(Rect::new(left.right(), y, 2.0, 13.0), tint);
+        c.fill_rect(Rect::new(left.right() + 5.0, y + 3.0, 14.0, 1.5), WHITE);
+        c.fill_rect(Rect::new(left.right() + 5.0, y + 8.0, 22.0, 1.5), p.tone(EDGE));
+        c.fill_rect(Rect::new(grid, y + 13.0, right.x - grid, 1.0), p.grid_gap);
+        let (a, w) = ([0.0, 30.0, 12.0, 0.0, 44.0][k], [70.0, 50.0, 90.0, 40.0, 60.0][k]);
+        let clip = Rect::new(grid + 1.0 + a, y, w, 13.0);
+        c.fill_rect(clip, tint.mix(p.grid, 0.4));
+        c.fill_rect(Rect::new(clip.x, clip.y, clip.w, 2.5), tint);
+    }
+    c.fill_rect(Rect::new(grid + 46.0, left.y, 1.0, left.h), p.playhead);
+}
 
 /// What Lune takes of the window around the workspace: left, right and bottom (nothing in the Studio interface).
 pub fn margins(s: &State) -> (f32, f32, f32) {
@@ -172,18 +205,18 @@ pub fn band_rects(s: &State, r: Rect) -> Vec<Rect> {
 
 // ---------------------------------------------------------------------------------------------------- small parts
 
-fn bold(size: u16) -> Font {
+pub(super) fn bold(size: u16) -> Font {
     Font::new(size).bold()
 }
 
 /// `text` with its capitals centred on `cy`, cut at `w`.
-fn mid(ui: &mut Ui, f: Font, x: f32, cy: f32, w: f32, c: Color, text: &str) {
+pub(super) fn mid(ui: &mut Ui, f: Font, x: f32, cy: f32, w: f32, c: Color, text: &str) {
     let y = cy - ui.c.cap_mid(f);
     ui.c.text_clip(f, x, y, w.max(0.0), c, text);
 }
 
 /// The same, centred in `r`, cut at its sides.
-fn center(ui: &mut Ui, f: Font, r: Rect, c: Color, text: &str) {
+pub(super) fn center(ui: &mut Ui, f: Font, r: Rect, c: Color, text: &str) {
     let w = ui.c.text_width(f, text);
     mid(ui, f, r.x + ((r.w - w) / 2.0).max(0.0), r.cy(), r.w, c, text);
 }
@@ -202,17 +235,17 @@ fn corner(ui: &mut Ui, r: Rect, d: f32, c: Color) {
 
 /// A black screen sunk in the metal.
 fn screen(ui: &mut Ui, r: Rect, radius: f32) {
-    ui.c.fill_rrect(r.outset(1.0), radius + 1.0, Color::rgb(0x6f767a).with_alpha(110));
+    ui.c.fill_rrect(r.outset(1.0), radius + 1.0, ui.t.tone(Color::rgb(0x6f767a)).with_alpha(110));
     ui.c.fill_rrect(r, radius, BLACK);
-    ui.c.fill_rect_gradient(r.inset(1.5), Color::rgb(0x262727), Color::rgb(0x191a1a), (radius - 1.0).max(0.0));
+    ui.c.fill_rect_gradient(r.inset(1.5), ui.t.tone(Color::rgb(0x262727)), ui.t.tone(Color::rgb(0x191a1a)), (radius - 1.0).max(0.0));
 }
 
 /// A light plastic key with black letters, `\n` between its two lines; `on` lights it in its colour.
 fn plate(ui: &mut Ui, r: Rect, text: &str, on: Option<Color>, action: Action, hint: &'static str) {
     let down = ui.down(r, &action);
     let hov = ui.hit(r, action, hint);
-    ui.c.fill_rrect(r, 3.0, EDGE);
-    let face = on.unwrap_or(LIGHT);
+    ui.c.fill_rrect(r, 3.0, ui.t.tone(EDGE));
+    let face = on.unwrap_or(ui.t.tone(LIGHT));
     let face = if down { face.shade(-0.12) } else if hov { face.shade(0.07) } else { face };
     let i = r.inset(1.5);
     ui.c.fill_rect_gradient(i, face.shade(0.03), face.shade(-0.04), 1.5);
@@ -243,12 +276,12 @@ fn chip(ui: &mut Ui, x: f32, end: f32, text: &str, on: bool, action: Action, hin
     }
     let r = Rect::new(x, FLOW_Y + 4.0, w, 22.0);
     let hov = ui.hit(r, action, hint.to_string());
-    ui.c.fill_rrect(r, 2.0, if on { Color::rgb(0xb98a2c) } else { Color::rgb(0x1f262a) });
+    ui.c.fill_rrect(r, 2.0, if on { Color::rgb(0xb98a2c) } else { ui.t.tone(Color::rgb(0x1f262a)) });
     let i = r.inset(1.0);
     if on {
         ui.c.fill_rect_gradient(i, Color::rgb(0x5a4a22), Color::rgb(0x6f5a28), 1.0);
     } else {
-        ui.c.fill_rrect(i, 1.0, Color::rgb(if hov { 0x39454b } else { 0x252d32 }));
+        ui.c.fill_rrect(i, 1.0, ui.t.tone(Color::rgb(if hov { 0x39454b } else { 0x252d32 })));
     }
     center(ui, f, r, if on { YELLOW } else if hov { WHITE } else { GLYPH }, text);
     x + w
@@ -269,8 +302,8 @@ fn grey(ui: &mut Ui, right: f32, text: &str, action: Action, hint: &str) -> f32 
     let w = (ui.c.text_width(bold(12), text) + 14.0).round();
     let r = Rect::new(right - w, FLOW_Y + 4.0, w, 22.0);
     let hov = ui.hit(r, action, hint.to_string());
-    ui.c.fill_rrect(r, 3.0, Color::rgb(0x15191b));
-    let f = Color::rgb(if hov { 0x737c81 } else { 0x5d666b });
+    ui.c.fill_rrect(r, 3.0, ui.t.tone(Color::rgb(0x15191b)));
+    let f = ui.t.tone(Color::rgb(if hov { 0x737c81 } else { 0x5d666b }));
     ui.c.fill_rect_gradient(r.inset(1.0), f, f.shade(-0.07), 2.0);
     center(ui, bold(12), r, if hov { WHITE } else { GLYPH }, text);
     r.x
@@ -284,13 +317,13 @@ fn knob(ui: &mut Ui, cx: f32, cy: f32, r: f32, id: KnobId, s: &State, center: bo
     knob_hit(ui, cx, cy, r, id, s);
     // No glide (`State::knob_at`): the same control shows in several places at once here.
     let v = s.knob(id).clamp(0.0, 1.0);
-    ui.c.arc(cx, cy, r, DIAL0, DIAL, 1.6, Color::rgb(0x14181a));
+    ui.c.arc(cx, cy, r, DIAL0, DIAL, 1.6, ui.t.tone(Color::rgb(0x14181a)));
     let (from, sweep) = if center { (DIAL0 + DIAL * v.min(0.5), DIAL * (v - 0.5).abs()) } else { (DIAL0, DIAL * v) };
     if sweep > 0.01 {
         ui.c.arc(cx, cy, r, from, sweep, 1.6, YELLOW);
     }
-    ui.c.fill_circle(cx, cy, r - 2.0, Color::rgb(0x0d0f10));
-    ui.c.fill_circle(cx, cy, r - 3.0, Color::rgb(0xb9bdbf));
+    ui.c.fill_circle(cx, cy, r - 2.0, ui.t.tone(Color::rgb(0x0d0f10)));
+    ui.c.fill_circle(cx, cy, r - 3.0, ui.t.tone(Color::rgb(0xb9bdbf)));
     let a = DIAL0 + DIAL * v;
     ui.c.line(cx + a.cos() * r * 0.15, cy + a.sin() * r * 0.15, cx + a.cos() * (r - 3.0), cy + a.sin() * (r - 3.0), 1.5, INK);
 }
@@ -308,9 +341,9 @@ fn pan_knob(ui: &mut Ui, cx: f32, cy: f32, id: KnobId, s: &State, ends: (&str, &
         ui.c.fill_circle(cx + a.cos() * (R + 3.5), cy + a.sin() * (R + 3.5), 0.9, INK);
     }
     ui.c.fill_circle(cx + 1.5, cy + 2.5, R, BLACK.with_alpha(70));
-    ui.c.fill_circle(cx, cy, R, Color::rgb(0x1b1b1b));
-    ui.c.fill_circle(cx, cy - 0.5, R - 1.5, Color::rgb(0x40403f));
-    ui.c.fill_circle(cx, cy + 0.5, R - 2.5, Color::rgb(0x353535));
+    ui.c.fill_circle(cx, cy, R, ui.t.tone(Color::rgb(0x1b1b1b)));
+    ui.c.fill_circle(cx, cy - 0.5, R - 1.5, ui.t.tone(Color::rgb(0x40403f)));
+    ui.c.fill_circle(cx, cy + 0.5, R - 2.5, ui.t.tone(Color::rgb(0x353535)));
     let a = DIAL0 + DIAL * s.knob(id).clamp(0.0, 1.0);
     ui.c.line(cx + a.cos() * 4.5, cy + a.sin() * 4.5, cx + a.cos() * (R - 1.5), cy + a.sin() * (R - 1.5), 2.2, WHITE);
     for (dx, l) in [(-15.5, ends.0), (15.5, ends.1)] {
@@ -324,12 +357,12 @@ fn chrome(ui: &mut Ui, cx: f32, cy: f32, r: f32, v: f32, ring: Color) {
     if !ui.c.visible(Rect::new(cx - r - 9.0, cy - r - 9.0, 2.0 * r + 18.0, 2.0 * r + 18.0)) {
         return;
     }
-    ui.c.arc(cx, cy, r + 5.5, DIAL0, DIAL, 4.5, Color::rgb(0x2c2f2f));
+    ui.c.arc(cx, cy, r + 5.5, DIAL0, DIAL, 4.5, ui.t.tone(Color::rgb(0x2c2f2f)));
     if v > 0.005 {
         ui.c.arc(cx, cy, r + 5.5, DIAL0, DIAL * v, 4.5, ring);
     }
-    ui.c.fill_circle(cx, cy, r + 1.0, Color::rgb(0x101111));
-    ui.c.fill_circle(cx, cy, r - 1.0, Color::rgb(0x8d8f90));
+    ui.c.fill_circle(cx, cy, r + 1.0, ui.t.tone(Color::rgb(0x101111)));
+    ui.c.fill_circle(cx, cy, r - 1.0, ui.t.tone(Color::rgb(0x8d8f90)));
     // The light turns with the angle: two bright and two dark quarters, as on lathed aluminium.
     const N: usize = 72;
     let point = |k: usize, r: f32| {
@@ -343,7 +376,7 @@ fn chrome(ui: &mut Ui, cx: f32, cy: f32, r: f32, v: f32, ring: Color) {
         // Each wedge reaches under the next one, so that no seam shows.
         ui.c.fill_polygon(&[(cx, cy), point(k, r - 2.5), point(k + 1, r - 2.5), point(k + 2, r - 2.5)], Color { r: g, g, b: g, a: 255 });
     }
-    ui.c.stroke_circle(cx, cy, r - 2.0, 1.0, Color::rgb(0xd9dbdc).with_alpha(120));
+    ui.c.stroke_circle(cx, cy, r - 2.0, 1.0, ui.t.tone(Color::rgb(0xd9dbdc)).with_alpha(120));
 }
 
 /// The meters' marks in dB under 0, from the top, as far from each other on every meter.
@@ -425,7 +458,7 @@ fn fader(ui: &mut Ui, r: Rect, s: &State, n: u16, scale: Option<f32>) {
     }
     let c = Rect::new(r.cx() - 10.5, y(v) - 22.0, 21.0, 44.0);
     ui.c.fill_rrect(Rect::new(c.x + 1.0, c.y + 6.0, c.w + 2.0, c.h + 4.0), 5.0, BLACK.with_alpha(70));
-    ui.c.fill_rrect(c, 2.5, Color::rgb(0x6d6f70));
+    ui.c.fill_rrect(c, 2.5, ui.t.tone(Color::rgb(0x6d6f70)));
     let i = Rect::new(c.x + 1.0, c.y + 1.0, c.w - 2.0, c.h - 2.0);
     let k = if hov { 0.05 } else { 0.0 };
     let up = |a: u32, b: u32| (Color::rgb(a).shade(k), Color::rgb(b).shade(k));
@@ -433,7 +466,7 @@ fn fader(ui: &mut Ui, r: Rect, s: &State, n: u16, scale: Option<f32>) {
     ui.c.fill_rect_gradient(Rect::new(i.x, i.y, i.w, 3.0), WHITE, b, 1.0);
     ui.c.fill_rect_gradient(Rect::new(i.x, i.y + 3.0, i.w, c.cy() - i.y - 3.0), a, b, 0.0);
     ui.c.fill_rect_gradient(Rect::span(i.x, i.right(), c.cy(), i.bottom() - 3.0), d, e, 0.0);
-    ui.c.fill_rect_gradient(Rect::span(i.x, i.right(), i.bottom() - 3.0, i.bottom()), Color::rgb(0xb8b9b9), Color::rgb(0x8a8b8b), 1.0);
+    ui.c.fill_rect_gradient(Rect::span(i.x, i.right(), i.bottom() - 3.0, i.bottom()), ui.t.tone(Color::rgb(0xb8b9b9)), ui.t.tone(Color::rgb(0x8a8b8b)), 1.0);
     ui.c.fill_rect(Rect::new(i.x, c.cy() - 0.75, i.w, 1.5), INK);
 }
 
@@ -449,8 +482,8 @@ fn slider(ui: &mut Ui, r: Rect, s: &State, n: u16, c: Color) {
     ui.c.fill_rrect(Rect::span(r.x + 1.5, x, cy - 1.0, cy + 1.5), 1.0, c);
     let b = Rect::new(x - 5.5, cy - 5.5, 11.0, 11.0);
     ui.c.fill_rrect(b.outset(1.0), 2.5, BLACK);
-    ui.c.fill_rrect(b, 1.5, if hov { WHITE } else { Color::rgb(0xdcdfe0) });
-    ui.c.fill_rect(Rect::new(b.cx() - 0.5, b.y, 1.0, b.h), Color::rgb(0x7d8386));
+    ui.c.fill_rrect(b, 1.5, if hov { WHITE } else { ui.t.tone(Color::rgb(0xdcdfe0)) });
+    ui.c.fill_rect(Rect::new(b.cx() - 0.5, b.y, 1.0, b.h), ui.t.tone(Color::rgb(0x7d8386)));
 }
 
 fn db_text(v: f64) -> String {
@@ -513,10 +546,10 @@ fn deck(width: f32) -> Vec<(Part, f32, f32)> {
 /// The top band, in its own px (`width` of them).
 pub fn paint_band(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     let all = Rect::new(0.0, 0.0, width, BAND_H);
-    ui.c.fill_rect_gradient(Rect::new(0.0, 0.0, width, CAPTION_H), Color::rgb(0x6c7477), Color::rgb(0x646c6f), 0.0);
-    ui.c.fill_rect(Rect::new(0.0, 0.0, width, 1.0), Color::rgb(0x8b9396));
-    ui.c.fill_rect_gradient(Rect::span(0.0, width, CAPTION_H, BAND_H), Color::rgb(0x6f7779), Color::rgb(0x5a6164), 0.0);
-    ui.c.fill_rect(Rect::new(0.0, CAPTION_H, width, 1.0), Color::rgb(0x5d6467));
+    ui.c.fill_rect_gradient(Rect::new(0.0, 0.0, width, CAPTION_H), ui.t.tone(Color::rgb(0x6c7477)), ui.t.tone(Color::rgb(0x646c6f)), 0.0);
+    ui.c.fill_rect(Rect::new(0.0, 0.0, width, 1.0), ui.t.tone(Color::rgb(0x8b9396)));
+    ui.c.fill_rect_gradient(Rect::span(0.0, width, CAPTION_H, BAND_H), ui.t.tone(Color::rgb(0x6f7779)), ui.t.tone(Color::rgb(0x5a6164)), 0.0);
+    ui.c.fill_rect(Rect::new(0.0, CAPTION_H, width, 1.0), ui.t.tone(Color::rgb(0x5d6467)));
     ui.hit(all, Action::DragWindow, "");
     caption(ui, s, f, width);
 
@@ -533,20 +566,20 @@ pub fn paint_band(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
         let i = b.inset(2.5);
         ui.c.fill_rect(i, if hov { YELLOW } else { INK });
         ui.c.fill_rect(i.inset(1.5), WHITE);
-        ui.c.fill_rect(Rect::span(i.x + 6.0, i.right() - 1.5, i.y + 1.5, i.bottom() - 1.5), Color::rgb(0x565e61));
+        ui.c.fill_rect(Rect::span(i.x + 6.0, i.right() - 1.5, i.y + 1.5, i.bottom() - 1.5), ui.t.tone(Color::rgb(0x565e61)));
     }
     if x1 + 44.0 < width {
         let (cx, cy) = (x1 + 24.0, DECK_Y + DECK_H / 2.0);
         let hov = ui.hit(Rect::new(cx - 14.0, cy - 14.0, 28.0, 28.0), Action::MenuItem(menus::HELP_MENU, menus::HELP_ABOUT), "About ONIRIQUE Studio");
-        ui.c.fill_circle(cx, cy, 13.5, Color::rgb(0x2b3032));
-        ui.c.fill_circle(cx, cy, 11.5, Color::rgb(if hov { 0x7b8386 } else { 0x5b6265 }));
-        center(ui, Font::new(20), Rect::new(cx - 6.0, cy - 7.0, 12.0, 14.0), Color::rgb(0x1f2325), "i");
+        ui.c.fill_circle(cx, cy, 13.5, ui.t.tone(Color::rgb(0x2b3032)));
+        ui.c.fill_circle(cx, cy, 11.5, ui.t.tone(Color::rgb(if hov { 0x7b8386 } else { 0x5b6265 })));
+        center(ui, Font::new(20), Rect::new(cx - 6.0, cy - 7.0, 12.0, 14.0), ui.t.tone(Color::rgb(0x1f2325)), "i");
     }
 
-    ui.c.fill_rrect(Rect::span(x0 - 1.5, x1 + 1.5, DECK_Y - 1.0, DECK_Y + DECK_H + 2.0), 5.0, Color::rgb(0x848c8f));
-    ui.c.fill_rrect(Rect::span(x0 - 1.0, x1 + 1.0, DECK_Y - 1.0, DECK_Y + DECK_H + 1.0), 5.0, Color::rgb(0x3a4043));
+    ui.c.fill_rrect(Rect::span(x0 - 1.5, x1 + 1.5, DECK_Y - 1.0, DECK_Y + DECK_H + 2.0), 5.0, ui.t.tone(Color::rgb(0x848c8f)));
+    ui.c.fill_rrect(Rect::span(x0 - 1.0, x1 + 1.0, DECK_Y - 1.0, DECK_Y + DECK_H + 1.0), 5.0, ui.t.tone(Color::rgb(0x3a4043)));
     ui.c.fill_rrect(Rect::span(x0, x1, DECK_Y, DECK_Y + DECK_H), 4.0, BLACK);
-    ui.c.fill_rect_gradient(Rect::span(x0 + 2.0, x1 - 2.0, DECK_Y + 3.0, DECK_Y + DECK_H - 3.0), Color::rgb(0x242424), Color::rgb(0x1a1a1a), 2.0);
+    ui.c.fill_rect_gradient(Rect::span(x0 + 2.0, x1 - 2.0, DECK_Y + 3.0, DECK_Y + DECK_H - 3.0), ui.t.tone(Color::rgb(0x242424)), ui.t.tone(Color::rgb(0x1a1a1a)), 2.0);
     for &(p, x, w) in &deck {
         part(ui, s, f, p, Rect::new(x, DECK_Y + 4.0, w, DECK_H - 8.0));
     }
@@ -591,7 +624,7 @@ fn caption(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
         if hov || s.menu_open == Some(i) {
             ui.c.fill_rrect(r, 2.0, WHITE.with_alpha(if hov { 45 } else { 80 }));
         }
-        mid(ui, font, x, cy, w + 2.0, Color::rgb(0xe6e9ea), m.title);
+        mid(ui, font, x, cy, w + 2.0, ui.t.tone(Color::rgb(0xe6e9ea)), m.title);
         x += w + 11.0;
     }
 
@@ -655,8 +688,8 @@ fn flow_icon(ui: &mut Ui, f: Flow, cx: f32, cy: f32, c: Color, ground: Color) {
 
 /// A box with a value in it, in the black panel.
 fn value_box(ui: &mut Ui, r: Rect, c: Color, text: &str) {
-    ui.c.fill_rrect(r, 2.0, Color::rgb(0x5b6164));
-    ui.c.fill_rrect(r.inset(1.0), 1.0, Color::rgb(0x2e3436));
+    ui.c.fill_rrect(r, 2.0, ui.t.tone(Color::rgb(0x5b6164)));
+    ui.c.fill_rrect(r.inset(1.0), 1.0, ui.t.tone(Color::rgb(0x2e3436)));
     center(ui, bold(12), r, c, text);
 }
 
@@ -673,12 +706,12 @@ fn part(ui: &mut Ui, s: &State, f: &FrameInfo, p: Part, r: Rect) {
         Part::Span => return span(ui, s, r),
     };
     let head = Rect::new(r.x + 1.0, r.y, r.w - 1.0, 13.0);
-    ui.c.fill_rect_gradient(head, Color::rgb(0x666e71), Color::rgb(0x5f676a), 0.0);
+    ui.c.fill_rect_gradient(head, ui.t.tone(Color::rgb(0x666e71)), ui.t.tone(Color::rgb(0x5f676a)), 0.0);
     center(ui, bold(12), head, BLACK, title);
     if matches!(p, Part::Bpm | Part::Click | Part::Counter) {
         corner(ui, Rect::new(head.x, head.y, head.w + 1.0, head.h + 1.0), 6.0, BLACK);
     }
-    ui.c.fill_rect(Rect::new(r.x, r.y, 1.0, r.h), Color::rgb(0x3a3d3e));
+    ui.c.fill_rect(Rect::new(r.x, r.y, 1.0, r.h), ui.t.tone(Color::rgb(0x3a3d3e)));
     let cy = r.y + 27.5;
     let glyph = |hov: bool| if hov { WHITE } else { GLYPH };
     match p {
@@ -720,7 +753,7 @@ fn part(ui: &mut Ui, s: &State, f: &FrameInfo, p: Part, r: Rect) {
         Part::Click => {
             let on = crate::metronome::on();
             let b = Rect::new(r.x + 3.0, r.y + 14.0, 20.0, 26.0);
-            let hov = ui.hit(b, Action::Metronome, "Metronome (Ctrl+M) - right-click for the sound and volume");
+            let hov = ui.hit(b, Action::Metronome, "Metronome [K] - right-click for the sound and volume");
             icons::draw(ui.c, Icon::Metronome, Rect::new(b.cx() - 8.0, cy - 8.5, 16.0, 16.0), if on { YELLOW } else { glyph(hov) });
             use crate::record::Opt;
             let store = crate::settings_file::store();
@@ -771,7 +804,7 @@ fn part(ui: &mut Ui, s: &State, f: &FrameInfo, p: Part, r: Rect) {
             for (i, w) in [Flow::Rec, Flow::Midi, Flow::Edit, Flow::Mix].into_iter().enumerate() {
                 let b = Rect::new(r.x + 3.0 + 18.5 * i as f32, r.y + 14.0, 18.5, 26.0);
                 let hov = ui.hit(b, Action::Lune(LHit::Flow(w)), ["Record: what the bar below shows", "MIDI: what the bar below shows", "Edit: what the bar below shows", "Mix: what the bar below shows"][i]);
-                flow_icon(ui, w, b.cx(), cy, if s.lune.flow == w { flow_color(w) } else { glyph(hov) }, Color::rgb(0x1e1e1e));
+                flow_icon(ui, w, b.cx(), cy, if s.lune.flow == w { flow_color(w) } else { glyph(hov) }, ui.t.tone(Color::rgb(0x1e1e1e)));
             }
         }
         Part::Keys | Part::Span => {}
@@ -789,14 +822,14 @@ fn bar_beat(s: &State, t: u32, one: u32) -> String {
     format!("{} | {} | {less:03}", t / bar + one, (t % bar) / beat + one)
 }
 
-/// The loop's start, end and length.
+/// The selection's start, end and length; without one the loop's, or the song's.
 fn span(ui: &mut Ui, s: &State, r: Rect) {
-    ui.hit(r, Action::Lune(LHit::Loop), "The loop: its start, its end and its length (click: loop on / off, drag it on the LOOP ruler)");
+    ui.hit(r, Action::Lune(LHit::Loop), "The selection, else the loop: start, end and length (click: loop on / off, drag it on the LOOP ruler)");
     let end = crate::playlist::clips(&s.session).iter().map(os_model::Clip::end).max().unwrap_or(0);
-    let (a, b) = s.playlist.range.unwrap_or((0, end));
+    let (a, b) = s.lune.range.or(s.playlist.range).unwrap_or((0, end));
         for (i, (l, v)) in [("START", bar_beat(s, a, 1)), ("STOP", bar_beat(s, b, 1)), ("LENGTH", bar_beat(s, b.saturating_sub(a), 0))].into_iter().enumerate() {
         let b = Rect::new(r.x + 5.0, r.y + 2.0 + 12.5 * i as f32, 43.0, 11.5);
-        ui.c.fill_rect(b, Color::rgb(0x626a6d));
+        ui.c.fill_rect(b, ui.t.tone(Color::rgb(0x626a6d)));
         mid(ui, bold(11), b.x + 2.0, b.cy(), b.w - 2.0, BLACK, l);
         ends(ui, bold(11), r.right() - 7.0, b.cy(), WHITE, &v);
     }
@@ -831,7 +864,7 @@ fn keys(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
     let all: [(Action, Option<Color>, String); 6] = [
         (Action::Lune(LHit::ToStart), None, "To the previous marker, or the start".into()),
         (Action::Lune(LHit::ToEnd), None, "To the next marker, or the end".into()),
-        (Action::Stop, (!f.playing).then_some(gold), "Stop (Space)".into()),
+        (Action::Stop, (!f.playing).then_some(gold), "Stop [Space]".into()),
         (Action::Play, f.playing.then_some(TEAL), "Play / pause (Space plays / stops)".into()),
         (Action::Record, s.session.rec.armed.then_some(RED), crate::record::hint(&crate::settings_file::store())),
         (Action::Lune(LHit::Loop), s.playlist.range.map(|_| gold), "Loop on / off".into()),
@@ -841,11 +874,11 @@ fn keys(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
         let b = Rect::new(r.x + w * i as f32 + 1.0, r.y - 1.0, w - 2.0, r.h + 2.0);
         let down = ui.down(b, &action);
         let hov = ui.hit(b, action, hint);
-        ui.c.fill_rect(b, on.map_or(Color::rgb(0xaab0b3), |c| c.shade(0.12)));
-        let face = if on.is_some() { WHITE } else { Color::rgb(0x95999c) };
+        ui.c.fill_rect(b, on.map_or(ui.t.tone(Color::rgb(0xaab0b3)), |c| c.shade(0.12)));
+        let face = if on.is_some() { WHITE } else { ui.t.tone(Color::rgb(0x95999c)) };
         let face = if down { face.shade(-0.1) } else if hov { face.shade(0.05) } else { face };
         ui.c.fill_rect_gradient(b.inset(1.5), face.shade(0.02), face.shade(-0.04), 0.0);
-        let c = on.unwrap_or(Color::rgb(0x25292b));
+        let c = on.unwrap_or(ui.t.tone(Color::rgb(0x25292b)));
         let (cx, cy) = (b.cx(), b.cy());
         match i {
             0 | 1 => {
@@ -885,14 +918,14 @@ fn flow_bar(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     let flow = s.lune.flow;
     let tint = flow_color(flow);
     let r = Rect::new(4.0, FLOW_Y, width - 8.0, FLOW_H);
-    ui.c.fill_rect(Rect::new(0.0, FLOW_Y - 1.0, width, BAND_H - FLOW_Y + 1.0), Color::rgb(0x15191b));
-    ui.c.fill_rect_gradient(r, Color::rgb(0x2a3238), BAR, 0.0);
+    ui.c.fill_rect(Rect::new(0.0, FLOW_Y - 1.0, width, BAND_H - FLOW_Y + 1.0), ui.t.tone(Color::rgb(0x15191b)));
+    ui.c.fill_rect_gradient(r, ui.t.tone(Color::rgb(0x2a3238)), ui.t.tone(BAR), 0.0);
     ui.c.fill_rect(Rect::new(4.0, FLOW_Y + FLOW_H, width - 8.0, 2.0), tint);
     ui.hit(r, Action::Swallow, "");
     let b = Rect::new(7.0, FLOW_Y + 3.0, 68.0, 24.0);
     let next = Flow::ALL[(flow as usize + 1) % Flow::ALL.len()];
     let hov = ui.hit(b, Action::Lune(LHit::Flow(next)), "The workflow: record, MIDI, edit or mix (click: the next one)");
-    let ground = Color::rgb(if hov { 0x2b363c } else { 0x1d2429 });
+    let ground = ui.t.tone(Color::rgb(if hov { 0x2b363c } else { 0x1d2429 }));
     ui.c.fill_rrect(b, 2.0, ground);
     flow_icon(ui, flow, b.x + 13.0, b.cy(), tint, ground);
     mid(ui, bold(14), b.x + 27.0, b.cy(), 40.0, tint, flow.name());
@@ -920,13 +953,15 @@ fn flow_bar(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
             }
             x = word(ui, x, end, "SHOW");
             x = chip(ui, x, end, "CLIPS", s.lune.clips, Action::Lune(LHit::Clips), "The project's clips and patterns, left of the tracks");
-            x = chip(ui, x, end, "GROUPS", crate::enable_groups::on(), Action::EnableGroups, "Grouped clips move together");
+            x = chip(ui, x, end, "GROUPS", crate::enable_groups::on(), Action::EnableGroups, "Grouped clips move together") + 14.0;
+            x = word(ui, x, end, "NUDGE");
+            x = chip(ui, x, end, crate::lune_edit::NUDGES[s.lune.nudge].0, false, Action::Lune(LHit::Nudge), "How far , and . move the selection (click: the next step)");
         }
         Flow::Midi => {
             x = word(ui, x, end, "MIDI KEYBOARD");
-            x = chip(ui, x, end, "KEYS", s.toggles.contains(&"typing"), Action::Typing, "The computer's keyboard plays notes (Ctrl+T)");
+            x = chip(ui, x, end, "KEYS", s.toggles.contains(&"typing"), Action::Typing, "The computer's keyboard plays notes [Ctrl+Alt+M]");
             x = chip(ui, x, end, "TOUCH", s.shown(Win::Touch), Action::ToggleWin(Win::Touch), "Touch keyboard and pads");
-            x = chip(ui, x, end, "STEP", crate::step_edit::on(&store), Action::StepEdit, "Step edit: notes go in one after the other (Ctrl+E)");
+            x = chip(ui, x, end, "STEP", crate::step_edit::on(&store), Action::StepEdit, "Step edit: notes go in one after the other");
             x = chip(ui, x, end, "LEARN", s.multilink.on, Action::Multilink, "Multilink to controllers: link the controls you move to a MIDI device") + 14.0;
             x = flow_knob(ui, s, x, end, "PITCH", KnobId::MasterPitch);
         }
@@ -965,9 +1000,9 @@ fn song(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
     let range = crate::song_pos_ui::range(s);
     let pos = crate::song_pos_ui::shown(s, f.playing, f.song, f.tick, f.song_pos_drag);
     ui.hit(r, Action::Lune(LHit::Song), if range.is_some() { crate::song_pos_ui::hint(s, pos) } else { "Song position: the arranger is empty".into() });
-    ui.c.fill_rect(r, Color::rgb(0x11161a));
+    ui.c.fill_rect(r, ui.t.tone(Color::rgb(0x11161a)));
     let i = r.inset(1.0);
-    ui.c.fill_rect(i, Color::rgb(0x1d2529));
+    ui.c.fill_rect(i, ui.t.tone(Color::rgb(0x1d2529)));
     let Some(range) = range else { return };
     let k = i.w / range.max(1) as f32;
     if s.song_mode() {
@@ -977,7 +1012,7 @@ fn song(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
         for c in clips {
             let y = i.y + 1.5 + step * f32::from(c.track - lo);
             let col = row_color(s, c.track);
-            ui.c.fill_rect(Rect::new(i.x + c.position as f32 * k, y, (c.length as f32 * k).max(1.0), (step * 0.55).clamp(1.0, 4.0)), col.mix(Color::rgb(0x1d2529), 0.25));
+            ui.c.fill_rect(Rect::new(i.x + c.position as f32 * k, y, (c.length as f32 * k).max(1.0), (step * 0.55).clamp(1.0, 4.0)), col.mix(ui.t.tone(Color::rgb(0x1d2529)), 0.25));
         }
     } else if let Some(p) = s.session.project.pattern(s.pattern()) {
         let (lo, hi) = p.notes.iter().fold((u16::MAX, 0), |(lo, hi), n| (lo.min(n.key), hi.max(n.key)));
@@ -993,11 +1028,11 @@ fn song(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
 /// The pattern in hand at `x`: ▸ its menu, its name, "+" a new one; where the next one goes.
 fn pattern(ui: &mut Ui, s: &State, x: f32) -> f32 {
     let r = Rect::new(x, FLOW_Y + 4.0, 142.0, 22.0);
-    ui.c.fill_rrect(r, 2.0, Color::rgb(0x1f262a));
-    let dark = Color::rgb(0x252d32);
+    ui.c.fill_rrect(r, 2.0, ui.t.tone(Color::rgb(0x1f262a)));
+    let dark = ui.t.tone(Color::rgb(0x252d32));
     let cell = |ui: &mut Ui, b: Rect, a: Action, hint: String| {
         let hov = ui.hit(b, a, hint);
-        ui.c.fill_rect(b.inset(1.0), if hov { Color::rgb(0x39454b) } else { dark });
+        ui.c.fill_rect(b.inset(1.0), if hov { ui.t.tone(Color::rgb(0x39454b)) } else { dark });
         if hov { WHITE } else { GLYPH }
     };
     let b = Rect::new(r.x, r.y, 18.0, r.h);
@@ -1033,16 +1068,16 @@ pub fn paint_around(ui: &mut Ui, s: &State, f: &FrameInfo) {
 }
 
 fn status(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
-    ui.c.fill_rect_gradient(r, Color::rgb(0x292a2e), STATUS, 0.0);
+    ui.c.fill_rect_gradient(r, ui.t.tone(Color::rgb(0x292a2e)), ui.t.tone(STATUS), 0.0);
     ui.c.fill_rect(Rect::new(r.x, r.y, r.w, 1.0), BLACK);
-    ui.c.fill_rect(Rect::new(r.x, r.y + 1.0, r.w, 1.0), Color::rgb(0x3b3d42));
+    ui.c.fill_rect(Rect::new(r.x, r.y + 1.0, r.w, 1.0), ui.t.tone(Color::rgb(0x3b3d42)));
     ui.hit(r, Action::Swallow, "");
     let (small, text) = (Font::new(12), Font::new(14));
     let cy = r.cy() + 1.0;
-    let line = |ui: &mut Ui, x: f32| ui.c.fill_rect(Rect::new(x, r.y + 8.0, 1.0, r.h - 15.0), Color::rgb(0x55595e));
+    let line = |ui: &mut Ui, x: f32| ui.c.fill_rect(Rect::new(x, r.y + 8.0, 1.0, r.h - 15.0), ui.t.tone(Color::rgb(0x55595e)));
     let d = crate::device::last();
     let hov = ui.hit(Rect::new(r.x, r.y, 470.0, r.h), Action::Lune(LHit::Audio), "The audio device and its settings");
-    let ink = if hov { WHITE } else { Color::rgb(0xd3d8da) };
+    let ink = if hov { WHITE } else { ui.t.tone(Color::rgb(0xd3d8da)) };
     let cells = [
         ("AUDIO DEVICE", 86.0, 122.0, d.as_ref().map_or("none".to_string(), |d| d.name.clone())),
         ("RATE", 38.0, 66.0, d.as_ref().map_or(String::new(), |d| format!("{:.1} kHz", f64::from(d.rate) / 1000.0))),
@@ -1093,12 +1128,12 @@ fn status(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
 
 /// The monitor strip: the output's level, what else shows, and what the loudspeakers get.
 fn monitor(ui: &mut Ui, s: &State, r: Rect) {
-    ui.c.fill_rect(r, METAL);
+    ui.c.fill_rect(r, ui.t.tone(METAL));
     ui.c.fill_rect(Rect::new(r.x, r.y, 1.0, r.h), BLACK);
     ui.hit(r, Action::Swallow, "");
     let p = meter_panel(s);
     screen(ui, p, 4.0);
-    icons::logo(ui.c, p.cx(), p.y + 18.0, 10.0, Color::rgb(0x8d9396));
+    icons::logo(ui.c, p.cx(), p.y + 18.0, 10.0, ui.t.tone(Color::rgb(0x8d9396)));
     let m = meter_rect(s);
     for i in 0..2 {
         let b = Rect::new(if i == 0 { m.x } else { m.right() - 14.0 }, m.y, 14.0, m.h);
@@ -1117,7 +1152,7 @@ fn monitor(ui: &mut Ui, s: &State, r: Rect) {
     }
 
     let low = Rect::span(p.x - 1.0, p.right() + 1.0, r.bottom() - LOWER_H + 5.0, r.bottom() - 98.0);
-    ui.c.fill_rrect(low, 3.0, PANEL);
+    ui.c.fill_rrect(low, 3.0, ui.t.tone(PANEL));
     let title = |ui: &mut Ui, y: f32, l: &str| center(ui, Font::new(13), Rect::new(low.x, y, low.w, 16.0), LABEL, l);
     title(ui, low.y + 4.0, "SHOW");
     let show = [
@@ -1131,7 +1166,7 @@ fn monitor(ui: &mut Ui, s: &State, r: Rect) {
         plate(ui, key(i, low.y + 22.0), l, on.then_some(YELLOW), a, hint);
     }
     let y = low.y + 168.0;
-    ui.c.fill_rect(Rect::new(low.x + 3.0, y - 2.0, low.w - 6.0, 1.0), METAL);
+    ui.c.fill_rect(Rect::new(low.x + 3.0, y - 2.0, low.w - 6.0, 1.0), ui.t.tone(METAL));
     title(ui, y + 1.0, "OUTPUT");
     let l = &s.lune;
     let half = (low.w - 14.0) / 2.0;
@@ -1148,7 +1183,7 @@ fn monitor(ui: &mut Ui, s: &State, r: Rect) {
     ui.hit(k, Action::Lune(LHit::Level), LEVEL_HINT);
     let off = l.gain() == 0.0;
     chrome(ui, k.cx(), k.y + 38.0, 26.0, 1.0 - l.level / lune::LEVEL_MIN, if off { RED } else { Color::rgb(0x8cff1a) });
-    center(ui, bold(13), Rect::new(k.x, k.bottom() - 18.0, k.w, 14.0), if off { RED } else { Color::rgb(0xd5d9db) }, &if l.mute { "MUTE".into() } else { lune::level_text(l.level) });
+    center(ui, bold(13), Rect::new(k.x, k.bottom() - 18.0, k.w, 14.0), if off { RED } else { ui.t.tone(Color::rgb(0xd5d9db)) }, &if l.mute { "MUTE".into() } else { lune::level_text(l.level) });
 }
 
 fn focus(ui: &mut Ui, s: &State, r: Rect) {
@@ -1263,7 +1298,7 @@ pub fn paint_console(ui: &mut Ui, s: &State, r: Rect) {
     }
     s.cables.borrow_mut().clear();
     let w = strip_w(s);
-    ui.c.fill_rect(client, Color::rgb(0x31363a));
+    ui.c.fill_rect(client, ui.t.tone(Color::rgb(0x31363a)));
     let nav = Rect::new(client.x, client.y, NAV_W, client.h);
     let main = Rect::new(client.right() - w - 1.0, client.y, w - 1.0, client.h - 14.0);
     let area = Rect::span(nav.right() + GUTTER, main.x - 4.0, client.y, client.bottom());
@@ -1292,20 +1327,20 @@ pub fn paint_console(ui: &mut Ui, s: &State, r: Rect) {
     // After the strips: these take the clicks of a strip half under them.
     navigator(ui, s, nav);
     let g = Rect::span(nav.right(), area.x, body.y, body.bottom());
-    ui.c.fill_rect(g, STRIP);
+    ui.c.fill_rect(g, ui.t.tone(STRIP));
     ui.hit(g, Action::Swallow, "");
     let mut y = g.y + 3.0;
     for row in Row::ALL {
         let h = plan.row_h(row);
         if h > 0.0 {
             let b = Rect::new(g.x, y, g.w, HEAD_H);
-            ui.c.fill_rect_gradient(b, HEAD.shade(0.02), HEAD.shade(-0.02), 0.0);
+            ui.c.fill_rect_gradient(b, ui.t.tone(HEAD).shade(0.02), ui.t.tone(HEAD).shade(-0.02), 0.0);
             let hov = ui.hit(b, Action::Lune(LHit::Row(row)), "Fold this row of the console");
             chevron(ui, b.cx(), b.cy(), 4.5, false, if hov { YELLOW } else { WHITE });
             y += h;
         }
     }
-    ui.c.fill_rect(Rect::new(g.right() - 1.0, g.y, 1.0, g.h), Color::rgb(0x24282b));
+    ui.c.fill_rect(Rect::new(g.right() - 1.0, g.y, 1.0, g.h), ui.t.tone(Color::rgb(0x24282b)));
     ui.c.fill_rect(Rect::new(g.x, g.bottom() - NAME_H, g.w - 1.0, NAME_H), WHITE);
     strip(ui, s, 0, Rect::new(main.x, body.y, main.w, body.h), &plan);
     let bar = Rect::span(area.x, area.right(), client.bottom() - 12.0, client.bottom() - 2.0);
@@ -1315,13 +1350,13 @@ pub fn paint_console(ui: &mut Ui, s: &State, r: Rect) {
 
 /// Every strip's level in little, `seen` of them framed from `from` on (both along the whole).
 fn overview(ui: &mut Ui, s: &State, r: Rect, list: &[u16], seen: f32, from: f32) {
-    ui.c.fill_rrect(r.outset(1.0), 3.0, Color::rgb(0x6f767a).with_alpha(110));
+    ui.c.fill_rrect(r.outset(1.0), 3.0, ui.t.tone(Color::rgb(0x6f767a)).with_alpha(110));
     ui.c.fill_rrect(r, 2.0, BLACK);
     let i = r.inset(2.0);
-    ui.c.fill_rect(i, Color::rgb(0x131415));
+    ui.c.fill_rect(i, ui.t.tone(Color::rgb(0x131415)));
     let view = Rect::new(i.x + i.w * from, i.y, i.w * seen, i.h);
-    ui.c.fill_rect(view, Color::rgb(0x242728));
-    ui.c.stroke_rrect(view, 0.5, 1.0, Color::rgb(0x55595c));
+    ui.c.fill_rect(view, ui.t.tone(Color::rgb(0x242728)));
+    ui.c.stroke_rrect(view, 0.5, 1.0, ui.t.tone(Color::rgb(0x55595c)));
     ui.live(Live::Meter, r);
     let cell = i.w / (list.len() + 1).max(18) as f32;
     for (k, &n) in list.iter().chain(&[0]).enumerate() {
@@ -1341,7 +1376,7 @@ fn overview(ui: &mut Ui, s: &State, r: Rect, list: &[u16], seen: f32, from: f32)
 
 /// The rows' switches, and the console's keys.
 fn navigator(ui: &mut Ui, s: &State, r: Rect) {
-    ui.c.fill_rect(r, METAL);
+    ui.c.fill_rect(r, ui.t.tone(METAL));
     ui.c.fill_rect(Rect::new(r.right() - 1.0, r.y, 1.0, r.h), BLACK);
     ui.hit(r, Action::Swallow, "");
     let p = Rect::new(r.x + 4.0, r.y + 5.0, r.w - 9.0, 25.0 * Row::ALL.len() as f32 + 96.0);
@@ -1362,7 +1397,7 @@ fn navigator(ui: &mut Ui, s: &State, r: Rect) {
         let on = s.lune.rows[row as usize];
         let hov = ui.hit(b, Action::Lune(LHit::Row(row)), "Show or fold this row of the console");
         ui.c.fill_circle(b.right() - 9.0, b.cy(), 5.0, BLACK);
-        ui.c.fill_circle(b.right() - 9.0, b.cy(), 4.0, if on { YELLOW } else { Color::rgb(0x4a4d4f) });
+        ui.c.fill_circle(b.right() - 9.0, b.cy(), 4.0, if on { YELLOW } else { ui.t.tone(Color::rgb(0x4a4d4f)) });
         mid(ui, bold(12), b.x + 5.0, b.cy(), b.w - 22.0, if on { YELLOW } else if hov { WHITE } else { LABEL }, row.name());
         y += 25.0;
     }
@@ -1370,8 +1405,8 @@ fn navigator(ui: &mut Ui, s: &State, r: Rect) {
     for (i, (l, open)) in [("OPEN", true), ("CLOSE", false)].into_iter().enumerate() {
         let b = Rect::new(p.x + 5.0 + (half + 4.0) * i as f32, y + 4.0, half, 34.0);
         let hov = ui.hit(b, Action::Lune(LHit::Rows(open)), if open { "Open every row" } else { "Fold every row over the fader" });
-        ui.c.fill_rrect(b, 2.0, Color::rgb(0x35393b));
-        ui.c.fill_rrect(b.inset(1.0), 1.0, Color::rgb(if hov { 0x33383a } else { 0x202324 }));
+        ui.c.fill_rrect(b, 2.0, ui.t.tone(Color::rgb(0x35393b)));
+        ui.c.fill_rrect(b.inset(1.0), 1.0, ui.t.tone(Color::rgb(if hov { 0x33383a } else { 0x202324 })));
         center(ui, bold(10), Rect::new(b.x, b.y + 4.0, b.w, 10.0), GLYPH, l);
         chevron(ui, b.cx(), b.y + 23.0, 4.5, !open, GLYPH);
     }
@@ -1380,8 +1415,8 @@ fn navigator(ui: &mut Ui, s: &State, r: Rect) {
         let b = Rect::new(p.x + 5.0 + (half + 4.0) * i as f32, y + 4.0, half, 34.0);
         let on = s.lune.small == small;
         let hov = ui.hit(b, if on { Action::Swallow } else { Action::Lune(LHit::Small) }, "The strips' width");
-        ui.c.fill_rrect(b, 2.0, Color::rgb(0x35393b));
-        ui.c.fill_rrect(b.inset(1.0), 1.0, Color::rgb(if hov && !on { 0x33383a } else { 0x202324 }));
+        ui.c.fill_rrect(b, 2.0, ui.t.tone(Color::rgb(0x35393b)));
+        ui.c.fill_rrect(b.inset(1.0), 1.0, ui.t.tone(Color::rgb(if hov && !on { 0x33383a } else { 0x202324 })));
         let c = if on { YELLOW } else { GLYPH };
         center(ui, bold(10), Rect::new(b.x, b.y + 4.0, b.w, 10.0), c, l);
         let q = if small { 7.0 } else { 12.0 };
@@ -1407,7 +1442,7 @@ fn navigator(ui: &mut Ui, s: &State, r: Rect) {
             ui.c.fill_rect(Rect::new(cx - 0.8, cy - 6.0, 1.6, 5.5), INK);
         } else {
             ui.c.fill_circle(cx, cy, 5.5, INK);
-            ui.c.fill_rect(Rect::new(cx - 3.0, cy - 0.8, 6.0, 1.6), LIGHT);
+            ui.c.fill_rect(Rect::new(cx - 3.0, cy - 0.8, 6.0, 1.6), ui.t.tone(LIGHT));
         }
         center(ui, bold(if m == Modifier::Power { 12 } else { 11 }), Rect::span(k.x + 18.0, k.right(), k.y, k.bottom()), INK, l);
         y += 37.0;
@@ -1429,10 +1464,10 @@ fn strip(ui: &mut Ui, s: &State, n: u16, r: Rect, plan: &Plan) {
     let ses = &s.session;
     let Some(m) = mx::track(ses, n) else { return };
     let selected = s.selected_mixer == n || mx::is_selected(s, n);
-    ui.c.fill_rect(r, if m.enabled { STRIP } else { STRIP.shade(-0.06) });
+    ui.c.fill_rect(r, if m.enabled { ui.t.tone(STRIP) } else { ui.t.tone(STRIP).shade(-0.06) });
     ui.hit(r, Action::Mix(MHit::Strip(n)), mx::name(ses, n));
     let color = tint(s, n);
-    let color = if m.enabled { color } else { color.mix(STRIP, 0.55) };
+    let color = if m.enabled { color } else { color.mix(ui.t.tone(STRIP), 0.55) };
     ui.c.fill_rect(Rect::new(r.x, r.y, r.w, 3.0), color);
     let wide = r.w > 80.0;
     let mut y = r.y + 3.0;
@@ -1442,7 +1477,7 @@ fn strip(ui: &mut Ui, s: &State, n: u16, r: Rect, plan: &Plan) {
             continue;
         }
         let head = Rect::new(r.x, y, r.w, HEAD_H);
-        ui.c.fill_rect_gradient(head, HEAD.shade(0.02), HEAD.shade(-0.02), 0.0);
+        ui.c.fill_rect_gradient(head, ui.t.tone(HEAD).shade(0.02), ui.t.tone(HEAD).shade(-0.02), 0.0);
         center(ui, bold(13), head, WHITE, row.name());
         let b = Rect::new(r.x + 6.0, y + HEAD_H + 4.0, r.w - 12.0, h - HEAD_H - 8.0);
         match row {
@@ -1463,14 +1498,14 @@ fn strip(ui: &mut Ui, s: &State, n: u16, r: Rect, plan: &Plan) {
                 let out = output(s, n);
                 let label = out.map_or_else(|| if n == 0 { mx::output_label(ses, 0) } else { "NONE".into() }, |d| if d == 0 { "MAIN".into() } else { mx::name(ses, d) });
                 let act = if n == 0 { LHit::On(0, MHit::Output) } else { LHit::OutTo(n) };
-                let under = out.map_or(if n == 0 { Color::rgb(0x8d9396) } else { RED }, |d| tint(s, d));
+                let under = out.map_or(if n == 0 { ui.t.tone(Color::rgb(0x8d9396)) } else { RED }, |d| tint(s, d));
                 tile(ui, b, &label, WHITE, Some(under), Action::Lune(act), "Where this track goes (right-click: the audio device's output)");
             }
             Row::Fader => {}
         }
         y += h;
     }
-    ui.c.fill_rect(Rect::new(r.right() - 1.0, r.y, 1.0, y - r.y), Color::rgb(0x31363a));
+    ui.c.fill_rect(Rect::new(r.right() - 1.0, r.y, 1.0, y - r.y), ui.t.tone(Color::rgb(0x31363a)));
 
     let name = Rect::new(r.x, r.bottom() - NAME_H, r.w, NAME_H);
     if plan.rows[Row::Fader as usize] {
@@ -1481,7 +1516,7 @@ fn strip(ui: &mut Ui, s: &State, n: u16, r: Rect, plan: &Plan) {
     let (tag, line) = (Rect::new(name.x, name.y + 1.0, name.w, NAME_H - 8.0), Rect::new(name.x, name.bottom() - 6.0, name.w, 6.0));
     if selected {
         ui.c.fill_rect(tag, color);
-        ui.c.fill_rect(tag.inset(1.0), Color::rgb(0x1a2025));
+        ui.c.fill_rect(tag.inset(1.0), ui.t.tone(Color::rgb(0x1a2025)));
     } else {
         ui.c.fill_rect(tag, color);
     }
@@ -1498,8 +1533,8 @@ fn faceplate(ui: &mut Ui, s: &State, n: u16, m: &os_model::MixerTrack, r: Rect, 
     let ses = &s.session;
     ui.c.fill_rect(r, BLACK);
     let p = Rect::new(r.x, r.y + 1.0, r.w - 1.0, r.h - 2.0);
-    ui.c.fill_rrect(p, 1.5, if selected { Color::rgb(0x9fe0dc) } else { Color::rgb(0xd2d4d5) });
-    ui.c.fill_rect_gradient(p.inset(1.0), Color::rgb(0xb7b8b8), Color::rgb(0x7b7c7c), 1.0);
+    ui.c.fill_rrect(p, 1.5, if selected { Color::rgb(0x9fe0dc) } else { ui.t.tone(Color::rgb(0xd2d4d5)) });
+    ui.c.fill_rect_gradient(p.inset(1.0), ui.t.tone(Color::rgb(0xb7b8b8)), ui.t.tone(Color::rgb(0x7b7c7c)), 1.0);
 
     let b = Rect::new(p.x + 6.0, p.y + 7.0, p.w - 12.0, 24.0);
     screen(ui, b, 3.0);
@@ -1510,7 +1545,7 @@ fn faceplate(ui: &mut Ui, s: &State, n: u16, m: &os_model::MixerTrack, r: Rect, 
     center(ui, f, half, if hov { WHITE } else { READ }, "READ");
     if bus {
         let half = Rect::new(b.cx(), b.y, b.w / 2.0, b.h);
-        ui.c.fill_rect(Rect::new(half.x, b.y + 5.0, 1.0, b.h - 10.0), Color::rgb(0x4b4e50));
+        ui.c.fill_rect(Rect::new(half.x, b.y + 5.0, 1.0, b.h - 10.0), ui.t.tone(Color::rgb(0x4b4e50)));
         let on = s.lune.spill == Some(n);
         let hov = ui.hit(half, Action::Lune(LHit::Spill(n)), "Spill: show only this bus and what feeds it");
         center(ui, f, half, if on { YELLOW } else if hov { WHITE } else { GLYPH }, "SPILL");
@@ -1546,12 +1581,12 @@ fn faceplate(ui: &mut Ui, s: &State, n: u16, m: &os_model::MixerTrack, r: Rect, 
     screen(ui, q, 3.0);
     let v = db_text(mx::volume(ses, n));
     let v = v.trim_end_matches(" dB").trim_end_matches("dB");
-    center(ui, bold(if wide { 12 } else { 10 }), Rect::new(q.x, q.bottom() - 17.0, q.w, 12.0), Color::rgb(0xd5d9db), v);
+    center(ui, bold(if wide { 12 } else { 10 }), Rect::new(q.x, q.bottom() - 17.0, q.w, 12.0), ui.t.tone(Color::rgb(0xd5d9db)), v);
     let bars = Rect::new(q.x + 5.0, q.y + 6.0, if wide { 9.0 } else { 15.0 }, (q.h - 46.0).max(4.0));
     track_meter(ui, bars, s, n);
     let b = Rect::new(q.cx() - 8.0, q.bottom() - 34.0, 16.0, 14.0);
     let hov = ui.hit(b, Action::Mix(MHit::Polarity(n)), "Reverse the polarity");
-    ui.c.fill_rrect(b, 1.5, Color::rgb(0x33383a));
+    ui.c.fill_rrect(b, 1.5, ui.t.tone(Color::rgb(0x33383a)));
     center(ui, bold(12), b, if m.polarity { YELLOW } else if hov { WHITE } else { LABEL }, "\u{d8}");
     if wide {
         for (y, l) in meter_marks(bars, 11.0) {
@@ -1571,7 +1606,7 @@ fn faceplate(ui: &mut Ui, s: &State, n: u16, m: &os_model::MixerTrack, r: Rect, 
 fn tile(ui: &mut Ui, r: Rect, text: &str, ink: Color, under: Option<Color>, action: Action, hint: &str) {
     let hov = ui.hit(r, action, hint.to_string());
     ui.c.fill_rrect(r, 3.0, BLACK);
-    ui.c.fill_rect_gradient(r.inset(2.0), Color::rgb(if hov { 0x34383a } else { 0x272a2b }), Color::rgb(0x1a1c1d), 1.0);
+    ui.c.fill_rect_gradient(r.inset(2.0), ui.t.tone(Color::rgb(if hov { 0x34383a } else { 0x272a2b })), ui.t.tone(Color::rgb(0x1a1c1d)), 1.0);
     if let Some(c) = under {
         ui.c.fill_rect(Rect::new(r.x + 3.0, r.bottom() - 5.0, r.w - 6.0, 2.0), c);
     }
@@ -1587,9 +1622,9 @@ fn output(s: &State, n: u16) -> Option<u16> {
 
 /// An empty place with its "+".
 fn empty(ui: &mut Ui, r: Rect, hov: bool) {
-    ui.c.fill_rrect(r, 2.0, Color::rgb(if hov { 0x454849 } else { 0x343637 }));
-    ui.c.fill_rrect(r.inset(1.0), 1.0, Color::rgb(if hov { 0x3c3f40 } else { 0x2b2d2e }));
-    center(ui, Font::new(16), r, if hov { WHITE } else { Color::rgb(0x707577) }, "+");
+    ui.c.fill_rrect(r, 2.0, ui.t.tone(Color::rgb(if hov { 0x454849 } else { 0x343637 })));
+    ui.c.fill_rrect(r.inset(1.0), 1.0, ui.t.tone(Color::rgb(if hov { 0x3c3f40 } else { 0x2b2d2e })));
+    center(ui, Font::new(16), r, if hov { WHITE } else { ui.t.tone(Color::rgb(0x707577)) }, "+");
 }
 
 fn inserts(ui: &mut Ui, s: &State, n: u16, b: Rect, seen: usize, wide: bool) {
@@ -1609,8 +1644,8 @@ fn inserts(ui: &mut Ui, s: &State, n: u16, b: Rect, seen: usize, wide: bool) {
             continue;
         };
         let on = m.slot_on.get(k).copied().unwrap_or(true) && m.slots_enabled;
-        let own = mx::slot_color(ses, n, slot).map(super::rgb).unwrap_or(Color::rgb(0x6c6d6f));
-        let face = if on { own } else { Color::rgb(0x3b3d3f) };
+        let own = mx::slot_color(ses, n, slot).map(super::rgb).unwrap_or(ui.t.tone(Color::rgb(0x6c6d6f)));
+        let face = if on { own } else { ui.t.tone(Color::rgb(0x3b3d3f)) };
         let face = if hov { face.shade(0.06) } else { face };
         ui.c.fill_rrect(r, 2.0, face.shade(0.12));
         ui.c.fill_rect_gradient(r.inset(1.0), face, face.shade(-0.06), 1.0);
@@ -1638,7 +1673,7 @@ fn sends(ui: &mut Ui, s: &State, n: u16, b: Rect, seen: usize) {
         match to.get(k) {
             Some(&d) if more == 0 || k + 1 < seen => {
                 let hov = ui.hit(r, Action::Lune(LHit::Send(n, d)), "Send (click: where it goes)");
-                ui.c.fill_rrect(r, 2.0, Color::rgb(if hov { 0x565b5e } else { 0x3f4447 }));
+                ui.c.fill_rrect(r, 2.0, ui.t.tone(Color::rgb(if hov { 0x565b5e } else { 0x3f4447 })));
                 ui.c.fill_rect(Rect::new(r.x + 1.0, r.bottom() - 3.0, r.w - 20.0, 2.0), tint(s, d));
                 mid(ui, bold(12), r.x + 4.0, r.cy() - 1.0, r.w - 23.0, WHITE, &mx::name(ses, d));
                 knob(ui, r.right() - 9.0, r.cy(), 7.5, KnobId::Send(n, d), s, false);
@@ -1664,13 +1699,13 @@ fn eq(ui: &mut Ui, s: &State, n: u16, r: Rect) {
     }
     let i = r.inset(2.0);
     for k in 1..4 {
-        ui.c.fill_rect(Rect::new(i.x + i.w * k as f32 / 4.0, i.y, 1.0, i.h), Color::rgb(0x2d3132));
+        ui.c.fill_rect(Rect::new(i.x + i.w * k as f32 / 4.0, i.y, 1.0, i.h), ui.t.tone(Color::rgb(0x2d3132)));
     }
-    ui.c.fill_rect(Rect::new(i.x, r.cy(), i.w, 1.0), Color::rgb(0x43484a));
+    ui.c.fill_rect(Rect::new(i.x, r.cy(), i.w, 1.0), ui.t.tone(Color::rgb(0x43484a)));
     if ui.c.visible(r) {
         ui.c.push_clip(i);
         let flat = m.eq.iter().all(|b| b[0] == 0);
-        ui.c.polyline(&super::mixer::eq_points(m.eq, r), 1.6, if flat { Color::rgb(0x6d7476) } else { YELLOW });
+        ui.c.polyline(&super::mixer::eq_points(m.eq, r), 1.6, if flat { ui.t.tone(Color::rgb(0x6d7476)) } else { YELLOW });
         ui.c.pop_clip();
     }
 }
@@ -1707,11 +1742,11 @@ pub fn rulers_head(ui: &mut Ui, s: &State, x: f32, w: f32, l: &Rulers) {
     ui.hit(all, Action::Swallow, "");
     let row = |ui: &mut Ui, r: Rect, name: &str| {
         let r = at(r);
-        ui.c.fill_rect(Rect::new(r.x, r.y, r.w - 1.0, r.h - 1.0), METAL);
-        mid(ui, bold(13), r.x + 6.0, r.cy(), r.w - 10.0, Color::rgb(0xd9dddf), name);
+        ui.c.fill_rect(Rect::new(r.x, r.y, r.w - 1.0, r.h - 1.0), ui.t.tone(METAL));
+        mid(ui, bold(13), r.x + 6.0, r.cy(), r.w - 10.0, ui.t.tone(Color::rgb(0xd9dddf)), name);
     };
     let dots = Rect::span(x, x + DOTS_W - 1.0, l.loops.y, l.tracks.y - 1.0);
-    ui.c.fill_rect(dots, METAL);
+    ui.c.fill_rect(dots, ui.t.tone(METAL));
     let b = Rect::new(dots.x + 2.0, dots.cy() - 16.0, dots.w - 4.0, 32.0);
     let hov = ui.hit(b, Action::PlOptions, "Arranger options");
     for k in [-1.0, 0.0, 1.0] {
@@ -1732,7 +1767,7 @@ pub fn rulers_head(ui: &mut Ui, s: &State, x: f32, w: f32, l: &Rulers) {
         x1 -= w;
         Rect::new(x1, bar.y + 3.0, w - 1.0, bar.h - 7.0)
     };
-    let face = |ui: &mut Ui, b: Rect| ui.c.fill_rect_gradient(b, Color::rgb(0x33393d), Color::rgb(0x2b3135), 1.0);
+    let face = |ui: &mut Ui, b: Rect| ui.c.fill_rect_gradient(b, ui.t.tone(Color::rgb(0x33393d)), ui.t.tone(Color::rgb(0x2b3135)), 1.0);
     let b = cell(33.0);
     face(ui, b);
     let hov = ui.hit(b, Action::AutoScroll, "Auto scrolling: the view follows the playhead");
@@ -1765,7 +1800,7 @@ pub fn rulers_head(ui: &mut Ui, s: &State, x: f32, w: f32, l: &Rulers) {
 
     // TRACKS: lighter metal, with the clips' list, the leveler and a new track.
     let t = Rect::new(x, l.tracks.y, w - 1.0, l.tracks.h - 1.0);
-    ui.c.fill_rect_gradient(t, Color::rgb(0x6a7276), Color::rgb(0x626a6e), 0.0);
+    ui.c.fill_rect_gradient(t, ui.t.tone(Color::rgb(0x6a7276)), ui.t.tone(Color::rgb(0x626a6e)), 0.0);
     mid(ui, bold(13), x + DOTS_W + 6.0, t.cy(), 80.0, WHITE, "TRACKS");
     let b = Rect::new(x + 1.0, t.y, DOTS_W - 2.0, t.h);
     let hov = ui.hit(b, Action::Lune(LHit::Clips), "The project's clips and patterns, left of the tracks");
@@ -1776,22 +1811,22 @@ pub fn rulers_head(ui: &mut Ui, s: &State, x: f32, w: f32, l: &Rulers) {
     let (label, lit) = crate::leveler_ui::label(s);
     let b = Rect::new(t.right() - 122.0, t.y + 1.0, 88.0, t.h - 2.0);
     let hov = ui.hit(b, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word");
-    ui.c.fill_rrect(b, 2.0, if lit { YELLOW } else { Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 }) });
+    ui.c.fill_rrect(b, 2.0, if lit { YELLOW } else { ui.t.tone(Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 })) });
     center(ui, bold(12), b, if lit { BLACK } else { WHITE }, &label);
     let b = Rect::new(t.right() - 30.0, t.y + 1.0, 26.0, t.h - 2.0);
     let hov = ui.hit(b, Action::Mix(MHit::Add), "One more mixer track");
-    ui.c.fill_rrect(b, 2.0, Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 }));
+    ui.c.fill_rrect(b, 2.0, ui.t.tone(Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 })));
     center(ui, bold(15), b, WHITE, "+");
 }
 
 /// What is under the headers and the grid: the zoom keys at the right of the scroll bar.
 pub fn timeline_foot(ui: &mut Ui, r: Rect, keys: f32) {
-    ui.c.fill_rect(r, STATUS);
+    ui.c.fill_rect(r, ui.t.tone(STATUS));
     ui.hit(r, Action::Swallow, "");
     for (i, (l, more, hint)) in [("\u{2212}", false, "Zoom out"), ("+", true, "Zoom in")].into_iter().enumerate() {
         let b = Rect::new(keys + 17.0 * i as f32, r.y + 1.0, 16.0, r.h - 2.0);
         let hov = ui.hit(b, Action::Lune(LHit::Zoom(more)), hint);
-        ui.c.fill_rect(b, Color::rgb(if hov { 0x4a5054 } else { 0x343a3e }));
+        ui.c.fill_rect(b, ui.t.tone(Color::rgb(if hov { 0x4a5054 } else { 0x343a3e })));
         center(ui, bold(14), b, if hov { WHITE } else { GLYPH }, l);
     }
 }
@@ -1812,8 +1847,8 @@ pub fn row_color(s: &State, row: u16) -> Color {
 
 /// A line of a header's dark box: its name in grey, its value in white.
 fn line(ui: &mut Ui, b: Rect, label: &str, value: &str, ink: Color) {
-    ui.c.fill_rect(b, WELL);
-    ui.c.fill_rect(Rect::new(b.x, b.bottom() - 1.0, b.w, 1.0), Color::rgb(0x20272a));
+    ui.c.fill_rect(b, ui.t.tone(WELL));
+    ui.c.fill_rect(Rect::new(b.x, b.bottom() - 1.0, b.w, 1.0), ui.t.tone(Color::rgb(0x20272a)));
     mid(ui, Font::new(12), b.x + 5.0, b.cy(), 32.0, LABEL, label);
     mid(ui, bold(12), b.x + 38.0, b.cy(), b.w - 41.0, ink, value);
 }
@@ -1830,7 +1865,7 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
     let heard = heard(s, row);
     let ses = &s.session;
     let own = row_color(s, row);
-    let c = if on { own } else { own.mix(METAL, 0.6) };
+    let c = if on { own } else { own.mix(ui.t.tone(METAL), 0.6) };
     if s.playlist.track == row {
         ui.c.stroke_rrect(r.inset(0.5), 0.0, 2.0, c);
     }
@@ -1869,19 +1904,19 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
     let kw = bw / 4.0;
     let kx = bx + bw - kw * keys.len() as f32;
     let b = Rect::new(kx, ky, bx + bw - kx, kh);
-    ui.c.fill_rrect(b, 2.0, WELL);
+    ui.c.fill_rrect(b, 2.0, ui.t.tone(WELL));
     for (i, (l, lit, a, hint)) in keys.iter().rev().enumerate() {
         let k = Rect::new(b.right() - kw * (i + 1) as f32, b.y, kw, b.h);
         let hov = ui.hit(k, a.clone(), *hint);
         if let Some(c) = lit {
             ui.c.fill_rrect(k.inset(1.5), 1.5, *c);
         } else {
-            ui.c.fill_rect(Rect::new(k.x, k.y + 3.0, 1.0, k.h - 6.0), Color::rgb(0x1d2427));
+            ui.c.fill_rect(Rect::new(k.x, k.y + 3.0, 1.0, k.h - 6.0), ui.t.tone(Color::rgb(0x1d2427)));
         }
         if *l == "\u{25cf}" {
             ui.c.fill_circle(k.cx(), k.cy(), 4.2, if lit.is_some() { WHITE } else { Color::rgb(0xa63b42) });
         } else {
-            center(ui, bold(13), k, lit.map_or(if hov { WHITE } else { Color::rgb(0xc4cacd) }, ink_on), l);
+            center(ui, bold(13), k, lit.map_or(if hov { WHITE } else { ui.t.tone(Color::rgb(0xc4cacd)) }, ink_on), l);
         }
     }
 

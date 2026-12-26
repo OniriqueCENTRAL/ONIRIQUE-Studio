@@ -31,7 +31,9 @@ merci à eux. L'historique complet de leur travail est conservé dans ce dépôt
 - Projets FL Studio : retard des plugins compensé même quand il est annoncé tard, projets aux canaux incomplets, sortie
   invalide d'un plugin coupée au lieu de tout faire taire.
 - LEVELER : égalise les voix des pistes choisies, mot par mot.
-- Raccourcis clavier de FL Studio, valeur affichée quand on tourne un potard, souris plus réactive.
+- Chaque interface a ses thèmes, son navigateur, ses réglages et ses raccourcis : ceux de FL Studio dans Studio, ceux de
+  LUNA dans Lune (la liste est dans HELP > Keyboard shortcuts).
+- Dans Studio, raccourcis clavier de FL Studio, valeur affichée quand on tourne un potard, souris plus réactive.
 - Jusqu'à 64 effets par piste de mixeur.
 - Import depuis FL Studio : modèles, préréglages de mixeur, thèmes, dossiers et projets récents.
 - Une page « Stream » pour garder [ONIRIQUE STREAM](https://onirique.store/boutique) actif dans tous les projets.

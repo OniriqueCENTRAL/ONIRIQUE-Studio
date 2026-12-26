@@ -224,6 +224,8 @@ impl Shell {
                         app::Cursor::NsResize => CursorIcon::NsResize,
                         app::Cursor::NwseResize => CursorIcon::NwseResize,
                         app::Cursor::NeswResize => CursorIcon::NeswResize,
+                        app::Cursor::Text => CursorIcon::Text,
+                        app::Cursor::Grab => CursorIcon::Grab,
                     });
                 }
             }

@@ -240,6 +240,12 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
             clip_paint(ui, s, &g, i, c);
         }
     }
+    if let Some((r, on)) = crate::lune_edit::lit(s, &g) {
+        ui.c.fill_rect(r, if on { Color::rgb(0x6fc3ff).with_alpha(56) } else { Color::rgb(0xffffff) });
+        if on {
+            ui.c.stroke_rrect(r, 0.0, 1.0, Color::rgb(0x8fd2ff));
+        }
+    }
     stack_edges(ui, s, &g, grid);
     ripples(ui, s, &g);
     // Performance mode: the part of the zone the MIDI channel's notes reach (spec: ui/performance-mode.md §3).
@@ -1446,7 +1452,7 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
     // The fades count the song's milliseconds (`pl::ms_px`), the window the sample's.
     let fade_ms = pl::fade_ms_per_tick(&s.session);
     let total_ms = f64::from(c.length) * fade_ms;
-    let (fin, fout, gain) = (c.stored_fade_in(), c.stored_fade_out(), f64::from(c.gain()));
+    let (fin, fout, gain) = (c.stored_fade_in(), c.stored_fade_out(), f64::from(c.gain() * if s.lune.on { s.lune.waves } else { 1.0 }));
     // Gain of the fades `d` px into the body (the engine's law, os_model::fade_curve).
     let shape = |d: f64| -> f64 {
         let ms = (side + d) / ppt * fade_ms;
@@ -1484,6 +1490,9 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
         let Some((lo, hi)) = range(d, d + px) else { break };
         let k = shape(d + px * 0.5) * amp;
         let (mut yt, mut yb) = (mid - f64::from(hi.clamp(-1.0, 1.0)) * k, mid - f64::from(lo.clamp(-1.0, 1.0)) * k);
+        if s.lune.on && s.lune.waves > 1.0 {
+            (yt, yb) = (yt.max(mid - amp), yb.min(mid + amp));
+        }
         // Keep a hairline where the column is flat (a DC sample, silence).
         if yb - yt < 0.7 {
             let m = (yt + yb) / 2.0;
@@ -2011,10 +2020,12 @@ fn popup_list(ui: &mut Ui, items: &[pl::PItem], x: f32, y: f32, screen: (f32, f3
     let font = Font::new(14);
     let mut lw: f32 = 80.0;
     let mut kw: f32 = 0.0;
+    // Lune writes her own keys.
+    let key_of = |it: &pl::PItem| if fx.s.lune.on { crate::lune_keys::beside(fx.s.keys_of(), it) } else { it.key };
     for it in items {
         lw = lw.max(ui.c.text_width(font, &it.label));
         if !it.key.is_empty() {
-            kw = kw.max(ui.c.text_width(font.italic(), it.key));
+            kw = kw.max(ui.c.text_width(font.italic(), key_of(it)));
         }
     }
     let cw = 20.0 + lw + if kw > 0.0 { kw + 24.0 } else { 12.0 } + 14.0;
@@ -2130,7 +2141,7 @@ fn popup_list(ui: &mut Ui, items: &[pl::PItem], x: f32, y: f32, screen: (f32, f3
         let right = rr.right() - if it.children.is_empty() { 8.0 } else { 16.0 };
         if !it.key.is_empty() {
             let sc = if live { t.menu_pop_shortcut } else { t.menu_pop_dim.mix(t.menu_pop, 0.35) };
-            ui.c.text_right(font.italic(), right, rr.y + 3.0 + dy, sc, it.key);
+            ui.c.text_right(font.italic(), right, rr.y + 3.0 + dy, sc, key_of(it));
         }
         if !it.children.is_empty() {
             let ax = rr.right() - 11.0;

@@ -16,14 +16,15 @@ use os_theme::{fl, Color, FlTheme, Palette};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// The user's themes folder (`themes` in the user folder; in tests, under the test's theme folder).
-pub fn user_dir() -> Option<PathBuf> {
-    crate::user_dir::theme_dir().map(|d| d.join("themes"))
+/// The user's themes folder (`themes` in the user folder, `themes-lune` for the interface Lune's; in tests, under the
+/// test's theme folder).
+pub fn user_dir(lune: bool) -> Option<PathBuf> {
+    crate::user_dir::theme_dir().map(|d| d.join(if lune { "themes-lune" } else { "themes" }))
 }
 
 /// The user's themes: (name, text) of each `.flstheme` in `user_dir`, by name.
-pub fn user_themes() -> Vec<(String, String)> {
-    let Some(d) = user_dir() else { return Vec::new() };
+pub fn user_themes(lune: bool) -> Vec<(String, String)> {
+    let Some(d) = user_dir(lune) else { return Vec::new() };
     let Ok(rd) = std::fs::read_dir(&d) else { return Vec::new() };
     let mut v: Vec<_> = rd
         .flatten()
@@ -250,21 +251,24 @@ impl App {
     pub fn theme_restore(&mut self, s: Snap) {
         self.theme = crate::app::skin_theme(self.design(), &self.theme.name.clone(), s.text.as_deref());
         os_theme::set_current(&self.theme.colors);
-        if let Some(d) = crate::user_dir::theme_dir() {
-            match &s.text {
-                Some(t) => {
-                    let _ = std::fs::create_dir_all(&d);
-                    let _ = std::fs::write(d.join("current.flstheme"), t);
-                }
-                None => {
-                    let _ = std::fs::remove_file(d.join("current.flstheme"));
-                }
-            }
-        }
         self.state.fl_text = s.text;
         self.state.theme_base = s.base;
+        self.theme_store();
         self.sync_preset();
         self.invalidate();
+    }
+
+    /// The interface changed: its own theme, its own list of themes, and undo steps of its own.
+    pub fn theme_of_interface(&mut self) {
+        let on = self.state.lune.on;
+        self.picker_close();
+        self.theme = crate::app::load_theme(on);
+        crate::wallpaper::forget();
+        let text = crate::app::saved_fl_text(on);
+        (self.state.theme_base, self.state.fl_text) = (text.clone(), text);
+        let st = &mut self.state.settings;
+        (st.name_edit, st.history, st.scroll) = (None, History::default(), 0.0);
+        self.reload_themes();
     }
 
     /// Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y while the Theme page is open: theme undo / redo. Returns whether the key was taken.
@@ -371,7 +375,7 @@ impl App {
             }
             ThemeCmd::Show(i) => {
                 let name = self.state.settings.themes.get(i)?.0.clone();
-                let path = user_dir()?.join(format!("{name}.flstheme"));
+                let path = user_dir(self.state.lune.on)?.join(format!("{name}.flstheme"));
                 show_in_folder(&path);
                 None
             }
@@ -395,7 +399,7 @@ impl App {
         let msg = match e.target {
             NameTarget::Delete(i) => {
                 let Some((name, _)) = themes.get(i).filter(|_| i >= user_from) else { return self.name_close() };
-                let r = user_dir().map(|d| std::fs::remove_file(d.join(format!("{name}.flstheme"))));
+                let r = user_dir(self.state.lune.on).map(|d| std::fs::remove_file(d.join(format!("{name}.flstheme"))));
                 self.state.settings.name_edit = None;
                 self.reload_themes();
                 match r {
@@ -422,7 +426,7 @@ impl App {
                             self.state.message = Some(format!("You have a theme called \"{name}\" already"));
                             return self.invalidate();
                         }
-                        let r = user_dir().map(|d| std::fs::rename(d.join(format!("{old}.flstheme")), d.join(format!("{name}.flstheme"))));
+                        let r = user_dir(self.state.lune.on).map(|d| std::fs::rename(d.join(format!("{old}.flstheme")), d.join(format!("{name}.flstheme"))));
                         self.state.settings.name_edit = None;
                         self.reload_themes();
                         match r {
@@ -484,7 +488,7 @@ impl App {
     }
 
     fn write_user_theme(&self, name: &str, text: &str) -> std::io::Result<()> {
-        let d = user_dir().ok_or_else(|| std::io::Error::other("no user folder"))?;
+        let d = user_dir(self.state.lune.on).ok_or_else(|| std::io::Error::other("no user folder"))?;
         std::fs::create_dir_all(&d)?;
         std::fs::write(d.join(format!("{name}.flstheme")), text)
     }
@@ -496,16 +500,20 @@ impl App {
         self.invalidate();
     }
 
-    /// The Themes tiles: the Lemon and Citrus themes, the built-in themes, then the user's (`user_dir`).
+    /// The Themes tiles: the Lemon and Citrus themes, the built-in themes, then the user's (`user_dir`). Those of the
+    /// interface in use only.
     pub fn theme_list(&mut self) {
+        let on = self.state.lune.on;
         let st = &mut self.state.settings;
+        let own = |(_, t): &(String, String)| crate::lune::is_lune(t) == on;
         st.themes = os_theme::Design::ALL
             .iter()
             .map(|d| (d.label().to_string(), os_theme::design::skin_text(*d)))
             .chain(os_theme::presets::PRESETS.iter().map(|(n, t)| (n.to_string(), t.to_string())))
+            .filter(own)
             .collect();
         st.user_from = st.themes.len();
-        st.themes.extend(user_themes());
+        st.themes.extend(user_themes(on).into_iter().filter(own));
     }
 
     /// The rect of the Settings button `label` drawn last frame.

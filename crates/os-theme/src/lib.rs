@@ -20,6 +20,7 @@ use std::fmt;
 pub mod design;
 pub mod fl;
 pub mod presets;
+pub mod tone;
 pub mod waves;
 pub use design::{Design, Style};
 pub use fl::FlTheme;
@@ -172,11 +173,13 @@ macro_rules! tokens {
             /// Piano roll grid line strength, a `.flstheme`'s `PRGridContrast` / 100 (spec: ui/flstheme.md §3): the
             /// beat, step, bar and key row lines differ from their row by this share of their usual difference.
             pub pr_lines: f32,
+            /// The interface Lune's theme (`FlTheme::square`): how its greys are drawn (`Palette::tone`).
+            pub lune: Option<tone::Tone>,
         }
 
         impl Default for Palette {
             fn default() -> Self {
-                Palette { $($name: Color::rgb($hex),)* xf: fl::Xform::default(), style: Style::CITRUS, waves: Vec::new(), wallpaper: None, pl_lines: 1.0, pr_lines: 1.0 }
+                Palette { $($name: Color::rgb($hex),)* xf: fl::Xform::default(), style: Style::CITRUS, waves: Vec::new(), wallpaper: None, pl_lines: 1.0, pr_lines: 1.0, lune: None }
             }
         }
 
@@ -200,7 +203,7 @@ macro_rules! tokens {
 
             fn map(&self, f: impl Fn(Color) -> Color) -> Palette {
                 let (xf, style, waves, wallpaper) = (self.xf.clone(), self.style, self.waves.clone(), self.wallpaper.clone());
-                Palette { $($name: f(self.$name),)* xf, style, waves, wallpaper, pl_lines: self.pl_lines, pr_lines: self.pr_lines }
+                Palette { $($name: f(self.$name),)* xf, style, waves, wallpaper, pl_lines: self.pl_lines, pr_lines: self.pr_lines, lune: self.lune }
             }
 
             /// Playlist line colour `c` at the theme's line strength (`line_at` over `grid`; spec: ui/flstheme.md §3,
@@ -360,6 +363,10 @@ tokens! {
 /// `t.led(..)` (enable LEDs). Under the default theme each returns the literal unchanged; under an imported theme
 /// it follows the same mapping as the named tokens of that role (spec: ui/flstheme.md §4).
 impl Palette {
+    /// Grey `c` of the interface Lune in the theme in use.
+    pub fn tone(&self, c: Color) -> Color {
+        self.lune.map_or(c, |t| t.apply(c))
+    }
     pub fn s(&self, hex: u32) -> Color {
         self.xf.surface(Color::rgb(hex))
     }

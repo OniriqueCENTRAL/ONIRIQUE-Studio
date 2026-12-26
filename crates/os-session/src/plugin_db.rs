@@ -309,6 +309,17 @@ pub struct FileScan {
     pub error: String,
     #[serde(default)]
     pub plugins: Vec<Record>,
+    /// The version of this program that gave the file its second try (`Mode::Failed`).
+    #[serde(default)]
+    pub retried: String,
+}
+
+impl FileScan {
+    /// A file that failed is tried once more by each version of the program, alone and with more time: on a slow or
+    /// busy computer a good plugin may not load in time, or not next to others.
+    pub fn second_try(&self) -> bool {
+        self.status.failed() && self.retried != env!("CARGO_PKG_VERSION")
+    }
 }
 
 /// The scan results: `plugin_cache.json` (§5).
@@ -451,6 +462,39 @@ pub fn discover(dirs: &[SearchDir], native: Vec<PathBuf>) -> Vec<Found> {
     out
 }
 
+/// Adds the plugin files FL Studio knows that the folders did not give: FL keeps an `.nfo` file per plugin in its plugin
+/// `database`, with the plugin's file (`ps_file_filename_0=C:\...`), also for folders only FL was told about. A folder
+/// switched off here stays off.
+pub fn add_known_to_fl(found: &mut Vec<Found>, dirs: &[SearchDir], database: &Path) {
+    let mut seen: HashSet<String> = found.iter().map(|f| path_key(&f.path)).collect();
+    let mut folders = vec![database.to_path_buf()];
+    while let Some(dir) = folders.pop() {
+        for p in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                folders.push(p);
+                continue;
+            }
+            let Some(text) = p.extension().filter(|e| e.eq_ignore_ascii_case("nfo")).and_then(|_| std::fs::read(&p).ok()) else { continue };
+            let text = String::from_utf8_lossy(&text);
+            let Some(file) = text.lines().find_map(|l| l.strip_prefix("ps_file_filename_0=")).map(|f| PathBuf::from(f.trim())) else { continue };
+            // A VST 3 bundle is its folder; FL names the module inside.
+            let bundle = file.ancestors().skip(1).find(|a| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("vst3"))).map(Path::to_path_buf);
+            let file = bundle.unwrap_or(file);
+            let format = match file.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
+                Some("clap") if os_clap::is_plugin(&file) => Format::Clap,
+                Some("vst3") if cfg!(feature = "vst3") && file.exists() => Format::Vst3,
+                #[cfg(feature = "vst2")]
+                Some(x) if x == os_vst2::EXTENSION && os_vst2::is_plugin(&file) => Format::Vst2,
+                _ => continue,
+            };
+            let off = dirs.iter().any(|d| !d.on && file.ancestors().any(|a| same_path(a, &d.path)));
+            if !off && !builtin_file(&file) && seen.insert(path_key(&file)) {
+                found.push(Found { path: file, format });
+            }
+        }
+    }
+}
+
 /// The formats a folder is searched for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Formats {
@@ -525,6 +569,8 @@ pub enum Mode {
     Changed,
     /// Every file (Rescan all).
     All,
+    /// The files that failed and get a second try (`FileScan::second_try`).
+    Failed,
 }
 
 /// What scanning one file gave.
@@ -559,11 +605,16 @@ pub fn sweep(
     let old_by: HashMap<(String, &str), &FileScan> = old.files.iter().map(|f| ((path_key(Path::new(&f.path)), f.format.as_str()), f)).collect();
     let mut files: Vec<Option<FileScan>> = vec![None; found.len()];
     let mut todo = Vec::new();
+    let again = |p: &FileScan| match mode {
+        Mode::Changed => p.status.failed() && rescan_errors,
+        Mode::All => true,
+        Mode::Failed => p.second_try(),
+    };
     for (i, f) in found.iter().enumerate() {
         let (size, modified) = stamp(&f.path, f.format);
         let prev = old_by.get(&(path_key(&f.path), f.format.as_str()));
         match prev {
-            Some(p) if mode == Mode::Changed && p.size == size && p.modified == modified && !(p.status.failed() && rescan_errors) => {
+            Some(p) if p.size == size && p.modified == modified && !again(p) => {
                 files[i] = Some((*p).clone());
             }
             _ => todo.push((i, size, modified)),
@@ -590,6 +641,7 @@ pub fn sweep(
                         status,
                         error: r.error,
                         plugins: r.plugins,
+                        retried: if mode == Mode::Failed { env!("CARGO_PKG_VERSION").into() } else { String::new() },
                     };
                     if let Ok(mut v) = results.lock() {
                         v[i] = Some(fs);
@@ -1337,9 +1389,41 @@ mod tests {
         assert_eq!(s, vec!["B", "Bad"]);
         assert_eq!(next.files.len(), 2);
         assert_eq!(compare(&first, &next).gone, 1);
+        // The second try: the failed file only, once for this version of the program.
+        assert!(next.files[1].second_try());
+        let tried = sweep(&found(&["B.clap", "Bad.clap"]), &next, Mode::Failed, false, 1, &scan, &progress);
+        assert_eq!(take(), vec!["Bad"]);
+        assert!(!tried.files.iter().any(FileScan::second_try));
         // Rescan all.
         sweep(&found(&["B.clap", "Bad.clap"]), &next, Mode::All, false, 1, &scan, &progress);
         assert_eq!(take().len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A plugin in a folder only FL Studio was told about is found through FL's plugin database, once, unless its folder
+    /// is switched off here.
+    #[test]
+    #[cfg(feature = "vst3")]
+    fn plugins_fl_knows_are_found() {
+        let d = temp("fl_known");
+        let module = d.join("Elsewhere/Bundle.vst3/Contents/x86_64-win");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(module.join("Bundle.vst3"), b"plugin").unwrap();
+        std::fs::write(d.join("Elsewhere/kHs Gain.vst3"), b"plugin").unwrap();
+        let base = d.join("Installed");
+        std::fs::create_dir_all(base.join("Effects/VST3")).unwrap();
+        let known = [("Bundle", module.join("Bundle.vst3")), ("kHs Gain", d.join("Elsewhere/kHs Gain.vst3")), ("Again", d.join("Elsewhere/kHs Gain.vst3")), ("Gone", d.join("Gone.vst3"))];
+        for (name, file) in known {
+            std::fs::write(base.join(format!("Effects/VST3/{name}.nfo")), format!("fileversion=2\r\nps_name={name}\r\nps_file_filename_0={}\r\n", file.display())).unwrap();
+        }
+        let mut found = Vec::new();
+        add_known_to_fl(&mut found, &[], &base);
+        let mut names: Vec<_> = found.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["Bundle.vst3", "kHs Gain.vst3"]);
+        let mut found = Vec::new();
+        add_known_to_fl(&mut found, &[SearchDir { path: d.join("Elsewhere"), kind: DirKind::Added, on: false }], &base);
+        assert!(found.is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1353,7 +1437,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Prefs>(&text).unwrap(), p);
         let c = Cache {
             version: 1,
-            files: vec![FileScan { path: "a.clap".into(), format: "clap".into(), size: 3, modified: 4, status: Status::Timeout, error: "x".into(), plugins: vec![] }],
+            files: vec![FileScan { path: "a.clap".into(), format: "clap".into(), size: 3, modified: 4, status: Status::Timeout, error: "x".into(), plugins: vec![], retried: String::new() }],
         };
         let text = serde_json::to_string(&c).unwrap();
         assert!(text.contains("\"status\":\"timeout\""));
@@ -1382,7 +1466,7 @@ mod tests {
         let gens = vec![avail(desc(Format::Vst3, "S1", "Zeta", "B", Kind::Instrument, &["Instrument", "Synth"])), avail(desc(Format::Clap, "s2", "alpha", "A", Kind::Instrument, &[]))];
         let mut prefs = Prefs::default();
         prefs.toggle_favorite("clap:s2");
-        let cache = Cache { version: 1, files: vec![FileScan { path: "C:/x/Broken.vst3".into(), format: "vst3".into(), size: 0, modified: 0, status: Status::Error, error: "no factory".into(), plugins: vec![] }] };
+        let cache = Cache { version: 1, files: vec![FileScan { path: "C:/x/Broken.vst3".into(), format: "vst3".into(), size: 0, modified: 0, status: Status::Error, error: "no factory".into(), plugins: vec![], retried: String::new() }] };
         let rows = table(&gens, &[], &cache, &prefs, &HashSet::new());
         assert_eq!(rows.len(), 3);
         let by_name = sort_filter(&rows, Col::Name, false, "");

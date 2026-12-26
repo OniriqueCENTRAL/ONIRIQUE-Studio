@@ -22,6 +22,8 @@ pub const ARG: &str = "--scan-plugin";
 const TAG: &str = "OSSCAN ";
 /// A scanner still running after this is ended (status `timed out`).
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// The time of a second try (`Mode::Failed`), one file at a time.
+const LONG_TIMEOUT: Duration = Duration::from_secs(60);
 /// Scanners running at the same time.
 pub const WORKERS: usize = 4;
 
@@ -42,7 +44,7 @@ pub fn child_main(args: &[String]) -> ! {
     let (on, started) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = on.send(());
-        std::thread::sleep(TIMEOUT + Duration::from_secs(5));
+        std::thread::sleep(LONG_TIMEOUT + Duration::from_secs(5));
         end_now(1)
     });
     let _ = started.recv();
@@ -87,8 +89,8 @@ fn parse(line: &str) -> Scanned {
     Scanned::failed(if v["crashed"].as_bool() == Some(true) { Status::Crashed } else { Status::Error }, error)
 }
 
-/// Scans file `path` in a scanner process (§4).
-pub fn scan_in_child(path: &Path, format: Format) -> Scanned {
+/// Scans file `path` in a scanner process (§4), which gets `time` to load it.
+pub fn scan_in_child(path: &Path, format: Format, time: Duration) -> Scanned {
     let Ok(exe) = std::env::current_exe() else { return Scanned::failed(Status::Error, "no scanner program") };
     let mut cmd = std::process::Command::new(exe);
     cmd.arg(ARG).arg(format.as_str()).arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
@@ -114,12 +116,12 @@ pub fn scan_in_child(path: &Path, format: Format) -> Scanned {
             }
         });
     }
-    let line = match rx.recv_timeout(TIMEOUT) {
+    let line = match rx.recv_timeout(time) {
         Ok(l) => Some(l),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Scanned::failed(Status::Timeout, format!("still loading after {} s", TIMEOUT.as_secs()));
+            return Scanned::failed(Status::Timeout, format!("still loading after {} s", time.as_secs()));
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => None,
     };
@@ -154,12 +156,12 @@ pub fn scan_here(path: &Path, format: Format) -> Scanned {
 
 /// How the sweep scans one file: a plugin this program cannot load (its file tells) is not tried at all; native files
 /// are scanned in this process (nothing is loaded), the others in a scanner process.
-fn scan_file(path: &Path, format: Format) -> Scanned {
+fn scan_file(path: &Path, format: Format, time: Duration) -> Scanned {
     if let Some(why) = unsupported(path, format) {
         return Scanned::failed(Status::Unsupported, why);
     }
     // Tests scan in this process (a test program is no scanner).
-    if format == Format::Native || cfg!(any(test, feature = "test-util")) { scan_here(path, format) } else { scan_in_child(path, format) }
+    if format == Format::Native || cfg!(any(test, feature = "test-util")) { scan_here(path, format) } else { scan_in_child(path, format, time) }
 }
 
 /// Why plugin file `path` cannot load in this program, when its file tells without loading it (`os_vst2::unsupported`).
@@ -187,9 +189,10 @@ pub enum Msg {
     Done(Cache),
 }
 
-/// A running sweep.
+/// A running sweep. Dropped, it ends after the files it is on.
 pub struct Sweep {
     pub rx: mpsc::Receiver<Msg>,
+    pub mode: Mode,
 }
 
 impl Sweep {
@@ -198,13 +201,14 @@ impl Sweep {
     pub fn idle() -> Sweep {
         let (tx, rx) = mpsc::channel();
         std::mem::forget(tx);
-        Sweep { rx }
+        Sweep { rx, mode: Mode::Changed }
     }
 }
 
 /// Starts a sweep on a background thread: finds the plugin files of `prefs`' folders, scans what `mode` asks for
-/// (keeping `old`'s results for the rest) and sends the new cache.
-pub fn start(prefs: &db::Prefs, old: Cache, mode: Mode) -> Sweep {
+/// (keeping `old`'s results for the rest) and sends the new cache. `fl`: FL Studio's plugin database, when it is
+/// installed (`db::add_known_to_fl`).
+pub fn start(prefs: &db::Prefs, old: Cache, mode: Mode, fl: Option<PathBuf>) -> Sweep {
     let (tx, rx) = mpsc::channel();
     let mut dirs = db::search_dirs(prefs);
     let rescan_errors = prefs.rescan_errors;
@@ -217,20 +221,29 @@ pub fn start(prefs: &db::Prefs, old: Cache, mode: Mode) -> Sweep {
     std::thread::Builder::new()
         .name("plugin scan".into())
         .spawn(move || {
-            let found = db::discover(&dirs, native);
+            let mut found = db::discover(&dirs, native);
+            if let Some(fl) = fl {
+                db::add_known_to_fl(&mut found, &dirs, &fl);
+            }
             let _ = tx.send(Msg::Progress { done: 0, total: 0, file: String::new() });
+            let dropped = std::sync::atomic::AtomicBool::new(false);
+            let order = std::sync::atomic::Ordering::Relaxed;
             let progress = |done: usize, total: usize, p: &Path| {
                 let file = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
-                let _ = tx.send(Msg::Progress { done, total, file });
+                if tx.send(Msg::Progress { done, total, file }).is_err() {
+                    dropped.store(true, order);
+                }
                 os_host::wake();
             };
+            let (workers, time) = if mode == Mode::Failed { (1, LONG_TIMEOUT) } else { (WORKERS, TIMEOUT) };
+            let scan = |p: &Path, f: Format| if dropped.load(order) { Scanned::failed(Status::Timeout, "stopped") } else { scan_file(p, f, time) };
             let old = forget_now_loadable(old);
-            let cache = db::sweep(&found, &old, mode, rescan_errors, WORKERS, &scan_file, &progress);
+            let cache = db::sweep(&found, &old, mode, rescan_errors, workers, &scan, &progress);
             let _ = tx.send(Msg::Done(cache));
             os_host::wake();
         })
         .expect("plugin scan thread");
-    Sweep { rx }
+    Sweep { rx, mode }
 }
 
 #[cfg(test)]
@@ -265,6 +278,7 @@ mod tests {
             status,
             error: String::new(),
             plugins: Vec::new(),
+            retried: String::new(),
         };
         let old = Cache { files: vec![rec("Was32.dll", Format::Vst2, Status::Unsupported), rec("Fine.clap", Format::Clap, Status::Ok), rec("Bad.dll", Format::Vst2, Status::Error)], ..Cache::default() };
         let kept: Vec<String> = forget_now_loadable(old).files.iter().map(|f| f.path.clone()).collect();
@@ -285,7 +299,7 @@ mod tests {
         intel.extend(os_vst2::CPU_X86_64.to_le_bytes());
         intel.extend([0; 32]);
         std::fs::write(bundle.join("Contents/MacOS/Old"), intel).unwrap();
-        let r = scan_file(&bundle, Format::Vst2);
+        let r = scan_file(&bundle, Format::Vst2, TIMEOUT);
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert_eq!(r.status, Status::Unsupported);
             assert!(r.error.contains("Intel Macs only"), "{}", r.error);

@@ -283,6 +283,8 @@ pub struct Plugins {
     /// Plugins the project names that are not installed or did not start (`project_plugins::sync_wrapped`,
     /// `host_native`), each once: the missing files box lists them.
     pub not_found: Vec<String>,
+    /// A search for plugins is running (`App::scanning`): one that is not listed may still be found.
+    pub scanning: bool,
 }
 
 impl Plugins {
@@ -559,6 +561,7 @@ impl Plugins {
             }
         }
         self.missing = self.available.iter().chain(&self.effects).map(|a| a.desc.uid()).filter(|u| !seen.contains(u)).collect();
+        crate::project_plugins::learn_names(self.available.iter().chain(&self.effects).map(|a| &a.desc));
         if std::env::var_os("OS_DEBUG").is_some() {
             eprintln!("[plugins] {} instruments, {} effects, {} missing", self.available.len(), self.effects.len(), self.missing.len());
         }

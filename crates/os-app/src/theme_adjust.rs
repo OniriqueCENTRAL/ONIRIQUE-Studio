@@ -252,12 +252,14 @@ impl App {
         self.invalidate();
     }
 
-    /// Keeps the applied theme for the next start (`current.flstheme` in the user folder).
+    /// Keeps the applied theme for the next start of the interface in use (`current.flstheme` in the user folder, none
+    /// without a theme; `lune::theme_file`).
     pub fn theme_store(&self) {
-        if let (Some(d), Some(text)) = (crate::user_dir::theme_dir(), &self.state.fl_text) {
-            let _ = std::fs::create_dir_all(&d);
-            let _ = std::fs::write(d.join("current.flstheme"), text);
-        }
+        let Some(f) = crate::lune::theme_file(self.state.lune.on) else { return };
+        let _ = match &self.state.fl_text {
+            Some(text) => f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&f, text)),
+            None => std::fs::remove_file(&f),
+        };
     }
 
     fn knob_set(&mut self, i: usize, v: f32) {
@@ -365,14 +367,7 @@ impl App {
                 self.sync_preset();
             }
         }
-        match &self.state.fl_text {
-            Some(_) => self.theme_store(),
-            None => {
-                if let Some(d) = crate::user_dir::theme_dir() {
-                    let _ = std::fs::remove_file(d.join("current.flstheme"));
-                }
-            }
-        }
+        self.theme_store();
         let text = self.theme_text();
         if let Some(q) = &mut self.state.settings.picker {
             if let Some(c) = parts(&text, q.swatch).get(q.part) {

@@ -521,8 +521,8 @@ impl App {
         let double = s.browser_split_click.is_some_and(|t| now.duration_since(t).as_millis() < 400);
         s.browser_split_click = if double { None } else { Some(now) };
         if double {
-            s.browser_w = crate::views::BROWSER_W;
-            save_width(s.browser_w);
+            s.browser_w = default_width(s.lune.on);
+            save_width(s);
             return self.invalidate();
         }
         self.drag = Some(Drag::BrowserSplit { dx: self.mouse.0 - crate::views::browser_w(&self.state) });
@@ -934,9 +934,9 @@ fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim())
 }
 
-fn parse_width(text: &str) -> f32 {
-    let w = value(text, "width").and_then(|v| v.parse::<f32>().ok());
-    w.filter(|w| w.is_finite()).map_or(crate::views::BROWSER_W, |w| w.max(crate::views::BROWSER_W))
+fn parse_width(text: &str, lune: bool) -> f32 {
+    let w = value(text, width_key(lune)).and_then(|v| v.parse::<f32>().ok());
+    w.filter(|w| w.is_finite()).map_or(default_width(lune), |w| w.max(crate::views::BROWSER_W))
 }
 
 /// `options=` the options-menu toggles that are on, by name, comma-separated (spec §4); missing = the defaults.
@@ -974,14 +974,24 @@ fn save_opts(opts: &std::collections::HashSet<&'static str>) {
     save_value("options", &on.join(","));
 }
 
+/// The width the browser opens with; the interface Lune's (`lune`) has room for its tabs' names.
+fn default_width(lune: bool) -> f32 {
+    if lune { 260.0 } else { crate::views::BROWSER_W }
+}
+
+/// The key of the browser's width in `browser.txt`: each interface has its own.
+fn width_key(lune: bool) -> &'static str {
+    if lune { "lune_width" } else { "width" }
+}
+
 /// The browser's width kept from the last run (spec §9; tests: the default).
-pub fn load_width() -> f32 {
-    width_file().and_then(|p| std::fs::read_to_string(p).ok()).map_or(crate::views::BROWSER_W, |t| parse_width(&t))
+pub fn load_width(lune: bool) -> f32 {
+    parse_width(&width_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default(), lune)
 }
 
 /// Keeps the browser's width for the next run.
-pub fn save_width(w: f32) {
-    save_value("width", &w.to_string());
+pub fn save_width(s: &crate::app::State) {
+    save_value(width_key(s.lune.on), &s.browser_w.to_string());
 }
 
 /// A favorite file (spec §10): its path (or a factory preset's) and the label its row had when it was starred.
@@ -1757,11 +1767,11 @@ mod tests {
     /// `browser.txt` (spec: ui/browser.md §9): the dragged width, never below the default; anything else is the default.
     #[test]
     fn kept_width() {
-        assert_eq!(parse_width("width=359\n"), 359.0);
-        assert_eq!(parse_width("width=120"), crate::views::BROWSER_W);
-        assert_eq!(parse_width("width=wide\n"), crate::views::BROWSER_W);
-        assert_eq!(parse_width(""), crate::views::BROWSER_W);
-        assert_eq!(parse_width("options=top\nwidth=300\n"), 300.0);
+        assert_eq!(parse_width("width=359\n", false), 359.0);
+        assert_eq!(parse_width("width=120", false), crate::views::BROWSER_W);
+        assert_eq!(parse_width("width=wide\n", false), crate::views::BROWSER_W);
+        assert_eq!(parse_width("", false), crate::views::BROWSER_W);
+        assert_eq!(parse_width("options=top\nwidth=300\n", false), 300.0);
     }
 
     /// The options are kept in `browser.txt` beside the width (spec §4): missing = the defaults, unknown names dropped.
@@ -1772,7 +1782,7 @@ mod tests {
         assert!(parse_opts("options=\n").is_empty());
         let text = with_value("width=300\noptions=top\n", "options", "expand");
         assert_eq!(text, "width=300\noptions=expand\n");
-        assert_eq!(parse_width(&with_value(&text, "width", "250")), 250.0);
+        assert_eq!(parse_width(&with_value(&text, "width", "250"), false), 250.0);
     }
 
     /// `browser_favorites.txt` (spec §10): path and label per line; a line without a label shows the file's name.

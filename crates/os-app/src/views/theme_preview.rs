@@ -17,7 +17,14 @@ pub const H: f32 = 96.0;
 pub fn paint(c: &mut Canvas, p: &Palette, r: Rect) {
     let k = r.w / W;
     let old = c.rescale(c.scale * k);
-    layout(c, p, Rect::new(r.x / k, r.y / k, W, r.h / k));
+    let at = Rect::new(r.x / k, r.y / k, W, r.h / k);
+    if p.lune.is_some() {
+        c.push_clip(at);
+        super::lune::preview(c, p, at);
+        c.pop_clip();
+    } else {
+        layout(c, p, at);
+    }
     c.unscale(old);
 }
 

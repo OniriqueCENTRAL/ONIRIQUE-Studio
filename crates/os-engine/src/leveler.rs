@@ -70,8 +70,8 @@ pub struct Levelled {
 }
 
 impl Take {
-    /// Reads a take of one or more channels of the same length.
-    pub fn read(channels: &[&[f32]], rate: u32) -> Take {
+    /// Reads a take of one or more channels of the same length; `step` is called at every hundredth of the way.
+    pub fn read(channels: &[&[f32]], rate: u32, step: &dyn Fn()) -> Take {
         let n = channels.first().map_or(0, |c| c.len());
         let hop = ((HOP * f64::from(rate)).round() as usize).max(1);
         let frames = n.div_ceil(hop);
@@ -94,7 +94,7 @@ impl Take {
         let at = |k: f64| sorted.get((frames as f64 * k) as usize).copied().unwrap_or(-200.0);
         let floor = (at(0.1) + 12.0).max(at(0.95) - 40.0).max(-60.0);
         let active: Vec<bool> = energy.iter().map(|e| *e > floor).collect();
-        let voiced: Vec<bool> = voicing(&mono, f64::from(rate), hop, frames).iter().zip(&active).map(|(v, a)| *v && *a).collect();
+        let voiced: Vec<bool> = voicing(&mono, f64::from(rate), hop, frames, step).iter().zip(&active).map(|(v, a)| *v && *a).collect();
 
         // What touches the voice: the consonants up to 60 ms before it and 150 ms after it. Further is a breath or a
         // noise, a passage of its own even when it touches a word.
@@ -281,7 +281,7 @@ fn bandpass(x: &[f32], rate: f64) -> Vec<f32> {
 
 /// The frames where the voice sings or speaks (a pitch between 75 and 450 Hz): normalised autocorrelation over 40 ms, on
 /// the sound brought down to about 8 kHz.
-fn voicing(x: &[f32], rate: f64, hop: usize, frames: usize) -> Vec<bool> {
+fn voicing(x: &[f32], rate: f64, hop: usize, frames: usize, step: &dyn Fn()) -> Vec<bool> {
     let down = ((rate / 8000.0).round() as usize).max(1);
     let dr = rate / down as f64;
     // A low-pass before samples are dropped.
@@ -308,6 +308,9 @@ fn voicing(x: &[f32], rate: f64, hop: usize, frames: usize) -> Vec<bool> {
     };
     (0..frames)
         .map(|f| {
+            if (f + 1) * 100 / frames > f * 100 / frames {
+                step();
+            }
             let mid = ((f as f64 + 0.5) * hop as f64 / down as f64).round() as usize;
             let Some(c) = mid.checked_sub(win / 2).filter(|c| c + win + hi <= d.len()) else { return false };
             let own = &d[c..c + win];
@@ -341,7 +344,7 @@ mod tests {
     }
 
     fn level(x: &[f32]) -> Option<(Vec<f32>, f64)> {
-        let t = Take::read(&[x], RATE as u32);
+        let t = Take::read(&[x], RATE as u32, &|| ());
         let aim = target([(&t, &whole(x)[..])])?;
         Some((t.level(&[x], &whole(x), aim)?.channels.remove(0), aim))
     }
@@ -388,7 +391,7 @@ mod tests {
         assert!(out.iter().all(|x| x.abs() <= 0.99));
         // Both sides of a stereo take get one correction.
         let half: Vec<f32> = x.iter().map(|x| x / 2.0).collect();
-        let t = Take::read(&[&x, &half], RATE as u32);
+        let t = Take::read(&[&x, &half], RATE as u32, &|| ());
         let s = t.level(&[&x, &half], &whole(&x), aim).unwrap().channels;
         assert!((s[0][4 * RATE] / 2.0 - s[1][4 * RATE]).abs() < 1e-6);
     }
@@ -439,7 +442,7 @@ mod tests {
         // A second of silence first: the level of the background, without which nothing stands out.
         let take = |amp: f64| -> Vec<f32> { (0..4 * RATE).map(|i| if i < RATE { 0.0 } else { (amp * tone(200.0, i)) as f32 }).collect() };
         let (a, b) = (take(0.1), take(0.05));
-        let (ta, tb) = (Take::read(&[&a], RATE as u32), Take::read(&[&b], RATE as u32));
+        let (ta, tb) = (Take::read(&[&a], RATE as u32, &|| ()), Take::read(&[&b], RATE as u32, &|| ()));
         // The second is played 3 dB up.
         let (pa, pb) = (whole(&a), [Part { gain: 3.0, ..whole(&b)[0] }]);
         let aim = target([(&ta, &pa[..]), (&tb, &pb[..])]).unwrap();

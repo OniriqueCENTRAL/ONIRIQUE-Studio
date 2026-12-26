@@ -473,17 +473,22 @@ fn decode(bytes: Vec<u8>, ext: Option<&str>) -> Result<Sample, String> {
     Ok(Sample { rate, left, right })
 }
 
+/// FL Studio's user folder (projects, recordings, presets), as the app found it in FL's settings.
+pub static FL_USER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
 /// The placeholders of sample paths: the FL Studio install folder and its `Data` folder (spec: flp/sample-paths.md).
 /// `%NAME%` placeholders read from the environment (FL writes files in the user's folder as `%USERPROFILE%\...`); a
 /// name the environment does not have, and the rest of the path from it on, is kept as written.
+/// `%FLStudioUserData%`, FL's own folder in the user's documents, is `FL_USER`.
 pub fn expand_env(path: &str) -> String {
+    let user = |name: &str| FL_USER.get()?.as_ref().filter(|_| name.eq_ignore_ascii_case("FLStudioUserData")).map(|d| d.to_string_lossy().into_owned());
     let mut out = String::new();
     let mut rest = path;
     while let Some(a) = rest.find('%') {
         let Some(b) = rest[a + 1..].find('%') else { break };
         let name = &rest[a + 1..a + 1 + b];
-        match std::env::var(name) {
-            Ok(v) if !name.is_empty() && !v.is_empty() => {
+        match std::env::var(name).ok().or_else(|| user(name)) {
+            Some(v) if !name.is_empty() && !v.is_empty() => {
                 out.push_str(&rest[..a]);
                 out.push_str(&v);
                 rest = &rest[a + 2 + b..];

@@ -88,6 +88,13 @@ pub fn plugin_database() -> Option<PathBuf> {
     value(r"Shared\Paths", "Shared data").map(|d| PathBuf::from(d).join(r"FL Studio\Presets\Plugin database\Installed")).filter(|d| d.is_dir())
 }
 
+/// FL Studio's folder in the user's documents: where its projects and recordings are, `%FLStudioUserData%` in a project.
+pub fn user_folder() -> Option<PathBuf> {
+    let set = value(r"Shared\Paths", "Shared data").map(PathBuf::from);
+    let usual = || std::env::var_os("USERPROFILE").map(|d| PathBuf::from(d).join(r"Documents\Image-Line"));
+    set.or_else(usual).map(|d| d.join("FL Studio")).filter(|d| d.is_dir())
+}
+
 /// Reads what FL Studio holds; `None` when it was never used here.
 pub fn look() -> Option<Found> {
     let version = (20..60).rev().map(|n| format!("FL Studio {n}")).find(|v| value(&format!(r"{v}\MRU"), "0").is_some() || value(&format!(r"{v}\Search paths"), "0").is_some())?;

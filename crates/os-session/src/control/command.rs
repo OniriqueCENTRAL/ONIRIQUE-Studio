@@ -2264,9 +2264,13 @@ impl Command {
                 if let Some(r) = pitch_range {
                     ch.misc.pitch_range = r;
                 }
+                // The hosted Lemon Sampler holds the sound: it follows, or the old one goes on playing.
+                let mut load = None;
                 if let Some(path) = sample_path {
+                    load = Some(path.clone()).filter(|_| ch.kind.is_sampler());
                     ch.sample_path = (!path.is_empty()).then_some(path);
                 }
+                s.sample_loads.extend(load.map(|path| (row, path)));
                 if let Some(o) = outputs {
                     let ports: Vec<(usize, usize)> = o.iter().map(|&(k, p)| (k as usize, p as usize)).collect();
                     if !crate::project_plugins::set_channel_outputs(s.project.get_mut(), &s.plugins, row, &ports) {

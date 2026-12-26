@@ -1602,6 +1602,8 @@ pub struct App {
     pub playlist_render: Option<crate::playlist::Render>,
     /// The LEVELER at work (`crate::leveler_ui`).
     pub leveling: Option<crate::leveler_ui::Run>,
+    /// What it did, on its panel for a moment.
+    pub leveled: Option<(std::time::Instant, String)>,
     /// ONIRIQUE Session, while it is open (`crate::session_app`).
     pub session_app: Option<crate::session_app::Running>,
     /// `device::opens` when the hosted plugins last followed the output device's rate (`follow_device`).
@@ -1647,6 +1649,7 @@ impl App {
         #[cfg(test)]
         os_engine::sample::set_thread_search_folders(Vec::new());
         crate::lune::split_themes();
+        os_engine::sample::FL_USER.get_or_init(crate::fl_import::user_folder);
         let transport = Transport::new(crate::factory_folder::dir(&crate::settings_file::store()));
         // Tests keep the old five-channel template; a new session starts with one Lemon Sampler channel.
         #[cfg(test)]
@@ -1846,6 +1849,7 @@ impl App {
             pattern_render: None,
             playlist_render: None,
             leveling: None,
+            leveled: None,
             session_app: None,
             device_opens: 0,
         };
@@ -3280,6 +3284,8 @@ impl App {
             && matches!(self.drag, None | Some(Drag::Scroll { .. }))
             && self.state.session.loading.is_none()
             && self.state.session.export.is_none()
+            && self.leveling.is_none()
+            && self.leveled.is_none()
             && self.state.playlist.overlay.is_none()
             && !self.state.monitor.debug
             && !self.state.motion.get_mut().over_frame(None)
@@ -4114,6 +4120,8 @@ impl App {
             || self.state.monitor.active()
             || self.state.mixer.meters.iter().any(|m| m.active())
             || self.loading()
+            || self.leveling.is_some()
+            || self.leveled.is_some()
             || self.plugin_windows_busy()
             || self.state.tapper.flash_at.is_some()
             || self.song_info_fading()
@@ -4699,6 +4707,9 @@ impl App {
         }
         if let Some(z) = &self.state.session.zipping {
             crate::zipped_ui::paint(canvas, &self.theme.colors, z);
+        }
+        if let Some((title, status, p)) = self.leveler_panel() {
+            crate::loading_ui::panel(canvas, &self.theme.colors, title, &status, p);
         }
         if let Some((name, p)) = &self.state.session.export {
             let status = format!("Rendering {name}   {:.0} %", p * 100.0);

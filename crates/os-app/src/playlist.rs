@@ -2676,6 +2676,11 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
     s.playlist.popup = None;
     let g = PGeom::new(s, grid);
     let track = g.track_at(y);
+    // While the LEVELER picks tracks, anywhere on one picks it.
+    if !right && app.leveler_pick(track) {
+        return;
+    }
+    let s = &mut app.state;
     let tick = g.tick_at(x).max(0.0);
     let hit = clip_at(&s.session, &g, x, y);
     let tool = s.playlist.tool;

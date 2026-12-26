@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! The arranger's LEVELER button, over the track headers: a click, then the tracks (a click on a header picks or drops
-//! it), then the button again. Every take on those tracks is levelled (`os_engine::leveler`), all the takes of a track
+//! The arranger's LEVELER button, over the track headers: a click, then the tracks (a click anywhere on one picks or
+//! drops it), then the button again, and a panel shows how far it is. Every take on those tracks is levelled (`os_engine::leveler`), all the takes of a track
 //! to one level; the levelled sound goes to new files beside the originals or in the project's Rendered folder, and the
 //! clips play those: one undo step, the originals never written. A take that other tracks play too keeps its channel
 //! for them.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 
 use os_engine::leveler::{target, Part, Take};
 use os_model::ClipSource;
@@ -20,6 +21,8 @@ use crate::control::command::{ClipIn, Command};
 use crate::playlist::clips;
 
 const NAME: &str = "Leveler";
+/// How long the panel says what was done.
+const SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// One channel's take: where its sound is, what the tracks play of it, and what comes back.
 #[derive(Debug, Clone)]
@@ -34,13 +37,20 @@ struct Job {
     /// Played parts in ms of the file, with their gain in dB.
     parts: Vec<(f64, f64, f64)>,
     dir: PathBuf,
+    /// Its share of the work: the size of its file.
+    size: u64,
 }
+
+/// The steps of a take: a hundred for its reading, the rest for its levelling.
+const STEPS: u64 = 110;
 
 /// A run under way (`App::leveling`).
 pub struct Run {
     jobs: Vec<Job>,
     tracks: usize,
     done: mpsc::Receiver<Vec<Outcome>>,
+    /// The work done, of every job's `size * STEPS`.
+    at: Arc<AtomicU64>,
 }
 
 /// A job's file with its largest cut and boost; `None` when there was no voice in it.
@@ -82,18 +92,19 @@ fn jobs(s: &State, tracks: &BTreeSet<u16>) -> Vec<Job> {
             Some(_) => crate::playlist::render_dir(s),
             None => path.parent().map(PathBuf::from).unwrap_or_default(),
         };
-        out.push(Job { channel: ch.id.0, shared: all > ours.len(), clips: ours.iter().map(|c| c.id.0).collect(), track, path, parts, dir });
+        out.push(Job { channel: ch.id.0, shared: all > ours.len(), clips: ours.iter().map(|c| c.id.0).collect(), track, size: std::fs::metadata(&path).map_or(0, |m| m.len()), path, parts, dir });
     }
     out
 }
 
-/// The takes levelled, each track to its own level, off the window's thread.
-fn work(jobs: &[Job]) -> Vec<Outcome> {
+/// The takes levelled, each track to its own level, off the window's thread; `at` moves as they are.
+fn work(jobs: &[Job], at: &AtomicU64) -> Vec<Outcome> {
+    let done = at;
     let read = |j: &Job| -> Result<(Take, Vec<Part>), String> {
         let s = os_engine::sample::load_shared(&j.path).map_err(|e| e.to_string())?;
         let at = |ms: f64| (ms.max(0.0) / 1000.0 * f64::from(s.rate)) as usize;
         let parts = j.parts.iter().map(|&(a, b, gain)| Part { from: at(a), to: at(b), gain }).collect();
-        Ok((Take::read(&[&s.left, &s.right], s.rate), parts))
+        Ok((Take::read(&[&s.left, &s.right], s.rate, &|| { done.fetch_add(j.size, Ordering::Relaxed); }), parts))
     };
     let takes = spread(jobs, read);
     let mut aims = std::collections::BTreeMap::new();
@@ -118,6 +129,7 @@ fn work(jobs: &[Job]) -> Vec<Outcome> {
         if let (Ok(None) | Err(_), Ok(file)) = (&result, file) {
             let _ = std::fs::remove_file(file);
         }
+        done.fetch_add(j.size * (STEPS - 100), Ordering::Relaxed);
         result
     })
 }
@@ -128,7 +140,7 @@ fn spread<T: Sync, R: Send>(v: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<(usize, R)> = std::thread::scope(|s| {
         let threads: Vec<_> = (0..n.min(v.len()))
-            .map(|_| s.spawn(|| std::iter::from_fn(|| { let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); Some((i, f(v.get(i)?))) }).collect::<Vec<_>>()))
+            .map(|_| s.spawn(|| std::iter::from_fn(|| { let i = next.fetch_add(1, Ordering::Relaxed); Some((i, f(v.get(i)?))) }).collect::<Vec<_>>()))
             .collect();
         threads.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
     });
@@ -158,6 +170,7 @@ impl App {
         if self.state.playlist.leveling {
             return;
         }
+        self.leveled = None;
         let picked = self.state.playlist.leveler.take();
         self.state.message = match picked {
             _ if right => None,
@@ -165,13 +178,13 @@ impl App {
                 self.state.playlist.leveler = Some(BTreeSet::new());
                 Some("Leveler: click the tracks to level, then the button again (Esc leaves it)".into())
             }
-            Some(t) if t.is_empty() => None,
+            Some(t) if t.is_empty() => Some("Leveler: no track picked, nothing changed".into()),
             Some(t) => Some(self.leveler_start(&t)),
         };
         self.invalidate();
     }
 
-    /// A track header clicked while the tracks are picked; false when they are not.
+    /// A track clicked while the tracks are picked; false when they are not.
     pub fn leveler_pick(&mut self, track: u16) -> bool {
         let Some(t) = &mut self.state.playlist.leveler else { return false };
         if !t.remove(&track) {
@@ -189,26 +202,45 @@ impl App {
         }
         let (tx, done) = mpsc::channel();
         let n = jobs.len();
-        let theirs = jobs.clone();
-        std::thread::spawn(move || tx.send(work(&theirs)));
-        self.leveling = Some(Run { jobs, tracks: tracks.len(), done });
+        let at = Arc::new(AtomicU64::new(0));
+        let (theirs, count) = (jobs.clone(), at.clone());
+        std::thread::spawn(move || tx.send(work(&theirs, &count)));
+        self.leveling = Some(Run { jobs, tracks: tracks.len(), done, at });
         self.state.playlist.leveling = true;
         format!("Leveler: levelling {n} take{}...", if n == 1 { "" } else { "s" })
     }
 
-    /// Every tick: a run that is done goes on the clips.
+    /// The panel of a run: its title, what it says and how far it is; then for a moment what it did.
+    pub fn leveler_panel(&self) -> Option<(&'static str, String, f32)> {
+        if let Some((_, said)) = &self.leveled {
+            return Some(("LEVELER", said.clone(), 1.0));
+        }
+        let run = self.leveling.as_ref()?;
+        let all = run.jobs.iter().map(|j| j.size).sum::<u64>() * STEPS;
+        let p = (run.at.load(Ordering::Relaxed) as f32 / all.max(1) as f32).min(1.0);
+        let (n, plural) = (run.jobs.len(), if run.jobs.len() == 1 { "" } else { "s" });
+        Some(("LEVELER", format!("Levelling {n} take{plural}   {:.0} %", p * 100.0), p))
+    }
+
+    /// Every tick: the panel moves, a run that is done goes on the clips.
     pub fn leveler_tick(&mut self) {
+        if self.leveled.as_ref().is_some_and(|(at, _)| at.elapsed() > SHOWN) {
+            self.leveled = None;
+            self.invalidate();
+        }
         let Some(run) = &self.leveling else { return };
         let done = match run.done.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return self.damage_rect(crate::loading_ui::panel_rect(self.state.screen).outset(4.0)),
             r => r.map_err(|_| "it stopped before the end"),
         };
         let run = self.leveling.take().expect("a run");
         self.state.playlist.leveling = false;
-        self.state.message = Some(match done {
+        let said = match done {
             Ok(results) => place(&mut self.state, run, results),
             Err(e) => format!("Leveler: {e}"),
-        });
+        };
+        self.leveled = Some((std::time::Instant::now(), said.trim_start_matches("Leveler: ").to_string()));
+        self.state.message = Some(said);
         self.invalidate();
     }
 }
@@ -361,6 +393,107 @@ mod tests {
         assert_eq!(a.state.session.project.channels, before.channels);
         assert_eq!(paths(&a, 1), vec![backs]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The song as the app plays it, its hosted samplers included.
+    fn played(a: &mut App, secs: usize) -> Vec<f32> {
+        for _ in 0..200 {
+            a.plugin_tick();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let ses = &mut a.state.session;
+        ses.plugins.set_offline(true);
+        let project = crate::rack::play_project_in(ses);
+        let mut library = os_engine::sample::SampleLibrary::new(None);
+        let mut e = os_engine::engine::Engine::with_instruments(&project, &mut library, 44100, os_engine::engine::PlayMode::Song, &ses.plugins.instruments());
+        let mut v = Vec::new();
+        while v.len() < 2 * 44100 * secs && !e.render_ticks(32, &mut v) {}
+        v
+    }
+
+    fn level_of(v: impl Iterator<Item = f32>) -> f64 {
+        10.0 * v.map(|x| f64::from(x) * f64::from(x)).sum::<f64>().max(1e-12).log10()
+    }
+
+    /// The tracks clicked anywhere, the panel that moves, and the levelled sound that is heard at once, then the first
+    /// one again at the undo.
+    #[test]
+    fn what_plays_is_levelled() {
+        let dir = std::env::temp_dir().join(format!("onirique-leveler-heard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Lead.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 8000, &tone(&[0.1, 0.02, 0.2, 0.1])).unwrap();
+        let mut a = App::new(None);
+        a.state.session.plugins = crate::plugins::Plugins::builtins();
+        a.state.session.plugins.set_rate(44100);
+        a.state.session.project.get_mut().channels.clear();
+        a.state.session.project.get_mut().arrangements.iter_mut().for_each(|x| x.clips.clear());
+        a.state.session.set_song_mode(true);
+        let add = Command::AddAudioClip { path: path.to_string_lossy().into_owned(), track: 1, position: 0, mixer: None };
+        crate::control_ui::command(&mut a.state, "Add", None, vec![add]).unwrap();
+        let before = played(&mut a, 6);
+        assert!(level_of(before.iter().copied()) > 0.0, "it plays");
+
+        a.act(Action::PlLeveler);
+        // On the clip itself, not its track's header.
+        let mut c = os_ui::Canvas::new(1600, 900, 1.0).unwrap();
+        a.paint(&mut c, None);
+        let g = crate::views::playlist::grid_of(&a.state).expect("the arranger");
+        a.mouse = (g.x + 6.0, g.y + 12.0);
+        crate::playlist::press_grid(&mut a, g, false);
+        assert_eq!(label(&a.state).0, "Level 1 track");
+        a.act(Action::PlLeveler);
+        assert!(a.leveler_panel().is_some_and(|(_, said, p)| said.starts_with("Levelling 1 take") && (0.0..=1.0).contains(&p)));
+        let at = a.leveling.as_ref().unwrap().at.clone();
+        assert!(wait(&mut a).contains("1 take levelled"));
+        assert_eq!(at.load(Ordering::Relaxed), std::fs::metadata(&path).unwrap().len() * STEPS, "the bar went to its end");
+        assert!(a.leveler_panel().is_some_and(|(_, said, p)| said.contains("1 take levelled") && p == 1.0), "what it did stays a moment");
+        let after = played(&mut a, 6);
+        // The second word, the quiet one, comes up by the most a word can.
+        let word = |v: &[f32]| level_of(v[2 * 46000..2 * 74000].iter().copied());
+        assert!(word(&after) - word(&before) > 7.0, "{:.1} dB, {:.1} dB", word(&before), word(&after));
+        a.undo_key(false);
+        let again = played(&mut a, 6);
+        assert!(again.len() == before.len() && again.iter().zip(&before).all(|(a, b)| (a - b).abs() < 1e-4), "undone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Levels every audio track of `OS_LEVEL_FLP`, the files in `OS_LEVEL_OUT`, and says what each take got and how much
+    /// what plays moved, over `OS_LEVEL_SECS` seconds.
+    #[test]
+    #[ignore]
+    fn on_a_real_project() {
+        let (Some(flp), Some(out)) = (std::env::var_os("OS_LEVEL_FLP"), std::env::var_os("OS_LEVEL_OUT")) else { return };
+        let secs = std::env::var("OS_LEVEL_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        let mut a = App::new(None);
+        a.state.session.plugins = crate::plugins::Plugins::builtins();
+        a.state.session.plugins.set_rate(44100);
+        a.open(flp.into());
+        while a.loading() {
+            a.plugin_tick();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        crate::playlist::clip_ids(&mut a.state);
+        let tracks: BTreeSet<u16> = clips(&a.state.session).iter().map(|c| c.track).collect();
+        let mut list = jobs(&a.state, &tracks);
+        list.iter_mut().for_each(|j| j.dir = PathBuf::from(&out));
+        let before = played(&mut a, secs);
+        let t = std::time::Instant::now();
+        let at = Arc::new(AtomicU64::new(0));
+        let results = work(&list, &at);
+        eprintln!("{} takes of {} tracks in {:.1} s", list.len(), tracks.len(), t.elapsed().as_secs_f32());
+        for (j, r) in list.iter().zip(&results) {
+            eprintln!("  track {:>3} {}: {}", j.track, j.path.file_name().unwrap_or_default().to_string_lossy(), match r {
+                Ok(Some((_, cut, boost))) => format!("{cut:.1} to +{boost:.1} dB"),
+                Ok(None) => "no voice".into(),
+                Err(e) => format!("ERROR {e}"),
+            });
+        }
+        let run = Run { jobs: list, tracks: tracks.len(), done: mpsc::channel().1, at };
+        eprintln!("{}", place(&mut a.state, run, results));
+        let after = played(&mut a, secs);
+        let moved = level_of(before.iter().zip(&after).map(|(x, y)| x - y));
+        eprintln!("what plays: {:.1} dB, moved by {moved:.1} dB", level_of(before.iter().copied()));
     }
 
     #[test]

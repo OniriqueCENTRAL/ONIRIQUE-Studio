@@ -1,3 +1,5 @@
+Le LEVELER agit vraiment : le son nivelé s'entend tout de suite, sans rouvrir le projet. On clique LEVELER, on clique les pistes n'importe où (nom, clip ou vide), on reclique LEVELER : une barre montre où il en est, puis ce qu'il a fait.
+Les sons des projets FL rangés dans le dossier utilisateur de FL Studio (enregistrements, projets) sont retrouvés.
 Les plugins Waves portent leur vrai nom dans les listes et les fenêtres, au lieu de « WaveShell ».
 Des plugins manquaient sur certains PC (kHs, par exemple) : ceux qui ont échoué ou pris trop de temps sont réessayés d'eux-mêmes, et les dossiers réglés dans FL Studio sont cherchés aussi.
 Studio et Lune sont séparées pour de bon : chacune a ses thèmes, son navigateur, ses fenêtres et ses réglages. Lune gagne quatre thèmes à elle.

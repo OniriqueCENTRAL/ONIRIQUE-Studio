@@ -253,6 +253,7 @@ pub fn sample_loads(ses: &mut crate::session::Session) {
             continue;
         }
         let set = ses.project.channels.get(row).map(crate::plugins::tag_params).unwrap_or_default();
+        let path = crate::plugins::resolve_sample(&ses.settings, &path);
         // A row hosted this tick already started from its channel's sample.
         let new = ses.plugins.sampler_path(row).as_deref() != Some(path.as_str());
         if !ses.plugins.set_sampler(row, new.then_some(path.as_str()), &set) {

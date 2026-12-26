@@ -108,6 +108,8 @@ pub struct FlTheme {
     pub colors: Option<crate::Design>,
     /// An ONIRIQUE theme (`OniriqueColors=1`, ignored by FL): laid over the brand colours on either skin.
     pub onirique: bool,
+    /// Corners nearly square on either skin (`OniriqueSquare`; the theme Lune).
+    pub square: bool,
 }
 
 /// The key that makes a theme file a skin's own colours: `LemonStudioColors=Lemon` or `=Citrus`. FL ignores it and
@@ -174,6 +176,7 @@ impl FlTheme {
             back_color: col("backcolor"),
             back_picture: kv.get("backpicfilename").cloned().unwrap_or_default(),
             onirique: num("oniriquecolors").is_some_and(|v| v != 0.0),
+            square: num("oniriquesquare").is_some_and(|v| v != 0.0),
             colors: kv.get(&COLORS_KEY.to_ascii_lowercase()).and_then(|v| crate::Design::parse(v)),
         }
     }

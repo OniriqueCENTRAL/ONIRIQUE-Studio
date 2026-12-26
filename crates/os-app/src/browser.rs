@@ -605,6 +605,9 @@ impl App {
         });
         let rack = (win == Win::ChannelRack).then(|| crate::views::rack::panel(crate::views::rack::rect(s)));
         let slot = || {
+            if let Action::Lune(crate::lune::LHit::On(_, crate::mixer::MHit::SlotName(_))) = hit.action {
+                return Some(hit.rect);
+            }
             let k = match hit.action {
                 Action::Mix(crate::mixer::MHit::SlotName(k) | crate::mixer::MHit::SlotArrow(k)) => k,
                 _ => (0..os_model::SLOTS as u8).find(|&k| crate::edit::mixer::slot_name(&s.session, s.selected_mixer, k).is_none())?,
@@ -653,6 +656,7 @@ impl App {
 
     /// Release: drop the dragged item on whatever is under the mouse (spec §3).
     pub fn browser_drop(&mut self, item: Item, started: bool) {
+        self.lune_aim();
         crate::browser_pick::release(&mut self.state, started);
         self.state.browser_drag = None;
         self.state.drag_on = None;

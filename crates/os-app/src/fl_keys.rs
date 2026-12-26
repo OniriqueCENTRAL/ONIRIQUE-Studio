@@ -108,6 +108,11 @@ fn anywhere(app: &mut App, key: &Key, ctrl: bool, alt: bool) -> bool {
     let shift = app.shift;
     match key {
         Key::Named(NamedKey::F1) if !ctrl && !alt && !shift => app.act(Action::Util(crate::app::Util::Help)),
+        // Lune: the timeline and the console take turns.
+        Key::Character(c) if app.state.lune.on && ctrl && !alt && matches!(c.as_str(), "=" | "+") => {
+            let w = if app.state.docked() == Some(Win::Mixer) { Win::Playlist } else { Win::Mixer };
+            app.state.raise(w);
+        }
         Key::Character(c) if ctrl && shift && !alt && c.eq_ignore_ascii_case("c") => {
             let m = app.pattern_cmd(crate::patterns::Cmd::Clone);
             app.state.message = m.or(app.state.message.take());

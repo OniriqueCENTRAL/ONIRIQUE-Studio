@@ -384,9 +384,98 @@ fn overrides(d: Design) -> Vec<(&'static str, Color)> {
 /// none, leaves a skin its own colours: Citrus the measured look, Lemon the brand palette; any other theme colours
 /// Citrus through `fl::palette` and is laid over Lemon's colours by a `Retint`. The theme's workspace picture goes with
 /// it on either skin, also where it keeps the skin's own colours (spec: ui/flstheme.md §3).
+/// The interface Lune's surfaces: blue-grey steel, near-black wells, and menus of light steel with dark text.
+fn lune(p: &mut Palette) {
+    for (name, hex) in [
+        ("toolbar", 0x2b3439),
+        ("toolbar_line", 0x1b2125),
+        ("toolbar_edge", 0x4b5054),
+        ("sunken", 0x262e31),
+        ("sunken_dark", 0x1c2125),
+        ("workspace", 0x1f2326),
+        ("watermark", 0x2a2f33),
+        ("version_text", 0x6a7276),
+        ("browser_title", 0x4b5054),
+        ("browser_tabs", 0x303437),
+        ("browser_list", 0x23282b),
+        ("browser_row_hi", 0x3f5566),
+        ("browser_footer", 0x303437),
+        ("splitter", 0x303437),
+        ("splitter_dark", 0x0e1011),
+        ("window_title", 0x3f4448),
+        ("window_title_float", 0x3f4448),
+        ("window_title_hi", 0x565c60),
+        ("window_body", 0x363b3f),
+        ("window_border", 0x0e1011),
+        ("picker", 0x303437),
+        ("track_header", 0x363b3f),
+        ("overview", 0x5b6266),
+        ("ruler", 0x323337),
+        ("ruler_text", 0xc9ced1),
+        ("grid", 0x1f2326),
+        ("grid_alt", 0x222629),
+        ("grid_gap", 0x15181a),
+        ("grid_bar", 0x0d0f10),
+        ("scrollbar", 0x242529),
+        ("playhead", 0xffffff),
+        ("mixer_bg", 0x303437),
+        ("mixer_strip", 0x474c50),
+        ("mixer_strip_dark", 0x363b3f),
+        ("mixer_panel", 0x474c50),
+        ("slot", 0x3c3c3c),
+        ("rack_inset", 0x343a3e),
+        ("rack_inset_border", 0x1c2125),
+        ("rack_control_border", 0x15181a),
+        ("rack_row_box", 0x262e31),
+        ("name_button", 0x474c50),
+        ("name_button_sel", 0x676e72),
+        ("name_text", 0xf2f4f5),
+        ("menu_drop", 0xa9b0b5),
+        ("menu_drop_hi", 0xe2e7ea),
+        ("menu_drop_text", 0x101213),
+        ("menu_drop_disabled", 0x4f575c),
+        ("menu_pop", 0xa9b0b5),
+        ("menu_pop_border", 0x3a3f43),
+        ("menu_pop_hi", 0xe2e7ea),
+        ("menu_pop_text", 0x101213),
+        ("menu_pop_shortcut", 0x24292c),
+        ("menu_pop_dim", 0x4f575c),
+        ("on_top", 0x6b4f17),
+        ("on_bottom", 0x5a4213),
+        ("on_glyph", 0xffd060),
+        ("pill_text", 0x14171a),
+        ("menu_pop_head", 0x959da2),
+        ("menu_pop_head_text", 0x14506f),
+        ("pr_row", 0x262a2d),
+        ("pr_row_black", 0x1f2326),
+        ("pr_row_sel", 0x2e3438),
+        ("pr_row_black_sel", 0x262b2f),
+        ("pr_bar", 0x0d0f10),
+        ("note_top", 0x62b0ff),
+        ("note_bottom", 0x4a96e6),
+        ("note_rim", 0x1a3f66),
+        ("note_text", 0x0c1a28),
+        ("key_white", 0xe4e7e9),
+        ("key_white_left", 0xc4c8cb),
+        ("key_black", 0x2b2e30),
+        ("key_black_left", 0x1a1c1d),
+        ("key_c", 0xcfd3d6),
+        ("key_label", 0x3c4a54),
+        ("velocity", 0x62b0ff),
+    ] {
+        if let Some(c) = p.get_mut(name) {
+            *c = Color::rgb(hex);
+        }
+    }
+}
+
 pub fn palette(design: Design, theme: Option<&FlTheme>) -> Palette {
     let mut p = skin_palette(design, theme);
     p.wallpaper = theme.and_then(fl::wallpaper);
+    if theme.is_some_and(|t| t.square) {
+        p.style = Style { radius: 3.0, radius_small: 2.0, radius_panel: 4.0, ..p.style };
+        lune(&mut p);
+    }
     p
 }
 

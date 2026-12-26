@@ -1424,9 +1424,9 @@ pub fn set_pick_row(s: &mut State, view: f32, row: f32) {
 /// at the Start marker (§7a).
 pub fn load_view(s: &mut State) {
     s.session.song_pos = start_marker(&s.session).unwrap_or(0);
-    s.playlist.row_h = ROW_H;
+    s.playlist.row_h = crate::lune::row_h(s.lune.on, ROW_H);
     let Some(v) = s.session.project.playlist_view else { return };
-    s.playlist.row_h = (v.row_px() as f32).clamp(ROW_MIN, ROW_MAX);
+    s.playlist.row_h = crate::lune::row_h(s.lune.on, (v.row_px() as f32).clamp(ROW_MIN, ROW_MAX));
     let tpp = v.ticks_per_px();
     if tpp.is_finite() && tpp > 0.0 {
         s.playlist_bar_w = (f64::from(ref_bar(&s.session)) / tpp).clamp(4.0, 600.0) as f32;
@@ -1444,7 +1444,9 @@ pub fn store_view(s: &mut State) {
     v.set_ticks_per_px(tpp);
     v.set_left(f64::from(s.playlist_scroll.0) * tpp);
     v.set_scroll_y(s.playlist_scroll.1.max(0.0).round() as u32);
-    v.set_height(((s.playlist.row_h.clamp(ROW_MIN, ROW_MAX) - ROW_MIN) / 2.0).round() as u32);
+    // Lune's default is kept as the usual one: the project opens at each interface's own.
+    let row_h = if s.lune.on && s.playlist.row_h == crate::lune::ROW_H { ROW_H } else { s.playlist.row_h };
+    v.set_height(((row_h.clamp(ROW_MIN, ROW_MAX) - ROW_MIN) / 2.0).round() as u32);
     crate::edit::playlist::put_view(&mut s.session, v);
 }
 
@@ -3661,6 +3663,10 @@ pub fn press_header(app: &mut App, t: u16, right: bool, at: (f32, f32)) {
     let double = s.playlist.last_header.is_some_and(|(lt, when)| lt == t && now.duration_since(when).as_millis() < 450);
     s.playlist.track = t;
     s.playlist.last_header = Some((t, now));
+    // Lune: the track in focus, its strip beside the arranger.
+    if let (true, crate::lune::Heard::On(n)) = (s.lune.on, crate::views::lune::heard(s, t)) {
+        crate::mixer::select(s, n, false);
+    }
     if double {
         start_edit(s, EditTarget::TrackName(t), at);
     }

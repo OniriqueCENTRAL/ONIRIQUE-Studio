@@ -948,6 +948,27 @@ pub fn solo_with(s: &mut State, n: u16, alt: bool) {
     solo_set(s, &[n], alt, true);
 }
 
+/// The solo off: the states from before it, whatever changed since.
+pub fn unsolo(s: &mut State) {
+    if let Some((_, before)) = s.mixer.solo.take() {
+        lights(s, |m| before.iter().find(|b| b.0 == m.id.0).is_none_or(|b| b.1));
+    }
+}
+
+pub fn unmute_all(s: &mut State) {
+    s.mixer.solo = None;
+    lights(s, |_| true);
+}
+
+/// Every track on or off as `on` says, the mute-locked ones aside (no undo step, as a click on a light).
+fn lights(s: &mut State, on: impl Fn(&os_model::MixerTrack) -> bool) {
+    track_ids(s);
+    let set: Vec<(u16, bool)> = s.session.project.mixer.iter().filter(|m| !m.mute_lock && m.enabled != on(m)).map(|m| (m.index, !m.enabled)).collect();
+    let cmds = set.into_iter().filter_map(|(t, on)| set_track!(s, t, enabled: on)).collect();
+    apply_quietly(s, cmds);
+    changed(&mut s.session);
+}
+
 /// Solo `tracks` together (`solo_with` for each, one set kept on); `toggle`: back to all on when that set is already
 /// the audible one. Tracks with the mute lock stay as they are (spec: ui/mixer-selection.md §4).
 pub fn solo_set(s: &mut State, tracks: &[u16], alt: bool, toggle: bool) {
@@ -2323,10 +2344,20 @@ impl App {
         };
         let Some(t) = track.filter(|t| s.session.project.mixer.iter().any(|m| m.index == *t)) else { return };
         select(&mut self.state, t, false);
-        // The master and the docked strips are fixed; a middle one scrolls into the mixer's last painted view.
-        let place = crate::views::mixer::docks(&self.state).place(t).filter(|&(p, _)| p == 1);
-        if let (Some(bar), Some((_, left))) = (self.bar(crate::app::Scroll::MixerX), place) {
-            let w = crate::views::mixer::strip_w(&self.state);
+        self.mixer_scroll_to(t);
+        self.invalidate();
+    }
+
+    /// Scrolls track `t`'s strip into the mixer's last painted view.
+    pub fn mixer_scroll_to(&mut self, t: u16) {
+        // The master and the docked strips are fixed; a middle one scrolls.
+        let place = if self.state.lune.on {
+            crate::views::lune::strip_place(&self.state, t)
+        } else {
+            let docks = crate::views::mixer::docks(&self.state);
+            docks.place(t).filter(|&(p, _)| p == 1).map(|(_, x)| (x, docks.w))
+        };
+        if let (Some(bar), Some((left, w))) = (self.bar(crate::app::Scroll::MixerX), place) {
             let scroll = self.state.mixer_scroll;
             if left < scroll {
                 self.scroll_set(crate::app::Scroll::MixerX, left);
@@ -2334,7 +2365,6 @@ impl App {
                 self.scroll_set(crate::app::Scroll::MixerX, left + w - bar.view);
             }
         }
-        self.invalidate();
     }
 }
 

@@ -311,7 +311,13 @@ pub const LIVE: &[&str] = &[
     OPEN_STREAM,
     GET_STREAM,
     crate::fl_import::IMPORT,
+    INTERFACES[0],
+    INTERFACES[1],
+    INTERFACES[2],
 ];
+
+/// Theme: the interfaces (`App::set_interface`); the one in use is lit, the last comes later.
+pub const INTERFACES: [&str; 3] = [crate::lune::STUDIO, crate::lune::LUNE, crate::lune::TOOLS];
 
 /// About: checks the build's channel for a newer build (`App::check_updates_now`, as HELP ▸ Check for updates).
 pub const CHECK_UPDATES: &str = "Check for updates";
@@ -939,6 +945,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
             let skins = os_theme::Design::ALL.iter().map(|d| d.label().to_string()).collect();
             let themes = st.themes.iter().map(|(n, _)| n.clone()).collect();
             vec![
+                g("Interface", vec![Buttons(INTERFACES.iter().map(|&n| (n, 116.0)).collect())]),
                 g("Skins", vec![Tiles(TileList::Skins, skins, st.skin)]),
                 g("Themes", vec![Tiles(TileList::Themes, themes, st.preset)]),
             ]
@@ -1194,7 +1201,8 @@ pub fn paint(ui: &mut Ui, s: &State) {
         };
         let lh = ui.c.line_height(font);
         let ty = if lemon { tr.cy() - 2.0 } else { tr.cy() };
-        ui.c.text(font, tr.x + 10.0, (ty - lh / 2.0).round(), col, label);
+        let tx = tr.cx() - ui.c.text_width(font, label) / 2.0;
+        ui.c.text(font, tx.round(), (ty - lh / 2.0).round(), col, label);
     }
     ui.c.fill_rect(Rect::new(r.x + 1.0, r.y + TABS_B, r.w - 2.0, 1.0), t.s(0x1c1e21));
     // Page.
@@ -1629,7 +1637,9 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
                 // Show ASIO panel works while an ASIO driver is open.
                 let waits = label == SHOW_ASIO_PANEL && !s.settings.asio_open;
                 let on = live(label) && !waits;
-                let hov = on && ui.hit(b, Action::Settings(SAct::Button(label)), "");
+                let later = label == crate::lune::TOOLS;
+                let hint = if later { "Coming in a later version" } else { "" };
+                let hov = on && ui.hit(b, Action::Settings(SAct::Button(label)), hint);
                 if waits {
                     ui.hit(b, Action::Settings(SAct::Body), PANEL_WAITS);
                 } else if label == UPDATE_SCRIPTS {
@@ -1642,8 +1652,12 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
                 } else {
                     kit::bordered(ui.c, b, 2.0, t.s(0x161819), kit::face(t.s(0x212425), kit::State::hover(hov)));
                 }
-                ui.c.text_center(Font::new(13), b, if hov { t.glyph } else { t.text }, label);
-                if !on {
+                let used = label == crate::lune::name(s) && INTERFACES.contains(&label);
+                if used {
+                    kit::button(ui.c, t, b, kit::State::new(hov, false, true));
+                }
+                ui.c.text_center(Font::new(13), b, if used { t.on_glyph } else if hov { t.glyph } else { t.text }, label);
+                if !on || later {
                     grey(ui, b);
                 }
                 x += w + 8.0;

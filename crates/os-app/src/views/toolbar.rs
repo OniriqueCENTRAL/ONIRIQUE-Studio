@@ -106,7 +106,7 @@ pub fn hint_bar_rect(s: &State) -> Rect {
 }
 
 /// The chord to name beside the hint: the keys held now, while Show detected MIDI chords near the status bar is on.
-fn chord_shown(s: &State) -> Option<&str> {
+pub(super) fn chord_shown(s: &State) -> Option<&str> {
     s.toolbar.chords.then_some(s.chord_held.as_deref()).flatten()
 }
 
@@ -489,6 +489,24 @@ fn recording(ui: &mut Ui, c: &Ctx) -> bool {
     true
 }
 
+/// Where the song is, as the clock's mode reads it: bars, steps, ticks (or their like).
+pub(super) fn position(s: &State, f: &FrameInfo, clock: &crate::clock::Clock) -> (i64, u32, u32) {
+    let ppq = f64::from(s.session.project.ppq.max(1));
+    // A bar that makes no signature (3 steps per beat) counts its beats as quarters.
+    let sig = s.session.project.signature().unwrap_or((s.session.project.bar().0, 4));
+    let secs = f.tick / ppq * 60.0 / s.session.project.tick_tempo(s.tempo().max(1.0));
+    let ticks96 = f.tick * 96.0 / ppq;
+    // The bars count from the Start marker's bar (spec: ui/playlist.md §7a, ui/performance-mode.md §1).
+    let start = crate::playlist::start_marker(&s.session).filter(|_| f.song && clock.mode == crate::clock::Mode::Bar);
+    match start {
+        Some(z) => clock.bars_from(ticks96, (f64::from(z) * 96.0 / ppq / 384.0).floor() * 384.0, sig),
+        None => {
+            let (b, st, t) = clock.reading(secs, ticks96, sig);
+            (i64::from(b), st, t)
+        }
+    }
+}
+
 /// Song position (B:S:T, or M:S:CS: a click toggles, right-click opens the mode menu).
 fn time(ui: &mut Ui, c: &Ctx) {
     let (t, a, s, f) = (ui.t, c.a, c.s, c.f);
@@ -503,20 +521,7 @@ fn time(ui: &mut Ui, c: &Ctx) {
     // spec: ui/time-display.md §2-3 (the bar's signature is the project's).
     ui.hit(tp, Action::Clock, s.clock.hint());
     ui.live(Live::Clock, tp);
-    let ppq = f64::from(s.session.project.ppq.max(1));
-    // A bar that makes no signature (3 steps per beat) counts its beats as quarters.
-    let sig = s.session.project.signature().unwrap_or((s.session.project.bar().0, 4));
-    let secs = f.tick / ppq * 60.0 / s.session.project.tick_tempo(s.tempo().max(1.0));
-    let ticks96 = f.tick * 96.0 / ppq;
-    // The bars count from the Start marker's bar (spec: ui/playlist.md §7a, ui/performance-mode.md §1).
-    let start = crate::playlist::start_marker(&s.session).filter(|_| f.song && s.clock.mode == crate::clock::Mode::Bar);
-    let (bar, step, tick) = match start {
-        Some(z) => s.clock.bars_from(ticks96, (f64::from(z) * 96.0 / ppq / 384.0).floor() * 384.0, sig),
-        None => {
-            let (b, st, t) = s.clock.reading(secs, ticks96, sig);
-            (i64::from(b), st, t)
-        }
-    };
+    let (bar, step, tick) = position(s, f, &s.clock);
     // Light digits drawn piece by piece (measured: big 36 px condensed to 14, small 24 to 9),
     // right-aligned so long bar numbers grow to the left and never leave the panel.
     let (big, small) = (Font::light(32, 13), Font::light(22, 8));

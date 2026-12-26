@@ -80,7 +80,8 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     let (r, client) = super::framed(ui, s, Win::Playlist, r, &title, 281.0, true);
     ui.c.set_cover(None);
     // The arrangement name opens the arrangement menu; hovered it turns orange with a down arrow (§12, as FL).
-    {
+    let bare = super::bare(s, Win::Playlist);
+    if !bare {
         let f = Font::new(17);
         let x0 = r.x + 281.0 + ui.c.text_width(f, "Arranger - ");
         let w = ui.c.text_width(f, &arr);
@@ -100,33 +101,17 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
         ui.c.pop_clip();
     }
 
-    // Title-bar tools: ▸ options, snap magnet, then the nine tools (§1, §3).
-    let ty = r.y + 2.0;
-    let b = Rect::new(r.x + 13.0 - 9.0, ty, 18.0, 18.0);
-    let hov = ui.hit(b, Action::PlOptions, "Arranger options");
-    icons::draw(ui.c, Icon::ArrowRight, b, if hov { t.glyph } else { t.text });
-    let b = Rect::new(r.x + 33.0 - 9.0, ty, 18.0, 18.0);
-    let hov = ui.hit(b, Action::PlSnap, format!("Snap: {}", s.playlist.snap.label()));
-    icons::draw(ui.c, Icon::Magnet, b, if hov || pl::grid_snap(s) != pl::Snap::None { t.glyph } else { t.text });
-    for ((tool, icon), cx) in PlTool::ALL.into_iter().zip(TOOL_ICONS).zip(TOOL_X) {
-        let b = Rect::new(r.x + cx - 9.0, ty, 18.0, 18.0);
-        let on = s.playlist.tool == tool;
-        let hov = ui.hit(b, Action::PlTool(tool), tool.hint());
-        let ink = tool_face(ui, b, on, hov);
-        icons::draw(ui.c, icon, b, ink);
-    }
-    // Stretch mode (Shift+M, §9b): |<->| after the tools, lit while on.
-    {
-        let b = Rect::new(r.x + 254.0 - 9.0, ty, 18.0, 18.0);
-        let hov = ui.hit(b, Action::PlStretch, if s.playlist.stretch { "Stretch mode: on (Shift+M)" } else { "Stretch mode: off (Shift+M)" });
-        let on = s.playlist.stretch;
-        let col = tool_face(ui, b, on, hov);
-        let (cx, cy) = (b.cx(), b.cy());
-        ui.c.fill_rect(Rect::new(cx - 7.0, cy - 5.0, 1.2, 10.0), col);
-        ui.c.fill_rect(Rect::new(cx + 5.8, cy - 5.0, 1.2, 10.0), col);
-        ui.c.line(cx - 5.0, cy, cx + 4.0, cy, 1.2, col);
-        ui.c.fill_polygon(&[(cx - 5.5, cy), (cx - 2.5, cy - 2.5), (cx - 2.5, cy + 2.5)], col);
-        ui.c.fill_polygon(&[(cx + 4.5, cy), (cx + 1.5, cy - 2.5), (cx + 1.5, cy + 2.5)], col);
+    // Title-bar tools: ▸ options, snap magnet, then the nine tools (§1, §3). Lune's docked timeline has them in its
+    // workflow bar and its rulers' heads.
+    if !bare {
+        let ty = r.y + 2.0;
+        let b = Rect::new(r.x + 13.0 - 9.0, ty, 18.0, 18.0);
+        let hov = ui.hit(b, Action::PlOptions, "Arranger options");
+        icons::draw(ui.c, Icon::ArrowRight, b, if hov { t.glyph } else { t.text });
+        let b = Rect::new(r.x + 33.0 - 9.0, ty, 18.0, 18.0);
+        let hov = ui.hit(b, Action::PlSnap, format!("Snap: {}", s.playlist.snap.label()));
+        icons::draw(ui.c, Icon::Magnet, b, if hov || pl::grid_snap(s) != pl::Snap::None { t.glyph } else { t.text });
+        tools(ui, s, r.x, ty);
     }
     if r.h < 2.0 * crate::app::TITLE_H {
         return; // collapsed to the title bar
@@ -134,34 +119,25 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
 
     // A part of its own: a repaint of the grid alone (a scroll) skips it.
     let pick = Rect::new(r.x, client.y, 160.0, client.h);
-    ui.part(Seg::PlPicker, pick, |ui| picker(ui, s, pick));
+    if !s.lune.on || s.lune.clips {
+        ui.part(Seg::PlPicker, pick, |ui| picker(ui, s, pick));
+    }
 
     // Over the track headers: the LEVELER (`crate::leveler_ui`).
-    let strip = Rect::new(r.x + 162.0, client.y + 1.0, 108.0, 38.0);
-    let (label, lit) = crate::leveler_ui::label(s);
-    let hov = ui.hit(strip, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word");
-    let accent = t.h(0xf3b234);
-    let face = if lit { t.track_header.mix(accent, 0.3) } else if hov { t.track_header.shade(0.08) } else { t.track_header };
-    ui.c.fill_rrect(strip, if super::lemon(ui) { lk::r_btn(t) } else { 3.0 }, face);
-    let ink = if lit || hov { t.tx(0xffffff) } else { t.text };
-    if label == "LEVELER" {
-        // Words of uneven height, brought to one line.
-        for (i, h) in [5.0, 11.0, 7.0, 13.0].into_iter().enumerate() {
-            ui.c.fill_rrect(Rect::new(strip.x + 11.0 + 5.0 * i as f32, strip.cy() - h / 2.0, 3.0, h), 1.5, if hov { ink } else { accent });
-        }
-        ui.c.text_mid(Font::new(13).bold(), strip.x + 38.0, strip.cy(), ink, &label);
+    let (head_x, head_w, _) = heads(s);
+    let head_x = r.x + head_x;
+    if s.lune.on {
+        super::lune::rulers_head(ui, s, head_x, head_w + 1.0, &rulers(s, cover));
     } else {
-        ui.c.text_center(Font::new(13).bold(), strip, ink, &label);
+        leveler_key(ui, s, Rect::new(head_x, client.y + 1.0, 108.0, 38.0));
     }
 
     // Arrangement geometry.
-    let head_x = r.x + 162.0;
-    let head_w = 98.0;
     let grid = grid_rect(s, r, client);
     debug_assert_eq!(grid, cover);
     let (grid_x, grid_y, grid_w) = (grid.x, grid.y, grid.w);
     let has_markers = !pl::markers(&s.session).is_empty();
-    let lane_y = client.y + 42.0;
+    let lane = lane_rect(s, grid);
     let g = PGeom::new(s, grid);
     let (sx, sy) = s.playlist_scroll;
     let bar_w = s.playlist_bar_w;
@@ -174,9 +150,12 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     // its last clip, at least 100 bars; 500 tracks.
     let last = pl::clips(&s.session).iter().map(|c| c.end() as f32 / proj_bar).fold(0.0, f32::max);
     let bars = (last.ceil() + 16.0).max(100.0) * proj_bar / bar_t;
-    let (hbar, vbar) = bar_sizes();
-    let over = Rect::new(grid_x, client.y + 1.0, grid_w, hbar);
-    debug_assert_eq!(over, overview_rect(s, grid));
+    let (hbar, vbar) = bar_sizes(s);
+    let over = overview_rect(s, grid);
+    debug_assert!(s.lune.on || over == Rect::new(grid_x, client.y + 1.0, grid_w, hbar));
+    if s.lune.on {
+        super::lune::timeline_foot(ui, Rect::span(head_x, r.right(), grid.bottom(), r.bottom()), over.right() + 3.0);
+    }
     super::scrollbar(ui, over, false, sx, grid_w, bars * bar_w, crate::app::Scroll::PlaylistX);
     // High visibility: two lighter edges at the top and bottom of the track, around the thumb (spec:
     // ui/settings-choices.md "Display: PPI ruler, Force refreshes, Thick lines, High visibility").
@@ -187,14 +166,19 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
             ui.c.fill_rect(Rect::new(over.x, over.bottom() - 1.0 - k, over.w, 1.0), t.s(hex));
         }
     }
-    overview(ui, s, over, bars * bar_t);
+    if !s.lune.on {
+        overview(ui, s, over, bars * bar_t);
+    }
     let ruler = ruler_rect(s, grid);
     ruler_paint(ui, s, &g, ruler, f);
-    ui.c.fill_rect(Rect::new(grid_x + grid_w + 4.0, client.y + 1.0, vbar, client.h), t.scrollbar);
-    let vtrack = Rect::new(grid_x + grid_w + 4.0, grid_y, vbar, (r.bottom() - grid_y).max(0.0));
+    let high = if s.lune.on { grid.bottom() - client.y } else { client.h };
+    ui.c.fill_rect(Rect::new(grid_x + grid_w + if s.lune.on { 0.0 } else { 4.0 }, client.y + 1.0, vbar + if s.lune.on { 4.0 } else { 0.0 }, high), t.scrollbar);
+    let vtrack = Rect::new(grid_x + grid_w + if s.lune.on { 2.0 } else { 4.0 }, grid_y, vbar, if s.lune.on { grid.h } else { (r.bottom() - grid_y).max(0.0) });
     super::scrollbar(ui, vtrack, true, sy, vtrack.h, g.rows.total(), crate::app::Scroll::PlaylistY);
-    if has_markers {
-        markers_paint(ui, s, &g, Rect::new(grid_x, lane_y, grid_w, MARKER_H));
+    if s.lune.on {
+        lune_lane(ui, s, &g, &rulers(s, grid), f);
+    } else if has_markers {
+        markers_paint(ui, s, &g, lane);
     }
 
     // Grid background and lines; rows follow the track layout (collapsed groups' members are strips, §6a).
@@ -204,6 +188,10 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     while row < TRACKS && g.y_of(row) < grid.bottom() {
         visible.push(row);
         row += 1;
+    }
+    if s.lune.on {
+        let heard = crate::lune::heard(s, &visible);
+        s.lune.heard.replace(visible.iter().copied().zip(heard).collect());
     }
     let gap_of = |row: u16| if g.rows.strip(row) { 1.0 } else { 3.0 };
     ui.c.push_clip(grid);
@@ -285,10 +273,10 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
         }
         None => {}
     }
-    // Playhead.
-    if f.playing && f.song {
-        let x = g.x_of(f.tick as f32);
-        ui.c.fill_rect(Rect::new(x, grid.y, 1.5, grid.h), t.playhead);
+    // Playhead; Lune shows it standing too.
+    if f.playing && f.song || s.lune.on && !f.playing {
+        let x = g.x_of(if f.playing { f.tick as f32 } else { s.session.song_pos as f32 });
+        ui.c.fill_rect(Rect::new(x, grid.y, if s.lune.on { 1.0 } else { 1.5 }, grid.h), t.playhead);
     }
     ui.c.pop_clip();
 
@@ -296,11 +284,15 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     let heads = Rect::new(head_x, grid_y, head_w, grid.h);
     debug_assert!({
         let p = scroll_parts(s, grid);
-        p.ruler == ruler && p.heads == heads && p.lane == has_markers.then(|| Rect::new(grid_x, lane_y, grid_w, MARKER_H))
+        p.ruler == ruler && p.heads == heads && p.lane == (s.lune.on || has_markers).then_some(lane)
     });
     ui.c.push_clip(heads);
     for &row in &visible {
-        header(ui, s, &g, row, heads);
+        if s.lune.on && !g.rows.strip(row) {
+            lune_header(ui, s, &g, row, heads);
+        } else {
+            header(ui, s, &g, row, heads);
+        }
     }
     // Performance track progress (spec: ui/performance-mode.md §3): a bar along the bottom of a launched track's header.
     if f.playing && f.song && s.playlist.perf_track_progress {
@@ -315,14 +307,86 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     resize_zones(ui, s, Win::Playlist, outer);
 }
 
+/// The LEVELER's key over the track headers.
+fn leveler_key(ui: &mut Ui, s: &State, strip: Rect) {
+    let t = ui.t;
+    let (label, lit) = crate::leveler_ui::label(s);
+    let hov = ui.hit(strip, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word");
+    let accent = t.h(0xf3b234);
+    let face = if lit { t.track_header.mix(accent, 0.3) } else if hov { t.track_header.shade(0.08) } else { t.track_header };
+    ui.c.fill_rrect(strip, if super::lemon(ui) { lk::r_btn(t) } else { 3.0 }, face);
+    let ink = if lit || hov { t.tx(0xffffff) } else { t.text };
+    if label == "LEVELER" {
+        // Words of uneven height, brought to one line.
+        for (i, h) in [5.0, 11.0, 7.0, 13.0].into_iter().enumerate() {
+            ui.c.fill_rrect(Rect::new(strip.x + 11.0 + 5.0 * i as f32, strip.cy() - h / 2.0, 3.0, h), 1.5, if hov { ink } else { accent });
+        }
+        ui.c.text_mid(Font::new(13).bold(), strip.x + 38.0, strip.cy(), ink, &label);
+    } else {
+        ui.c.text_center(Font::new(13).bold(), strip, ink, &label);
+    }
+}
+
+/// The nine tools and the stretch mode's button, the window's left edge at `x`.
+pub(super) fn tools(ui: &mut Ui, s: &State, x: f32, ty: f32) {
+    for ((tool, icon), cx) in PlTool::ALL.into_iter().zip(TOOL_ICONS).zip(TOOL_X) {
+        let b = Rect::new(x + cx - 9.0, ty, 18.0, 18.0);
+        let on = s.playlist.tool == tool;
+        let hov = ui.hit(b, Action::PlTool(tool), tool.hint());
+        let ink = tool_face(ui, b, on, hov);
+        icons::draw(ui.c, icon, b, ink);
+    }
+    // Stretch mode (Shift+M, §9b): |<->| after the tools, lit while on.
+    {
+        let b = Rect::new(x + 254.0 - 9.0, ty, 18.0, 18.0);
+        let hov = ui.hit(b, Action::PlStretch, if s.playlist.stretch { "Stretch mode: on (Shift+M)" } else { "Stretch mode: off (Shift+M)" });
+        let on = s.playlist.stretch;
+        let col = tool_face(ui, b, on, hov);
+        let (cx, cy) = (b.cx(), b.cy());
+        ui.c.fill_rect(Rect::new(cx - 7.0, cy - 5.0, 1.2, 10.0), col);
+        ui.c.fill_rect(Rect::new(cx + 5.8, cy - 5.0, 1.2, 10.0), col);
+        ui.c.line(cx - 5.0, cy, cx + 4.0, cy, 1.2, col);
+        ui.c.fill_polygon(&[(cx - 5.5, cy), (cx - 2.5, cy - 2.5), (cx - 2.5, cy + 2.5)], col);
+        ui.c.fill_polygon(&[(cx + 4.5, cy), (cx + 1.5, cy - 2.5), (cx + 1.5, cy + 2.5)], col);
+    }
+}
+
 /// The overview bar above `grid` (a miniature of the clips that is also the horizontal scroll bar, §1).
 pub fn overview_rect(s: &State, grid: Rect) -> Rect {
-    let lane_y = grid.y - if pl::markers(&s.session).is_empty() { 0.0 } else { MARKER_H };
-    Rect::new(grid.x, lane_y - 41.0, grid.w, bar_sizes().0)
+    if s.lune.on {
+        return Rect::new(grid.x + 2.0, grid.bottom() + 3.0, (grid.w - 34.0).max(1.0), bar_sizes(s).0);
+    }
+    Rect::new(grid.x, lane_rect(s, grid).y - 41.0, grid.w, bar_sizes(s).0)
+}
+
+/// The time markers' lane, or where it would be, over `grid`; in Lune with its TRACKS row.
+pub fn lane_rect(s: &State, grid: Rect) -> Rect {
+    let h = if pl::markers(&s.session).is_empty() { 0.0 } else { MARKER_H };
+    if s.lune.on {
+        let h = if h > 0.0 { LANE_H } else { 0.0 } + TRACKS_H;
+        return Rect::new(grid.x, grid.y - h, grid.w, h);
+    }
+    Rect::new(grid.x, grid.y - h, grid.w, MARKER_H)
+}
+
+/// Lune's rulers over `grid`.
+fn rulers(s: &State, grid: Rect) -> super::lune::Rulers {
+    let (r, lane) = (ruler_rect(s, grid), lane_rect(s, grid));
+    let row = |y: f32, h: f32| Rect::new(r.x, y, r.w, h);
+    super::lune::Rulers {
+        loops: row(r.y, LOOP_H),
+        bars: row(r.y + LOOP_H, BAR_H),
+        tempo: row(r.y + LOOP_H + BAR_H, TEMPO_H),
+        markers: (lane.h > TRACKS_H).then(|| row(lane.y, LANE_H)),
+        tracks: row(grid.y - TRACKS_H, TRACKS_H),
+    }
 }
 
 /// The time ruler above `grid`, 3 px under the overview bar: 17 px tall, taller by what thin scroll bars free.
 pub fn ruler_rect(s: &State, grid: Rect) -> Rect {
+    if s.lune.on {
+        return Rect::new(grid.x, lane_rect(s, grid).y - TEMPO_H - BAR_H - LOOP_H, grid.w, LOOP_H + BAR_H + TEMPO_H);
+    }
     let o = overview_rect(s, grid);
     Rect::new(grid.x, o.bottom() + 3.0, grid.w, 17.0 + 18.0 - o.h)
 }
@@ -330,8 +394,35 @@ pub fn ruler_rect(s: &State, grid: Rect) -> Rect {
 /// Thickness of the overview bar (the horizontal scroll bar) and of the vertical scroll bar: 18 px, or 9 and 10 px
 /// with "Small scrollbars in editors" (FL measured 17 → 9 and about 19 → 10 px; spec: ui/settings-choices.md
 /// "Miscellaneous").
-fn bar_sizes() -> (f32, f32) {
-    if super::small_scrollbars() { (9.0, 10.0) } else { (18.0, 18.0) }
+/// The track headers: their x from the window's left, their width and the gap before the grid.
+fn heads(s: &State) -> (f32, f32, f32) {
+    match (s.lune.on, s.lune.clips) {
+        (false, _) => (162.0, 98.0, 12.0),
+        (true, clips) => (if clips { 162.0 } else { 0.0 }, super::lune::head_w(s), 1.0),
+    }
+}
+
+/// What is over the grid, the marker lane aside: the overview and the ruler, or Lune's rulers.
+fn top(s: &State) -> f32 {
+    if s.lune.on { LOOP_H + BAR_H + TEMPO_H + TRACKS_H } else { 42.0 }
+}
+
+/// Lune's rulers, top to bottom (the marker lane comes before TRACKS), and what is under its grid.
+const LOOP_H: f32 = 19.0;
+const BAR_H: f32 = 31.0;
+const TEMPO_H: f32 = 20.0;
+const LANE_H: f32 = 20.0;
+const TRACKS_H: f32 = 20.0;
+const LUNE_FOOT: f32 = 15.0;
+
+/// Lune's LOOP row, along the ruler's top.
+pub fn loop_row(s: &State, grid: Rect) -> Option<Rect> {
+    let r = ruler_rect(s, grid);
+    s.lune.on.then(|| Rect::new(r.x, r.y, r.w, LOOP_H))
+}
+
+fn bar_sizes(s: &State) -> (f32, f32) {
+    if s.lune.on || super::small_scrollbars() { (9.0, 10.0) } else { (18.0, 18.0) }
 }
 
 /// The grid the playlist would paint now: None while it is collapsed to its title bar.
@@ -354,22 +445,27 @@ pub struct ScrollParts {
 
 pub fn scroll_parts(s: &State, grid: Rect) -> ScrollParts {
     let overview = overview_rect(s, grid);
+    let (_, head_w, gap) = heads(s);
     ScrollParts {
         grid,
         ruler: ruler_rect(s, grid),
-        lane: (!pl::markers(&s.session).is_empty()).then(|| Rect::new(grid.x, overview.y + 41.0, grid.w, MARKER_H)),
-        heads: Rect::new(grid.x - 110.0, grid.y, 98.0, grid.h),
-        vbar: Rect::new(grid.right(), overview.y, 4.0 + bar_sizes().1, grid.bottom() - overview.y),
+        lane: (s.lune.on || !pl::markers(&s.session).is_empty()).then(|| lane_rect(s, grid)),
+        heads: Rect::new(grid.x - head_w - gap, grid.y, head_w, grid.h),
+        vbar: {
+            let y = overview.y.min(ruler_rect(s, grid).y);
+            Rect::new(grid.right(), y, 4.0 + bar_sizes(s).1, grid.bottom() - y)
+        },
         overview,
     }
 }
 
 /// The arrangement grid in a window laid out at `r` with client rect `client` (see `super::frame_rects`).
 fn grid_rect(s: &State, r: Rect, client: Rect) -> Rect {
-    let grid_x = r.x + 162.0 + 98.0 + 12.0;
-    let grid_w = (r.right() - grid_x - 4.0 - bar_sizes().1).max(1.0);
-    let grid_y = client.y + 42.0 + if pl::markers(&s.session).is_empty() { 0.0 } else { MARKER_H };
-    Rect::new(grid_x, grid_y, grid_w, (r.bottom() - grid_y).max(0.0))
+    let (head_x, head_w, gap) = heads(s);
+    let grid_x = r.x + head_x + head_w + gap;
+    let grid_w = (r.right() - grid_x - 4.0 - bar_sizes(s).1).max(1.0);
+    let grid_y = client.y + top(s) + if pl::markers(&s.session).is_empty() { 0.0 } else if s.lune.on { LANE_H } else { MARKER_H };
+    Rect::new(grid_x, grid_y, grid_w, (r.bottom() - if s.lune.on { LUNE_FOOT } else { 0.0 } - grid_y).max(0.0))
 }
 
 /// The icon of a kind of clip source: its picker tab's, also drawn on the left of its picker items and clip titles
@@ -665,8 +761,29 @@ fn start_bar(bars: &pl::Bars, start: Option<u32>) -> i32 {
 fn ruler_paint(ui: &mut Ui, s: &State, g: &PGeom, ruler: Rect, f: &FrameInfo) {
     let t = ui.t;
     ui.c.fill_rect(ruler, t.ruler);
-    ui.hit(ruler, Action::PlRuler, "Song position (right-drag: time selection)");
+    ui.hit(ruler, Action::PlRuler, if s.lune.on { "Song position; drag along the LOOP row for the loop, click it for none" } else { "Song position (right-drag: time selection)" });
     ui.c.push_clip(ruler);
+    let whole = ruler;
+    let mut ruler = ruler;
+    if s.lune.on {
+        let l = rulers(s, g.grid);
+        ui.c.fill_rect(whole, Color::rgb(0x0d0f10));
+        ui.c.fill_rect(Rect::new(l.loops.x, l.loops.y, l.loops.w, l.loops.h - 1.0), t.ruler.shade(-0.03));
+        if let Some((a, b)) = s.playlist.range {
+            let (a, b) = (g.x_of(a as f32), g.x_of(b as f32));
+            ui.c.fill_rect(Rect::span(a, b, l.loops.y, l.loops.bottom() - 1.0), Color::rgb(0xaf7303));
+            for x in [a, b - 1.0] {
+                ui.c.fill_rect(Rect::new(x, l.loops.y, 1.0, l.loops.h - 1.0), Color::rgb(0xf0b13c));
+            }
+        }
+        ui.c.fill_rect(Rect::new(l.tempo.x, l.tempo.y, l.tempo.w, l.tempo.h - 1.0), t.ruler);
+        // The song's tempo, where it starts.
+        let x = g.x_of(0.0);
+        ui.c.fill_polygon(&[(x + 6.0, l.tempo.cy() - 3.5), (x + 2.0, l.tempo.cy()), (x + 6.0, l.tempo.cy() + 3.5)], t.text_faint);
+        ui.c.text_mid(Font::new(13).bold(), x + 9.0, l.tempo.cy(), t.ruler_text, &format!("{:.2}", f.tempo));
+        ruler = Rect::new(l.bars.x, l.bars.y, l.bars.w, l.bars.h - 1.0);
+        ui.c.fill_rect_gradient(ruler, t.ruler.shade(0.02), t.ruler, 0.0);
+    }
     if let Some((a, b)) = s.playlist.range {
         ui.c.fill_rect(Rect::span(g.x_of(a as f32), g.x_of(b as f32), ruler.y, ruler.bottom()), t.playhead.with_alpha(60));
     }
@@ -693,12 +810,31 @@ fn ruler_paint(ui: &mut Ui, s: &State, g: &PGeom, ruler: Rect, f: &FrameInfo) {
         let x = g.xs(f64::from(tick) * f64::from(g.bar_w) / f64::from(g.ppq * 4));
         let size = if n % (every * 4) == 0 { 15.0 } else { 13.0 };
         // Along the ruler's bottom 17 px (all of it unless thin scroll bars made it taller).
+        if s.lune.on {
+            // The beats' thin lines while they have room.
+            let (_, beats) = (0, u32::from(s.session.project.bar().0.max(1)));
+            let step = s.session.project.bar_ticks() as f32 * g.ppt / beats as f32;
+            for k in 1..beats * u32::from(step >= 9.0) {
+                ui.c.fill_rect(Rect::new(pl::snap(f64::from(x) + f64::from(step) * f64::from(k)), ruler.y, 1.0, ruler.h), Color::rgb(0x2a2c30));
+            }
+            ui.c.fill_rect(Rect::new(x, ruler.y, 1.0, ruler.h), Color::rgb(0x4a4e54));
+            ui.c.text(Font::new(14).bold(), x + 4.0, ruler.y + 1.0, t.ruler_text, &format!("{}", n + 1));
+            continue;
+        }
         ui.c.text(super::fnt(size), x + 2.0, ruler.bottom() - 17.0 + (16.0 - size), t.ruler_text, &format!("{}", n + 1));
     }
     // Song position: a flag ◤ on the playhead while playing the song, else on the start position (§7: its left edge
     // on the position, its top along the ruler's top).
     let tick = if f.playing && f.song { f.tick as f32 } else { s.session.song_pos as f32 };
     let x = g.x_of(tick);
+    if s.lune.on {
+        ui.c.fill_rect(Rect::new(x, ruler.y, 1.0, whole.bottom() - ruler.y), t.playhead);
+        let x = g.x_of(s.session.song_pos as f32);
+        let y = ruler.bottom() - 8.0;
+        ui.c.fill_polygon(&[(x, y - 6.0), (x + 7.5, y), (x, y + 6.0)], Color::rgb(0xffffff));
+        ui.c.pop_clip();
+        return;
+    }
     let (y0, k) = (ruler.y + 0.5, 9.0);
     ui.c.fill_polygon(&[(x - 0.5, y0 - 0.5), (x + k + 1.0, y0 - 0.5), (x - 0.5, y0 + k + 1.0)], t.s(0x0b1114));
     ui.c.fill_polygon(&[(x, y0), (x + k, y0), (x, y0 + k)], t.playhead);
@@ -748,6 +884,65 @@ fn markers_paint(ui: &mut Ui, s: &State, g: &PGeom, lane: Rect) {
         ui.c.text_clip(Font::new(12), tx, lane.y + 1.0, right - tx, t.text, &label);
     }
     ui.c.pop_clip();
+}
+
+/// Lune's MARKERS lane, a coloured section from each marker to the next, and its TRACKS row.
+fn lune_lane(ui: &mut Ui, s: &State, g: &PGeom, l: &super::lune::Rulers, f: &FrameInfo) {
+    const SECTIONS: [u32; 6] = [0x2a3f17, 0x632443, 0x1f4a5c, 0x5e4510, 0x43306a, 0x5c2620];
+    let t = ui.t;
+    let r = l.tracks;
+    let all = Rect::span(r.x, r.right(), l.markers.map_or(r.y, |m| m.y), r.bottom());
+    ui.c.fill_rect(all, Color::rgb(0x0d0f10));
+    ui.c.fill_rect(Rect::new(r.x, r.y, r.w, r.h - 1.0), Color::rgb(0x575c60));
+    ui.hit(r, Action::Swallow, "");
+    ui.c.push_clip(all);
+    if let Some(lane) = l.markers {
+        ui.c.fill_rect(Rect::new(lane.x, lane.y, lane.w, lane.h - 1.0), t.ruler);
+        ui.hit(lane, Action::PlMarkers, "Time marker (click: song position, drag moves, right-click: menu)");
+        let marks = pl::markers(&s.session);
+        for (i, m) in marks.iter().enumerate() {
+            let x = g.x_of(m.position as f32);
+            // The sections are in the song's order, whatever the list's.
+            let next = marks.iter().map(|n| n.position).filter(|&p| p > m.position).min();
+            let end = next.map_or(lane.right() + 1.0e4, |p| g.x_of(p as f32));
+            if x > lane.right() || end < lane.x {
+                continue;
+            }
+            let rank = marks.iter().filter(|n| n.position < m.position).count();
+            let b = Rect::span(x, end.min(lane.right() + 40.0), lane.y, lane.bottom() - 1.0);
+            ui.c.fill_rect(b, Color::rgb(SECTIONS[rank % SECTIONS.len()]));
+            ui.c.fill_rect(Rect::new(x, b.y, 1.0, b.h), Color::rgb(0x0d0f10));
+            marker_glyph(ui, m.kind, x, b.cy());
+            let label = crate::perform_ui::pad_name(s, &marks[i]).unwrap_or_else(|| marker_label(m));
+            let tx = x + 5.0 + pl::marker_icon(m.kind).0;
+            let f = Font::new(13).bold();
+            let y = b.cy() - ui.c.cap_mid(f);
+            ui.c.text_clip(f, tx, y, (b.right() - tx - 2.0).max(0.0), Color::rgb(0xd5dadc), &label);
+        }
+    }
+    let x = g.x_of(if f.playing && f.song { f.tick as f32 } else { s.session.song_pos as f32 });
+    ui.c.fill_rect(Rect::new(x, all.y, 1.0, all.h), t.playhead);
+    ui.c.pop_clip();
+}
+
+/// The thin lines of the grid through a clip's body, on the quarters or their divisions, whichever has room.
+fn beat_lines(ui: &mut Ui, g: &PGeom, body: &Body) {
+    let Some(area) = ui.c.paint_bounds() else { return };
+    let ppt = f64::from(g.ppt);
+    let ppq = f64::from(g.ppq.max(1));
+    let Some(step) = [0.25, 0.5, 1.0, 4.0, 16.0].into_iter().map(|k| k * ppq).find(|t| t * ppt >= 7.0) else { return };
+    let zero = g.x64(0.0);
+    let (lo, hi) = (body.x.max(f64::from(area.x)), (body.x + body.w).min(f64::from(area.right())));
+    let mut k = ((lo - zero) / (step * ppt)).floor().max(0.0);
+    loop {
+        let x = zero + k * step * ppt;
+        if x >= hi {
+            return;
+        }
+        let whole = (k * step / ppq) % 1.0 == 0.0;
+        ui.c.fill_rect(Rect::new(pl::snap(x), body.r.y, 1.0, body.r.h), Color::rgb(0x000000).with_alpha(if whole { 52 } else { 24 }));
+        k += 1.0;
+    }
 }
 
 /// A time marker's action icon (§7a "Look"), Lemon Studio's own drawing at FL's measured sizes: light grey, the
@@ -1002,15 +1197,24 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
         }
     };
     let text = if tint.is_some() { crate::theme_library::ink(text, top) } else { text };
+    // Lune: the track's colour whole on the strip and along the bottom, thinner on the body, the content dark on it.
+    let own = (s.lune.on && !c.muted).then(|| super::lune::row_color(s, c.track));
+    let (edge, high, top, bottom, text, body) = match own {
+        Some(c) if kind == PickKind::Automation => (c, c, c, c, super::lune::ink_on(c), c.mix(t.grid, 0.7)),
+        Some(c) if kind == PickKind::Audio => (c, c, c, c, super::lune::ink_on(c), c.mix(Color::rgb(0x9aa0a4), 0.22)),
+        Some(c) => (c, c, c, c, super::lune::ink_on(c), c.mix(Color::rgb(0x8b9095), 0.62)),
+        None => (edge, high, top, bottom, text, body),
+    };
     // Outline (rounded at the top only); a clip a few pixels wide keeps its colours to its edges.
     let outline = dim(t.s(0x03090d));
     let narrow = r.w < 8.0;
     let lemon = super::lemon(ui);
+    let rad = if s.lune.on { 0.0 } else { lk::r_btn(t) };
     // An automation clip's body lets the clips under it show through; its title strip stays solid.
     let see = |col: Color| if kind == PickKind::Automation { col.with_alpha(AUTO_ALPHA) } else { col };
     // Rect fills with the top corners knocked out (cheaper than rounded paths for hundreds of clips).
     if lemon {
-        ui.c.fill_rrect(r, lk::r_btn(t).min(r.w / 2.0).min(r.h / 2.0), see(outline));
+        ui.c.fill_rrect(r, rad.min(r.w / 2.0).min(r.h / 2.0), see(outline));
     } else {
         ui.c.fill_rect(r, see(outline));
     }
@@ -1024,7 +1228,7 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
     let title_h = TITLE_H - 2.0;
     // Edge colour behind the strip (its top corners in the outline's colour), then the highlight row and the gradient.
     // Lemon (spec: ui/lemon-design.md §7): a rounded tile with a flat title strip.
-    let ir = (lk::r_btn(t) - 1.0).min(inner.w / 2.0).min(inner.h / 2.0);
+    let ir = (rad - 1.0).max(0.0).min(inner.w / 2.0).min(inner.h / 2.0);
     if lemon {
         ui.c.fill_rrect(inner, ir, dim(top));
     } else {
@@ -1043,6 +1247,9 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
     let body_r = Rect::new(inner.x, body_r.y, inner.w, inner.bottom() - body_r.y);
     // The content is measured from the body's true edges (the drawn ones may be pulled in, `clip_draw_rect`).
     let body_at = Body { r: body_r, x: clip_x + f64::from(side), w: f64::from((full_w - 2.0 * side).max(1.0)) };
+    // Lune's bar along the bottom, and what is drawn over it: notes and waves; curves and fades keep the whole body.
+    let foot = if own.is_none() || kind == PickKind::Audio || body_r.h < 12.0 { 0.0 } else if body_r.h < 40.0 { 3.0 } else { 10.0 };
+    let over_foot = Body { r: Rect::new(body_r.x, body_r.y, body_r.w, body_r.h - foot), ..body_at };
     if kind == PickKind::Automation {
         // One see-through fill: the outline under it is see-through too, and two would darken the clip behind.
         ui.c.fill_rect(body_r, see(dim(body)));
@@ -1070,7 +1277,7 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
     }
     if r.w > 16.0 {
         // Level with the icon (its middle is iy + 5).
-        let nf = Font::new(12);
+        let nf = if s.lune.on { Font::new(12).bold() } else { Font::new(12) };
         let ty = iy + 5.0 - ui.c.cap_mid(nf);
         let mut name = pl::source_name(&s.session, c.source);
         // An audio clip's own pitch after its name (spec: ui/audio-clip-pitch-reverse.md "What the owner sees").
@@ -1079,18 +1286,23 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
         }
         ui.c.text_clip(nf, inner.x + 14.0, ty, inner.w - 16.0, ic, &name);
     }
+    if own.is_some() && ui.c.visible(body_r) {
+        beat_lines(ui, g, &body_at);
+        ui.c.fill_rect(Rect::new(body_r.x, body_r.y, body_r.w, 1.0), Color::rgb(0x000000).with_alpha(90));
+    }
     // Content.
-    let content = if c.muted { dim(text).with_alpha(90) } else { dim(cc(t, NOTE)) };
+    let dark = own.is_some().then(|| Color::rgb(0x0c0d0f));
+    let content = if c.muted { dim(text).with_alpha(90) } else { dark.unwrap_or(dim(cc(t, NOTE))) };
     if !(c.muted && kind == PickKind::Pattern) {
         match (kind, c.source) {
-            (PickKind::Pattern, ClipSource::Pattern(n)) => pattern_notes(ui, s, g, c, n, body_at, content),
+            (PickKind::Pattern, ClipSource::Pattern(n)) => pattern_notes(ui, s, g, c, n, over_foot, content),
             (PickKind::Audio, ClipSource::Channel(ch)) => {
                 // The channel colour lifted by 80 (§2); without one the measured default.
-                let wave = tint.map_or(cc(t, WAVE), |c| offset(c, 80));
+                let wave = dark.or(tint.map(|c| offset(c, 80))).unwrap_or(cc(t, WAVE));
                 let col = if c.muted { content } else { dim(wave) };
                 // Colorful waveforms colour a clip that plays; a muted one keeps its grey.
-                let waves = (!c.muted).then(|| crate::waves::current(t));
-                waveform(ui, s, g, c, ch, body_at, col, waves.as_ref().map(|w| (w, &dim as &dyn Fn(Color) -> Color)));
+                let waves = (!c.muted && dark.is_none()).then(|| crate::waves::current(t));
+                waveform(ui, s, g, c, ch, over_foot, col, waves.as_ref().map(|w| (w, &dim as &dyn Fn(Color) -> Color)));
                 if !c.muted {
                     fades(ui, s, g, i, c, body_at, dim(wave));
                 }
@@ -1104,6 +1316,12 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
             }
             _ => {}
         }
+    }
+    if let Some(c) = own.filter(|_| foot > 0.0) {
+        ui.c.fill_rect(Rect::new(inner.x, inner.bottom() - foot, inner.w, foot), dim(c));
+    }
+    if own.is_some() && selected {
+        ui.c.stroke_rrect(r, 0.0, 2.0, Color::rgb(0xffffff));
     }
     ui.c.pop_clip();
     flash(ui, s, g, c, r, if lemon { lk::r_btn(t).min(r.w / 2.0).min(r.h / 2.0) } else { 0.0 });
@@ -1497,10 +1715,45 @@ fn curve(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip, ch: u16, edges: 
     }
 }
 
-/// A track header (§6, §6a): a box in the track's colour with the name, "…" and the mute LED. A group is one block
-/// in its group track's colour: the group track spans the width with a collapse arrow, its members are indented;
-/// a collapsed group's members are bare strips. `heads` is the header column: a row scrolled part way out of it takes
-/// clicks only inside it (issue #411: a tall track's header took the title bar's).
+/// A track's header in the interface Lune (`views::lune::head`), with its group and lock marks.
+fn lune_header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
+    let t = ui.t;
+    let (y, h) = (g.y_of(row), g.rows.height(row));
+    let from = ui.hit_count();
+    let member = pl::group_track(&s.session, row).is_some();
+    let on = pl::track_on(&s.session, row);
+    let indent = if member { 6.0 } else { 0.0 };
+    let hr = Rect::new(heads.x + indent, y, heads.w - indent, h - 3.0);
+    if member {
+        ui.c.fill_rect(Rect::new(heads.x, y, 6.0, h), super::lune::row_color(s, row).mix(t.grid_gap, 0.5));
+    }
+    let face = if s.playlist.track == row { t.track_header.shade(0.07) } else { t.track_header };
+    ui.c.fill_rect(hr, if on { face } else { face.mix(t.grid_gap, 0.4) });
+    ui.hit(hr, Action::PlHeader(row), "Track (double-click: rename, right-click: menu, Shift+wheel: move)");
+    let editing = matches!(s.playlist.edit.as_ref().map(|e| e.target), Some(pl::EditTarget::TrackName(r)) if r == row);
+    let info = pl::track_info(&s.session, row);
+    let lead = pl::is_group_track(&s.session, row);
+    let locked = info.is_some_and(|i| i.clip_lock.is_some() || i.locked);
+    super::lune::head(ui, s, row, hr, on, editing, 15.0 * (u8::from(lead) + u8::from(locked)) as f32);
+    // Picked for the leveler: ringed.
+    if s.playlist.leveler.as_ref().is_some_and(|t| t.contains(&row)) {
+        ui.c.stroke_rrect(hr, 0.0, 2.0, t.pill);
+    }
+    let ink = Color::rgb(0xb0b7bb);
+    let mut x = super::lune::keys_x(hr) - 15.0;
+    if lead {
+        let a = Rect::new(x, hr.y + 6.0, 14.0, 14.0);
+        let hov = ui.hit(a, Action::PlGroupArrow(row), "Collapse / expand the group");
+        let dir = if info.is_some_and(|i| i.collapsed) { os_ui::kit::Dir::Right } else { os_ui::kit::Dir::Down };
+        os_ui::kit::triangle(ui.c, a.cx(), a.cy(), 4.0, dir, if hov { Color::rgb(0xffffff) } else { ink });
+        x -= 15.0;
+    }
+    if locked {
+        icons::draw(ui.c, Icon::Lock, Rect::new(x, hr.y + 8.5, 11.0, 11.0), ink);
+    }
+    ui.clamp_hits(from, heads);
+}
+
 fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     let (x, w) = (heads.x, heads.w);
     const INDENT: f32 = 6.0;

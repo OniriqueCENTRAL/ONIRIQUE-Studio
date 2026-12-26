@@ -36,6 +36,7 @@ pub mod tapper;
 pub mod touch;
 pub mod events;
 pub mod theme_preview;
+pub mod lune;
 pub mod toolbar;
 pub mod typein;
 
@@ -110,7 +111,8 @@ pub fn band_k(s: &State) -> f32 {
 /// Height of the top band in the window's px (shown or not): its rows' (`toolbar::Layout::band_h`, `WORK_Y` for two)
 /// at its scale.
 pub fn band_h(s: &State) -> f32 {
-    s.bar.layout.band_h() * band_k(s)
+    // Lune's band is one height, whatever the toolbar's layout.
+    if s.lune.on { lune::BAND_H * band_k(s) } else { s.bar.layout.band_h() * band_k(s) }
 }
 
 /// `r` in px `k` times as big.
@@ -125,6 +127,9 @@ fn placed(s: &State) -> Vec<crate::toolbar::Placed> {
 
 /// How far toolbar panel `p` is from its home (`toolbar::Panel::home`); `None` when it is not on the toolbar.
 pub fn panel_at(s: &State, p: crate::toolbar::Panel) -> Option<crate::toolbar::At> {
+    if s.lune.on {
+        return lune::panel_at(s, p);
+    }
     placed(s).into_iter().find(|q| q.panel == p).map(|q| q.at())
 }
 
@@ -139,6 +144,9 @@ pub fn band_rect(s: &State, r: Rect) -> Rect {
 /// The parts of rect `r` of the top band, given in its panels' home px (`band_rect`), in the window's px where each of
 /// those panels is drawn now: to repaint them (`App::damage_band`). Panels that are not on the toolbar give none.
 pub fn band_rects(s: &State, r: Rect) -> Vec<Rect> {
+    if s.lune.on {
+        return lune::band_rects(s, r);
+    }
     let k = band_k(s);
     placed(s)
         .into_iter()
@@ -177,9 +185,9 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
     ui.c.set_cover(None);
 
     // Workspace (§9): the theme's picture or the watermark, then docked windows on top.
-    let left = if s.browser_shown() { browser_w(s) } else { 0.0 };
     let top = work_y(s);
-    let work = Rect::new(left, top, w - left, h - top);
+    let (_, _, foot) = lune::margins(s);
+    let work = s.work_rect();
     let docked = s.docked();
     // spec: ui/flstheme.md §3 (BackMode, BackPicFilename); no watermark over a picture (`wallpaper`).
     if docked.is_none() && !crate::wallpaper::paint(ui, work) {
@@ -188,7 +196,7 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
         let version = format!("ONIRIQUE Studio v{}", crate::version::staged());
         let vc = ui.t.version_text;
         let vw = ui.c.text_width(crate::views::fnt(16.0), &version);
-        ui.c.text(crate::views::fnt(16.0), work.cx() - vw / 2.0, h - 22.0, vc, &version);
+        ui.c.text(crate::views::fnt(16.0), work.cx() - vw / 2.0, work.bottom() - 22.0, vc, &version);
     }
 
     // One stacking order for all child windows (spec: ui/channel-rack.md §5). A maximized window
@@ -196,10 +204,12 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
     let docked_at = s.z.iter().rposition(|&w| s.is_max(w));
     // Each part is skipped by a repaint that misses it (`Ui::part`).
     if s.browser_shown() {
-        let r = Rect::new(0.0, top, browser_w(s), h - top);
+        let r = Rect::new(0.0, top, browser_w(s), h - top - foot);
         ui.part(Seg::Browser, r, |ui| browser::paint(ui, s, r));
     }
-    let _ = work;
+    if s.lune.on {
+        lune::paint_around(ui, s, f);
+    }
     for (i, &win) in s.z.iter().enumerate() {
         // A detached window paints in its own native window (`paint_detached`).
         if docked_at.is_some_and(|d| i < d) || s.is_detached(win) {
@@ -253,7 +263,9 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
         // At Toolbars scaling (spec: ui/ui-scaling.md §1): the band works in its own px, `k` of the window's each, so
         // it is `w / k` of them wide; what doesn't fit is left out (`toolbar::room`).
         let scale = toolbar_scale(ui.c.scale);
-        ui.part(Seg::Toolbar, Rect::new(0.0, 0.0, w, band_h(s)), |ui| ui.scaled(scale, |ui, k| toolbar::paint(ui, s, f, w / k)));
+        ui.part(Seg::Toolbar, Rect::new(0.0, 0.0, w, band_h(s)), |ui| {
+            ui.scaled(scale, |ui, k| if s.lune.on { lune::paint_band(ui, s, f, w / k) } else { toolbar::paint(ui, s, f, w / k) });
+        });
     }
     // The floating hint bar, over every window (spec: ui/toolbar-menu.md §4).
     if s.toolbar.hint_bar {
@@ -472,12 +484,22 @@ pub fn float_frame(ui: &mut Ui, s: &State, win: Win, r: Rect) -> Option<Rect> {
 pub fn frame_rects(s: &State, win: Win, r: Rect) -> (Rect, Rect) {
     let floats = win.slot().is_some_and(|i| !s.wins[i].maxed && !s.wins[i].mini) && r.h >= 2.0 * crate::app::TITLE_H;
     let r = if floats { Rect::new(r.x + 7.0, r.y + 5.0, r.w - 14.0, r.h - 12.0) } else { r };
-    (r, Rect::new(r.x, r.y + 23.0, r.w, r.h - 23.0))
+    let bar = if bare(s, win) { 0.0 } else { 23.0 };
+    (r, Rect::new(r.x, r.y + bar, r.w, r.h - bar))
+}
+
+/// In Lune the timeline and the console fill the workspace without a title bar.
+pub fn bare(s: &State, win: Win) -> bool {
+    s.lune.on && matches!(win, Win::Playlist | Win::Mixer) && s.is_max(win) && !s.is_detached(win)
 }
 
 /// Window frame for `win`: the floating frame when it floats, else the docked title bar.
 /// Returns (layout rect, client rect).
 pub fn framed(ui: &mut Ui, s: &State, win: Win, r: Rect, title: &str, title_x: f32, buttons: bool) -> (Rect, Rect) {
+    if bare(s, win) {
+        ui.c.fill_rect(r, ui.t.window_title);
+        return (r, r);
+    }
     match float_frame(ui, s, win, r) {
         Some(inner) => (inner, window_frame_ex(ui, win, inner, title, title_x, buttons, true)),
         None => (r, window_frame(ui, win, r, title, title_x, buttons)),

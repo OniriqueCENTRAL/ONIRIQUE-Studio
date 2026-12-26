@@ -207,6 +207,9 @@ pub mod snap;
 pub use os_session::song_pos;
 pub mod song_pos_ui;
 pub mod toolbar;
+pub mod lune;
+#[cfg(test)]
+mod lune_tests;
 pub use os_session::stall;
 pub use os_session::step_edit;
 pub mod step_edit_ui;

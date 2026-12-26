@@ -265,6 +265,49 @@ struct Mix {
     guard: ListeningGuard,
     /// What `crate::stream` hears.
     copy: crate::stream::Copy,
+    listen: Listen,
+}
+
+/// The listening level (gain as f32 bits) and its mono sum: `set_listen`.
+static LISTEN: AtomicU32 = AtomicU32::new(1f32.to_bits());
+static LISTEN_MONO: AtomicBool = AtomicBool::new(false);
+
+/// What the loudspeakers get of the sound: `gain` and, for `mono`, both sides' middle on both. Recordings, exports,
+/// the audio log and `crate::stream` don't follow it.
+pub fn set_listen(gain: f32, mono: bool) {
+    LISTEN.store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    LISTEN_MONO.store(mono, Ordering::Relaxed);
+}
+
+/// `set_listen` as the callback has reached it: it glides there in a few ms, so nothing clicks.
+struct Listen {
+    gain: f32,
+    mono: f32,
+}
+
+impl Listen {
+    fn process(&mut self, buf: &mut [f32], width: usize, gain: f32, mono: bool) {
+        let mono = f32::from(u8::from(mono));
+        if (self.gain, self.mono, gain, mono) == (1.0, 0.0, 1.0, 0.0) {
+            return;
+        }
+        for frame in buf.chunks_exact_mut(width.max(1)) {
+            self.gain += (gain - self.gain) * 0.005;
+            self.mono += (mono - self.mono) * 0.005;
+            for pair in frame.chunks_mut(2) {
+                let mid = pair.iter().sum::<f32>() / pair.len() as f32;
+                for v in pair {
+                    *v = (*v + (mid - *v) * self.mono) * self.gain;
+                }
+            }
+        }
+        if (self.gain - gain).abs() < 1e-4 {
+            self.gain = gain;
+        }
+        if (self.mono - mono).abs() < 1e-4 {
+            self.mono = mono;
+        }
+    }
 }
 
 impl Mix {
@@ -279,6 +322,7 @@ impl Mix {
             width: 2,
             guard: ListeningGuard::new(),
             copy: Default::default(),
+            listen: Listen { gain: 1.0, mono: 0.0 },
         }
     }
 
@@ -329,6 +373,7 @@ impl Mix {
         self.guard.process(&mut self.sum, w);
         crate::audio_log::push(&self.sum, w);
         crate::stream::push(&mut self.copy, &self.sum, w);
+        self.listen.process(&mut self.sum, w, f32::from_bits(LISTEN.load(Ordering::Relaxed)), LISTEN_MONO.load(Ordering::Relaxed));
         &self.sum
     }
 }
@@ -1088,6 +1133,24 @@ mod tests {
         let (mut m, _, _) = mix(4);
         assert_eq!(m.block(256), &[0.0; 512][..]);
         assert_eq!(m.block(3).len(), 6);
+    }
+
+    /// The listening level: untouched at its default, glides to what is asked, sums to mono, and comes back exact.
+    #[test]
+    fn the_listening_level_glides() {
+        let mut l = Listen { gain: 1.0, mono: 0.0 };
+        let sound = || [0.5f32, -0.1].repeat(4096);
+        let mut b = sound();
+        l.process(&mut b, 2, 1.0, false);
+        assert_eq!(b, sound());
+        l.process(&mut b, 2, 0.5, true);
+        assert!((b[0] - 0.5).abs() < 0.01, "no click");
+        let end = &b[b.len() - 2..];
+        assert!((end[0] - 0.1).abs() < 1e-3 && (end[1] - 0.1).abs() < 1e-3, "{end:?}");
+        l.process(&mut sound(), 2, 1.0, false);
+        let mut b = sound();
+        l.process(&mut b, 2, 1.0, false);
+        assert_eq!(b, sound());
     }
 
     /// Every source plays every block, and the device hears their sum.

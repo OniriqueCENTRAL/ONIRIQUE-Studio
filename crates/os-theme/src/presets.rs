@@ -16,13 +16,14 @@ macro_rules! presets {
 }
 
 /// The first `OWN` are ONIRIQUE's.
-pub const OWN: usize = 4;
+pub const OWN: usize = 5;
 
 presets!(
     "Minuit",
     "Rêve lucide",
     "Éclipse",
     "Aube",
+    "Lune",
     "Graphite",
     "Frost",
     "Persimmon",
@@ -56,7 +57,7 @@ mod tests {
     /// Every built-in theme parses, none is the stock Dark theme (each is its own colours), and all differ.
     #[test]
     fn presets_parse_and_differ() {
-        assert_eq!(PRESETS.len(), 27);
+        assert_eq!(PRESETS.len(), 28);
         let themes: Vec<FlTheme> = PRESETS.iter().map(|(_, t)| FlTheme::parse(t)).collect();
         for (th, (name, _)) in themes.iter().zip(PRESETS) {
             assert!(th.selected.is_some() && th.highlight.is_some() && th.text_color.is_some(), "{name}");

@@ -216,6 +216,9 @@ pub fn fader_db_text(v: f64) -> String {
 
 
 pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
+    if s.lune.on {
+        return super::lune::paint_console(ui, s, r);
+    }
     let panel_w = 221.0;
     window_body(ui, r);
     let outer = r;
@@ -877,7 +880,7 @@ fn fader_marks(ui: &mut Ui, mx: f32, track_y1: f32, ly: &Ly) {
 }
 
 /// Fader value (0..1, 0.8 = 0 dB) of a gain in dB: the inverse of `laws::fader_gain`.
-fn fader_value(db: f32) -> f32 {
+pub(super) fn fader_value(db: f32) -> f32 {
     0.8 * (10.0 * 10f32.powf(db / 20.0) + 1.0).ln() / 11f32.ln()
 }
 
@@ -895,6 +898,20 @@ fn fader_handle(ui: &mut Ui, cx: f32, cy: f32, selected: bool, hov: bool) {
         os_ui::kit::fader_handle(ui.c, ui.t, cx, cy, selected, os_ui::kit::State::hover(true));
         ui.c.end_layer(l, lit);
     }
+}
+
+/// The equaliser's response across `eq`, one point per px.
+pub(super) fn eq_points(settings: [[i32; 3]; 3], eq: Rect) -> Vec<(f32, f32)> {
+    let half = eq.h / 2.0 - 4.0;
+    let steps = (eq.w - 2.0).max(1.0) as usize;
+    (0..=steps)
+        .map(|i| {
+            let p = i as f32 / steps as f32;
+            let hz = os_dsp::mixer::eq_frequency((p * 65536.0).round() as i32);
+            let db = os_dsp::mixer::eq_response_db(settings, 44100, f64::from(hz)) as f32;
+            (eq.x + 1.0 + p * (eq.w - 2.0), eq.cy() - (db / 18.0).clamp(-1.0, 1.0) * half) // as mx::eq_graph_db
+        })
+        .collect()
 }
 
 fn slot_panel(ui: &mut Ui, s: &State, r: Rect) {
@@ -1042,16 +1059,7 @@ fn slot_panel(ui: &mut Ui, s: &State, r: Rect) {
     }
     // The response curve: the three bands' summed gain over the graph's width, which spans the frequency knob's
     // 10 Hz .. 16 kHz law; ±18 dB fills the graph's half-height.
-    let half = eq.h / 2.0 - 4.0;
-    let steps = (eq.w - 2.0) as usize;
-    let pts: Vec<(f32, f32)> = (0..=steps)
-        .map(|i| {
-            let p = i as f32 / steps as f32;
-            let hz = os_dsp::mixer::eq_frequency((p * 65536.0).round() as i32);
-            let db = os_dsp::mixer::eq_response_db(settings, 44100, f64::from(hz)) as f32;
-            (eq.x + 1.0 + p * (eq.w - 2.0), eq.cy() - (db / 18.0).clamp(-1.0, 1.0) * half) // as mx::eq_graph_db
-        })
-        .collect();
+    let pts = eq_points(settings, eq);
     ui.c.push_clip(eq.inset(1.0));
     ui.c.polyline(&pts, 2.0, ui.t.tx(0xc9cfd3));
     ui.c.pop_clip();

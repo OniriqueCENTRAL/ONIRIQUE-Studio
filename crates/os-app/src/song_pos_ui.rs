@@ -58,7 +58,7 @@ impl App {
     /// The position the slider's input starts from (the playhead while this mode plays).
     fn song_pos_now(&self) -> u32 {
         let t = &self.state.session.transport;
-        let dragging = matches!(self.drag, Some(Drag::SongPos { .. }));
+        let dragging = matches!(self.drag, Some(Drag::SongPos { .. } | Drag::LuneSong));
         shown(&self.state, t.playing(), t.song(), t.tick(), dragging)
     }
 

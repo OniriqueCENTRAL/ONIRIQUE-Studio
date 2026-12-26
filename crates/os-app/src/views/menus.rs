@@ -862,6 +862,10 @@ pub fn paint_dropdown(ui: &mut Ui, s: &State, menu: usize, k: f32) {
     // spec: ui/ui-scaling.md §1, ui/toolbar-menu.md §8).
     let (ax, ay) = match (menu == PATTERNS, s.pat_ui.menu_at) {
         (true, Some(at)) => at,
+        _ if s.lune.on => {
+            let (at, b) = (super::lune::menu_at(ui.c, menu), super::band_k(s));
+            (at.0 * b, at.1 * b)
+        }
         _ => {
             let at = super::band_rect(s, Rect::new(x0 - 4.0, 78.0, 0.0, 0.0));
             (at.x, at.y)

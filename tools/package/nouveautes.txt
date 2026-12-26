@@ -1,1 +1,3 @@
-Première version publique d'ONIRIQUE Studio.
+Nouvelle interface Lune, à choisir en haut de la page OPTIONS > Themes : une piste par ligne avec ses commandes, la tranche de la piste choisie à gauche, et une console complète.
+On passe de Studio à Lune quand on veut : le projet, le son et les raccourcis ne changent pas.
+L'interface Outils est annoncée au même endroit, elle viendra plus tard.

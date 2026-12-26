@@ -42,6 +42,21 @@ pub enum Face {
     Light,
 }
 
+thread_local! {
+    /// The UI face is the system's plain sans serif instead of Cuprum (`set_sans`).
+    static SANS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The UI labels in Windows' plain sans serif (Arial), a little smaller so that they take the room Cuprum's do, or
+/// back in Cuprum; on this thread, from the next drawing on. Elsewhere than on Windows nothing changes.
+pub fn set_sans(on: bool) {
+    SANS.with(|s| s.set(on));
+}
+
+/// Arial's size for Cuprum's.
+#[cfg(windows)]
+const SANS_SIZE: f32 = 0.86;
+
 impl Face {
     #[cfg(windows)]
     fn gdi_name(self) -> &'static str {
@@ -230,6 +245,8 @@ mod gdi {
     /// Characters past the Basic Multilingual Plane (emoji, rare CJK) can't be looked up glyph by glyph here: the emoji
     /// face draws them.
     const ASTRAL: &str = "Segoe UI Emoji";
+    /// The UI face while `set_sans` is on, last in `Gdi::names`.
+    const SANS_NAME: &str = "Arial";
 
     /// Which face draws a character: 0 the requested face, `1 + i` the fallback face `i` (`FALLBACK`, then `ASTRAL`).
     type Fb = u8;
@@ -253,6 +270,8 @@ mod gdi {
         drawn: Lru<Drawn>,
         /// Background pixels of the region being drawn (reused buffer).
         bg: Vec<u8>,
+        /// The UI face the caches hold (`set_sans`).
+        sans: bool,
     }
 
     impl Gdi {
@@ -279,7 +298,7 @@ mod gdi {
                 names: [Face::Ui.gdi_name(), Face::Light.gdi_name()]
                     .into_iter()
                     .chain(FALLBACK)
-                    .chain(Some(ASTRAL))
+                    .chain([ASTRAL, SANS_NAME])
                     .map(|n| n.encode_utf16().chain(Some(0)).collect())
                     .collect(),
                 faces: HashMap::new(),
@@ -288,6 +307,7 @@ mod gdi {
                 extents: HashMap::default(),
                 drawn: Lru::new(32 << 20),
                 bg: Vec::new(),
+                sans: false,
             };
             g.ensure(256, 64)?;
             Ok(g)
@@ -330,6 +350,35 @@ mod gdi {
             Ok(())
         }
 
+        /// Forgets what was measured and drawn when the UI face changed.
+        fn sync(&mut self) {
+            let on = super::SANS.with(std::cell::Cell::get);
+            if on == self.sans {
+                return;
+            }
+            self.sans = on;
+            for (_, h) in self.fonts.drain() {
+                // SAFETY: made by `font_in`; a font still selected in `dc` stays until the next one is.
+                unsafe { DeleteObject(h) };
+            }
+            self.faces.clear();
+            self.avg.clear();
+            self.metrics.clear();
+            self.extents.clear();
+            self.drawn = Lru::new(32 << 20);
+        }
+
+        /// How far down the sans face goes for its capitals to sit where Cuprum's do: `metrics` stays Cuprum's, which
+        /// every view places its text by.
+        fn drop(&mut self, f: Font, scale: f32) -> i32 {
+            if !self.sans || f.face != Face::Ui {
+                return 0;
+            }
+            // Both have capitals about 0.71 em tall; Cuprum's ascent is 0.91 em, Arial's 0.905.
+            let em = f32::from(f.size) * scale;
+            ((1.0 - super::SANS_SIZE) * (0.91 - 0.355) * em).round() as i32
+        }
+
         fn font(&mut self, f: Font, scale: f32, vertical: bool) -> HFONT {
             self.font_in(0, f, scale, vertical)
         }
@@ -350,13 +399,15 @@ mod gdi {
             } else {
                 px(f.width)
             };
-            let name = if fb == 0 { f.face as usize } else { 1 + usize::from(fb) };
+            let sans = fb == 0 && self.sans && f.face == Face::Ui;
+            let name = if sans { self.names.len() - 1 } else if fb == 0 { f.face as usize } else { 1 + usize::from(fb) };
+            let em = if self.sans && f.face == Face::Ui { (f32::from(f.size) * scale * super::SANS_SIZE).round() as i32 } else { px(f.size) };
             let esc = if vertical { 900 } else { 0 };
             let quality = if f.natural { CLEARTYPE_NATURAL_QUALITY } else { u32::from(CLEARTYPE_QUALITY) };
             // SAFETY: the face name is NUL-terminated UTF-16.
             let h = unsafe {
                 CreateFontW(
-                    -px(f.size),
+                    -em,
                     width,
                     esc,
                     esc,
@@ -465,16 +516,32 @@ mod gdi {
         }
 
         pub fn metrics(&mut self, f: Font, scale: f32) -> (i32, i32) {
+            self.sync();
             let key = (f, scale.to_bits());
             if let Some(m) = self.metrics.get(&key) {
                 return *m;
             }
-            let font = self.font(f, scale, false);
+            // Cuprum's, whatever the UI face (`drop`): made apart from the fonts kept.
+            let sans = std::mem::replace(&mut self.sans, false);
+            let kept = if sans { self.fonts.remove(&(f, scale.to_bits(), false, 0)) } else { None };
+            let font = self.font_in(0, f, scale, false);
+            self.sans = sans;
+            if sans {
+                self.fonts.remove(&(f, scale.to_bits(), false, 0));
+                self.fonts.extend(kept.map(|h| ((f, scale.to_bits(), false, 0), h)));
+            }
             let mut tm: TEXTMETRICW = unsafe { std::mem::zeroed() };
             // SAFETY: dc and font are valid; tm is a valid out-pointer.
             unsafe {
                 SelectObject(self.dc, font);
                 GetTextMetricsW(self.dc, &mut tm);
+            }
+            if sans {
+                // SAFETY: just made, and no longer in the map; the stock font takes its place in `dc`.
+                unsafe {
+                    SelectObject(self.dc, GetStockObject(SYSTEM_FONT));
+                    DeleteObject(font);
+                }
             }
             let m = (tm.tmHeight, tm.tmAscent);
             self.metrics.insert(key, m);
@@ -482,6 +549,7 @@ mod gdi {
         }
 
         pub fn extent(&mut self, f: Font, scale: f32, s: &str) -> (i32, i32) {
+            self.sync();
             let mut h = Fx::default();
             f.hash(&mut h);
             h.write_u32(scale.to_bits());
@@ -587,10 +655,12 @@ mod gdi {
                 None => {
                     let font = self.font(f, scale, vertical);
                     let ws: Vec<u16> = s.encode_utf16().collect();
+                    let d = self.drop(f, scale);
+                    let (dx, dy) = if vertical { (d, 0) } else { (0, d) };
                     // SAFETY: valid dc/font; the string buffer outlives the call.
                     unsafe {
                         SelectObject(self.dc, font);
-                        ExtTextOutW(self.dc, x - x0, y - y0, 0, std::ptr::null(), ws.as_ptr(), ws.len() as u32, std::ptr::null());
+                        ExtTextOutW(self.dc, x - x0 + dx, y - y0 + dy, 0, std::ptr::null(), ws.as_ptr(), ws.len() as u32, std::ptr::null());
                     }
                 }
                 // Each run in its face, on the requested face's baseline.

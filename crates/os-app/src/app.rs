@@ -140,6 +140,8 @@ pub enum Cursor {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    /// The interface Lune's own controls.
+    Lune(crate::lune::LHit),
     /// Settings window (spec: ui/settings.md).
     Settings(views::settings::SAct),
     /// A control that is drawn but not functional yet (`Ui::off`): hovering and clicking only say so.
@@ -591,7 +593,7 @@ pub struct Shown {
 /// The hint panel (spec §2): its text changes whenever the hovered control does.
 pub const HINT_RECT: Rect = Rect::new(73.0, 5.0, 289.0, 31.0);
 /// The toolbar's output monitor (scope / analyzer and peak bars).
-const MONITOR_RECT: Rect = Rect::new(880.0, 4.0, 168.0, 33.0);
+pub const MONITOR_RECT: Rect = Rect::new(880.0, 4.0, 168.0, 33.0);
 /// The toolbar's CPU panel.
 pub const CPU_RECT: Rect = Rect::new(1053.0, 4.0, 149.0, 32.0);
 /// What a tempo change repaints in the toolbar (the tempo box and the transport around it).
@@ -647,6 +649,10 @@ pub enum Seg {
     Browser,
     Win(Win),
     Toolbar,
+    /// The interface Lune's strips around the workspace.
+    LuneFocus,
+    LuneRight,
+    LuneStatus,
     /// The playlist's clip source list (inside `Win(Playlist)`: a scroll of the grid leaves it alone).
     PlPicker,
 }
@@ -894,6 +900,13 @@ impl Ui<'_> {
 
     /// A control that is drawn but does nothing yet: its hit only explains that (hint and click message), so it never
     /// lights up, toggles or acts. Draw the control greyed out: `kit::State::disabled`, `menu_pop_dim` text, or `veil`.
+    /// The hits registered since there were `from` (`hit_count`) end at `view`'s edges.
+    pub fn clamp_hits(&mut self, from: usize, view: Rect) {
+        for h in &mut self.hits[from..] {
+            h.rect = h.rect.intersect(&view);
+        }
+    }
+
     pub fn off(&mut self, rect: Rect, name: &'static str) {
         self.hits.push(Hit { rect, action: Action::Placeholder(name), hint: Cow::Owned(off_text(name)), win: self.win, menu: 0, reveal: None });
     }
@@ -940,6 +953,10 @@ const PLUGIN_POPUPS: &str = "Menus of detached plugin windows on Linux (dock the
 
 #[derive(Debug, Clone)]
 pub enum Drag {
+    /// Lune's monitor knob.
+    LuneLevel { y0: f32, v0: f32 },
+    /// Lune's song in little.
+    LuneSong,
     /// Settings > MIDI: a handle of the mapping curve window (0 start, 1 middle, 2 end).
     MidiCurve(u8),
     /// Settings > MIDI: a Port or offset box, a step per 8 px up or down (`steps` taken so far).
@@ -965,7 +982,7 @@ pub enum Drag {
     /// A mixer fader: `track` follows the mouse from `v0`. `others` are the other selected tracks, which move with it, with
     /// their kept levels, `level` being `track`'s (spec: ui/mixer.md §4). `rate`: a quarter with Ctrl; `same`: Shift,
     /// the others take `track`'s value.
-    Fader { track: u16, y0: f32, v0: f64, level: f64, others: Vec<(u16, f64)>, rate: f64, same: bool },
+    Fader { track: u16, y0: f32, v0: f64, /* Lune: the fader lies down, and its travel in px */ lane: Option<(bool, f32)>, level: f64, others: Vec<(u16, f64)>, rate: f64, same: bool },
     /// A press on a track's equaliser graph `g`: band `band` follows the cursor.
     EqGraph { track: u16, band: u8, g: Rect },
     /// The Limit dialog's keys held (either button): the key under the mouse becomes the green key; its name strip held:
@@ -1258,6 +1275,7 @@ pub struct State {
     pub playlist: crate::playlist::PlaylistState,
     /// The main toolbar's snap, which the editors' Main follows (spec: ui/global-snap.md).
     pub global_snap: crate::snap::Global,
+    pub lune: crate::lune::Lune,
     pub pat_ui: crate::patterns::PatternUi,
     /// Playlist, Mixer, Piano roll (see `Win::slot`).
     pub wins: [WinState; 3],
@@ -1359,7 +1377,8 @@ impl State {
     pub fn work_rect(&self) -> Rect {
         let left = if self.browser_shown() { views::browser_w(self) } else { 0.0 };
         let top = views::work_y(self);
-        Rect::new(left, top, (self.screen.0 - left).max(0.0), (self.screen.1 - top).max(0.0))
+        let (l, r, b) = views::lune::margins(self);
+        Rect::new(left + l, top, (self.screen.0 - left - l - r).max(0.0), (self.screen.1 - top - b).max(0.0))
     }
 
     /// The window's floating rect, kept at least its minimum size and at most the screen's, with its part in the
@@ -1373,7 +1392,7 @@ impl State {
         let (mw, mh) = w.min_size();
         let (sw, sh) = self.screen;
         let rw = r.w.min(sw).max(mw);
-        let rh = r.h.min(sh - views::work_y(self)).max(mh);
+        let rh = r.h.min(sh - views::work_y(self) - views::lune::margins(self).2).max(mh);
         let (x, y) = crate::win_clamp::keep(r.x, r.y, rw, self.work_rect());
         Rect::new(x, y, rw, rh)
     }
@@ -1637,7 +1656,8 @@ impl App {
                 tweaks: Vec::new(),
                 rack_views: Default::default(),
                 plugdb: Default::default(),
-                z: vec![Win::Playlist, Win::ChannelRack],
+                // Lune opens on its timeline alone.
+                z: if crate::lune::kept() { vec![Win::Playlist] } else { vec![Win::Playlist, Win::ChannelRack] },
                 no_focus: false,
                 show_browser: true,
                 chord_held: None,
@@ -1721,8 +1741,9 @@ impl App {
                 auto_links: Default::default(),
                 maximized: true,
                 piano: PianoState::default(),
-                playlist: crate::playlist::PlaylistState::default(),
+                playlist: crate::playlist::PlaylistState { row_h: crate::lune::row_h(crate::lune::kept(), crate::playlist::ROW_H), ..Default::default() },
                 global_snap: Default::default(),
+                lune: crate::lune::Lune::load(),
                 pat_ui: Default::default(),
                 wins: crate::arrange::default_wins(),
                 screen: (1920.0, 1080.0),
@@ -3986,7 +4007,7 @@ impl App {
                 if let Some(g) = self.pl_grid {
                     let pg = crate::playlist::PGeom::new(&self.state, g);
                     // The playhead line and the ruler's song-position triangle (and the marker lane between them).
-                    let top = g.y - 22.0 - crate::playlist::MARKER_H;
+                    let top = (g.y - 22.0 - crate::playlist::MARKER_H).min(views::playlist::ruler_rect(&self.state, g).y);
                     for t in [old.tick, now.tick] {
                         // The flag's outline reaches x + 10.5 (views/playlist.rs ruler_paint).
                         let x = pg.x_of(t as f32);
@@ -4283,7 +4304,7 @@ impl App {
         }
         // Mixer meters (spec: ui/mixer.md §9): fall back after playback stops.
         let peaks = self.state.session.transport.take_track_peaks();
-        if crate::mixer::feed_meters(&mut self.state, &peaks) && self.state.shown(Win::Mixer) {
+        if crate::mixer::feed_meters(&mut self.state, &peaks) && (self.state.lune.on || self.state.shown(Win::Mixer)) {
             self.damage_live(Live::Meter);
         }
         if crate::playlist::follow_audio(&mut self.state.session) {
@@ -4318,7 +4339,7 @@ impl App {
             tempo: self.shown.tempo.unwrap_or(self.state.tempo()),
             peaks: self.state.session.transport.peaks(),
             sounding: self.shown.sounding.clone(),
-            song_pos_drag: matches!(self.drag, Some(Drag::SongPos { .. })),
+            song_pos_drag: matches!(self.drag, Some(Drag::SongPos { .. } | Drag::LuneSong)),
             bar_drag: match self.drag {
                 Some(Drag::Bar(d)) => Some(d),
                 _ => None,
@@ -4526,6 +4547,7 @@ impl App {
 
     /// Paints detached window `w` whole into `canvas` (its native window's), with the popups and boxes opened from it.
     pub fn paint_detached(&mut self, w: Win, canvas: &mut Canvas) {
+        os_ui::set_sans(self.state.lune.on);
         self.state.note_closed_menus();
         let dragging = self.drag.is_some();
         self.state.motion.get_mut().before_paint(canvas, Some(w), dragging);
@@ -4572,6 +4594,7 @@ impl App {
     }
 
     pub fn paint_region(&mut self, canvas: &mut Canvas, damage: Option<&[Rect]>) {
+        os_ui::set_sans(self.state.lune.on);
         self.state.note_closed_menus();
         let dragging = self.drag.is_some();
         self.state.motion.get_mut().before_paint(canvas, None, dragging);
@@ -4770,6 +4793,7 @@ impl App {
 
     /// A file dropped on the window: audio onto the playlist becomes an audio clip; a project opens.
     pub fn drop_file(&mut self, path: PathBuf) {
+        self.lune_aim();
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if self.modal_open() {
             return self.dialog_drop(path);
@@ -5725,6 +5749,10 @@ impl App {
                     self.state.message = Some(format!("Theme: {name}"));
                 }
             }
+            SAct::Button(name @ (crate::lune::STUDIO | crate::lune::LUNE | crate::lune::TOOLS)) => {
+                let said = self.set_interface(name);
+                self.state.message = Some(said);
+            }
             SAct::Button("Load theme...") => self.theme_dialog(),
             SAct::Button(views::settings::SHOW_ASIO_PANEL) => self.state.session.transport.asio_panel(),
             SAct::Button(views::settings::CHECK_UPDATES) => self.check_updates_now(),
@@ -5825,6 +5853,23 @@ impl App {
     }
 
     /// Repaints the current track's equaliser: graph, faders and knobs (a change to one moves the others).
+    /// Lune: a fader moved: everything that shows mixer track `t` (`alone`), or the whole window.
+    fn damage_track(&mut self, t: u16, alone: bool) {
+        if !alone {
+            return self.invalidate();
+        }
+        let at: Vec<Rect> = self
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, Action::Fader(n) | Action::Mix(crate::mixer::MHit::Strip(n)) if n == t))
+            // A header's level is written under its fader.
+            .map(|h| Rect::new(h.rect.x - 10.0, h.rect.y - 10.0, h.rect.w + 20.0, h.rect.h + 50.0))
+            .collect();
+        for r in at {
+            self.damage_rect(r);
+        }
+    }
+
     fn damage_eq(&mut self) {
         use crate::{knobs::KnobId, mixer::MHit};
         let eq = |a: &Action| matches!(a, Action::Knob(KnobId::Eq(..)) | Action::Mix(MHit::EqGraph));
@@ -6153,9 +6198,13 @@ impl App {
                         self.damage_win(Win::Mixer);
                     }
                 }
-                Drag::Fader { track, y0, v0, level, others, rate, same } => {
-                    let per_px = rate * views::mixer::FADER_PER_PX / f64::from(views::mixer::scale(self.state.win_rect(Win::Mixer)));
-                    let v = (v0 - f64::from(y - y0) * per_px).clamp(0.0, 1.0);
+                Drag::Fader { track, y0, v0, lane, level, others, rate, same } => {
+                    let per_px = lane.map_or_else(
+                        || views::mixer::FADER_PER_PX / f64::from(views::mixer::scale(self.state.win_rect(Win::Mixer))),
+                        |l| 1.0 / f64::from(l.1.max(1.0)),
+                    );
+                    let along = if lane.is_some_and(|l| l.0) { -x } else { y };
+                    let v = (v0 - f64::from(along - y0) * rate * per_px).clamp(0.0, 1.0);
                     if let Some(t) = crate::edit::mixer::track_mut(&mut self.state.session, track) {
                         t.volume = Some(v);
                         self.state.session.dirty = true;
@@ -6173,6 +6222,7 @@ impl App {
                     self.hint = Cow::Owned(crate::mixer::level_text("Volume", v));
                     let col = self.hits.iter().rev().find(|h| h.action == Action::Fader(track)).map(|h| h.rect);
                     match col {
+                        _ if lane.is_some() => self.damage_track(track, others.is_empty()),
                         _ if !others.is_empty() => self.damage_win(Win::Mixer),
                         Some(r) => self.damage_rect(r.outset(10.0)),
                         None => self.invalidate(),
@@ -6184,15 +6234,20 @@ impl App {
                     self.record_knob(id);
                     self.multilink_knob(id.target());
                     self.hint = Cow::Owned(self.state.knob_text(id));
-                    match self.hits.iter().rev().find(|h| h.action == Action::Knob(id)).map(|h| h.rect) {
-                        Some(r) => self.damage_rect(r.outset(6.0)),
-                        None => self.invalidate(),
+                    let at: Vec<Rect> = self.hits.iter().filter(|h| h.action == Action::Knob(id)).map(|h| h.rect.outset(6.0)).collect();
+                    if at.is_empty() {
+                        self.invalidate();
+                    }
+                    for r in at {
+                        self.damage_rect(r);
                     }
                     if let crate::knobs::KnobId::Eq(..) = id {
                         self.damage_eq();
                     }
                     self.damage_band(HINT_RECT);
                 }
+                Drag::LuneSong => self.lune_song(),
+                Drag::LuneLevel { y0, v0 } => self.lune_level(v0 - (y - y0) * 0.3),
                 Drag::LimitKeys => {
                     let k = views::piano_dlg::kb_key(&self.state, x, y, false);
                     crate::piano_dlg::set_green(&mut self.state, k);
@@ -6956,6 +7011,9 @@ impl App {
                 self.state.playlist.popup = Some(views::menus::clock_popup(&self.state, x, y));
                 return self.invalidate();
             }
+            Some(Action::Lune(h)) => return self.lune_act(h.clone(), true),
+            // Lune has no toolbar to lay out.
+            Some(Action::DragWindow) if self.state.lune.on => return,
             // The Toolbars menu: on the hint panel and on bare toolbar background (spec: ui/toolbar-menu.md §1).
             Some(Action::DragWindow | Action::Bar(crate::toolbar::BarHit::Item(..) | crate::toolbar::BarHit::Grip(_))) => {
                 self.state.bar.user = crate::toolbar::user_presets();
@@ -7195,7 +7253,7 @@ impl App {
                 }
             }
             Some(Drag::ZoomBox { x0, y0 }) => self.zoom_to(x0, y0),
-            Some(Drag::SongPos { .. }) => self.song_pos_release(),
+            Some(Drag::SongPos { .. } | Drag::LuneSong) => self.song_pos_release(),
             Some(Drag::Bar(d)) => self.bar_drop(d),
             Some(Drag::PianoSplit { .. }) => crate::piano_split::save(self.state.piano.split),
             Some(Drag::BrowserSplit { .. }) => crate::browser::save_width(self.state.browser_w),
@@ -7943,6 +8001,22 @@ impl App {
                 }
                 return Some(Win::Mixer);
             }
+        }
+        if let Some(Action::Lune(h)) = &area {
+            use crate::{lune::LHit, mixer::MHit};
+            let h = h.clone();
+            let n = self.notches(area.as_ref(), dy + dx);
+            match h {
+                LHit::Level if n != 0 => self.lune_level(self.state.lune.level + n as f32),
+                LHit::On(t, MHit::SlotName(k) | MHit::SlotLed(k)) if shift && n != 0 => {
+                    crate::mixer::select(&mut self.state, t, false);
+                    crate::mixer::slot_wheel(self, k, n);
+                }
+                LHit::On(_, MHit::SlotName(_) | MHit::SlotLed(_)) if n != 0 => crate::mixer::slot_scroll(&mut self.state, n),
+                _ => {}
+            }
+            self.invalidate();
+            return None;
         }
         // The wheel over a mixer fader moves it, not the mixer's scroll (spec: ui/mixer.md §4).
         if let Some(Action::Fader(t)) = area
@@ -8842,6 +8916,8 @@ impl App {
             }
             Action::PlRuler => {
                 if let Some(g) = grid {
+                    // Lune's LOOP row: a left drag there is the arranger's loop.
+                    let right = right || views::playlist::loop_row(&self.state, g).is_some_and(|r| self.mouse.1 < r.bottom());
                     pl::press_ruler(self, g, right);
                 }
             }
@@ -8959,6 +9035,11 @@ impl App {
         if let Action::Scrollbar(t) = a {
             return self.scrollbar_press(t, false);
         }
+        if let Action::Lune(h) = a {
+            return self.lune_act(h, false);
+        }
+        // The fader pressed, for its drag in Lune, where faders have any length and lie down too.
+        let under = self.top_hit(self.mouse.0, self.mouse.1).filter(|h| h.action == a).map(|h| h.rect);
         if let Action::ScrollStep(t, dir) = a {
             let step = self.bar(t).map_or(48.0, |b| (b.view / 8.0).max(18.0).round());
             return self.eased(|app| app.scroll_set(t, app.scroll_get(t) + dir as f32 * step));
@@ -9221,6 +9302,7 @@ impl App {
             // a drag moves them all (spec: ui/mixer.md §2, §4); Ctrl+press does not add a track. On selected faders Ctrl
             // drags at a quarter of the rate (measured there only) and Shift gives them the pressed one's value.
             Action::Fader(t) => {
+                let lane = under.filter(|_| s.lune.on).map(|r| if r.w > r.h { (true, r.w - views::lune::SLIDER_ENDS) } else { (false, r.h - views::lune::FADER_ENDS) });
                 let in_group = crate::mixer::in_group(s, t);
                 crate::mixer::select(s, t, in_group);
                 let (rate, same) = (if self.ctrl && in_group { 0.25 } else { 1.0 }, self.shift && in_group);
@@ -9234,7 +9316,8 @@ impl App {
                     let tracks = std::iter::once(t).chain(others.iter().map(|o| o.0));
                     crate::control::edit_press_all(&mut s.session, crate::history::MIXER_VOLUME, tracks.map(crate::control::command::Region::Track));
                 }
-                self.drag = Some(Drag::Fader { track: t, y0: self.mouse.1, v0, level, others, rate, same });
+                let y0 = if lane.is_some_and(|l| l.0) { -self.mouse.0 } else { self.mouse.1 };
+                self.drag = Some(Drag::Fader { track: t, y0, v0, lane, level, others, rate, same });
             }
             Action::ChannelSelect(_) | Action::RackSelect(_) => {}
             Action::RackRollView => s.rack_roll_view = !s.rack_roll_view,
@@ -9449,7 +9532,7 @@ impl App {
             Action::CloseWin(w) => s.hide(w),
             Action::BrowserRow(_) | Action::BrowserTab(_) | Action::BrowserList | Action::BrowserCollapse | Action::BrowserReread | Action::BrowserMenu | Action::BrowserSearch | Action::BrowserClear | Action::BrowserSplitter | Action::BrowserWave | Action::BrowserWavePlay => {}
             Action::TypeIn(t) => crate::typein_ui::click(s, t),
-            Action::PlaylistArea | Action::MixerArea | Action::RackArea | Action::Swallow => {}
+            Action::PlaylistArea | Action::MixerArea | Action::RackArea | Action::Swallow | Action::Lune(_) => {}
             Action::PlTool(_)
             | Action::PlSnap
             | Action::PlOptions
@@ -9990,6 +10073,10 @@ impl App {
     /// each row starts with a grip, each panel is one thing to drag, and the palette lies under the band, over the
     /// windows. A hidden toolbar comes back for it.
     pub fn toolbar_edit(&mut self, on: bool) {
+        if on && self.state.lune.on {
+            self.state.message = Some("The toolbar is laid out in the Studio interface".into());
+            return self.invalidate();
+        }
         if on && self.state.toolbar.hidden {
             self.toolbar_switch(views::toolbar::Switch::Hide);
         }

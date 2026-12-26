@@ -25,6 +25,8 @@ merci à eux. L'historique complet de leur travail est conservé dans ce dépôt
 ## Ce qu'ONIRIQUE a changé
 
 - L'interface « Nuit & Braise » et quatre thèmes : Minuit, Rêve lucide, Éclipse et Aube.
+- Une deuxième interface, Lune : une piste par ligne avec ses commandes, la tranche de la piste choisie à gauche, et une
+  console complète. On en change dans OPTIONS ▸ Themes, sans toucher au projet ni au son.
 - Les projets s'enregistrent en `.onir`. Les `.lemon` et les `.flp` s'ouvrent toujours, et l'original n'est jamais modifié.
 - Projets FL Studio : retard des plugins compensé même quand il est annoncé tard, projets aux canaux incomplets, sortie
   invalide d'un plugin coupée au lieu de tout faire taire.
@@ -41,6 +43,10 @@ Les plugins ONIRIQUE et ONIRIQUE Session sont des programmes séparés, qui ne f
   <tr>
     <td width="50%"><img alt="Le mixeur" src="docs/assets/screenshot-mixer.webp"></td>
     <td width="50%"><img alt="Le piano roll" src="docs/assets/screenshot-piano-roll.webp"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img alt="Lune : les pistes" src="docs/assets/screenshot-lune.webp"></td>
+    <td width="50%"><img alt="Lune : la console" src="docs/assets/screenshot-lune-console.webp"></td>
   </tr>
 </table>
 

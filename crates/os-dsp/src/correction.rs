@@ -82,6 +82,12 @@ impl Curve {
         filters.iter_mut().zip(&found).for_each(|(a, b)| *a = Some(*b));
         Ok(Curve { db: preamp.unwrap_or(-boost), filters })
     }
+
+    /// Its filters' gain at `hz`, dB, without the preamp: the shape a screen shows.
+    pub fn shape(&self, hz: f64) -> f64 {
+        const RATE: f64 = 96_000.0;
+        self.filters.iter().flatten().map(|f| f.at(RATE).db(2.0 * PI * hz / RATE)).sum()
+    }
 }
 
 impl Filter {

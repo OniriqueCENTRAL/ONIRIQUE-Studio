@@ -10,10 +10,11 @@ use crate::control::command::Command;
 use crate::edit::playlist as ed;
 use crate::edit::versions::{Op, FROZEN};
 use crate::knobs::KnobId;
+use crate::lune::{Lane, Source};
 use crate::lune_edit as le;
 use crate::mixer as mx;
 use crate::playlist::{self as pl, clips, track_name, track_on, Cmd, EditTarget, Mark, PItem, Part, Popup, Render};
-use os_model::{ChannelKind, Clip, ClipSource, LuneStrip, MixerTrack, Versions};
+use os_model::{AutoPoint, ChannelKind, Clip, ClipSource, LuneStrip, MixerTrack, Versions};
 /// `TCmd::Freeze`: the whole of the track.
 pub const ALL: u8 = LuneStrip::ALL;
 use std::path::PathBuf;
@@ -33,6 +34,26 @@ pub enum TCmd {
     Bounce(u16),
     /// The selected strips in a group of their own, or out of it.
     Group,
+    /// Playlist tracks `.0` gone, and mixer tracks `.1` with those only they were heard through.
+    DeleteTracks(Vec<u16>, Vec<u16>),
+    /// The selected tracks under a new one that folds them.
+    Folder,
+    /// What a bounce does with its source.
+    Source(crate::lune::Source),
+    /// What track `.0` shows.
+    Lane(u16, crate::lune::Lane),
+    /// The height of every track (px).
+    Heights(u16),
+    /// One console on all of these strips.
+    Console(Vec<u16>, u8),
+    /// What a click on that does.
+    Do(Box<Action>),
+    /// The nudge's step, a place in `lune_edit::NUDGES`.
+    Nudge(usize),
+    /// So many new audio tracks, each with a mixer track of its own.
+    NewAudio(u8),
+    /// A file for the selected track, at the place.
+    ImportAudio,
     /// A new headphone mix; the levels of the mix copied to the one on track `.0`; the device's output pair for it.
     NewCue,
     CopyToCue(u16),
@@ -43,9 +64,9 @@ pub enum TCmd {
     /// The bars played before and after a recording.
     Roll(u8),
     /// The loudspeakers' correction: on or off, its file, none.
-    Correct,
-    CorrectionFile,
-    NoCorrection,
+    Correct(crate::lune::Ears),
+    CorrectionFile(crate::lune::Ears),
+    NoCorrection(crate::lune::Ears),
 }
 
 pub fn run(app: &mut App, c: TCmd) -> Option<String> {
@@ -81,8 +102,49 @@ pub fn run(app: &mut App, c: TCmd) -> Option<String> {
             };
             version(s, t, vec![(Op::Show, to.clone()), (Op::Delete, now)])
         }
-        TCmd::Freeze(t, to) => Some(if frozen(s, t) { thaw(s, t) } else { freeze(app, t, to) }),
-        TCmd::Bounce(t) => Some(freeze(app, t, 0)),
+        TCmd::Freeze(t, to) => Some(if frozen(s, t) { thaw(s, t) } else { freeze(app, t, to, None) }),
+        TCmd::Bounce(t) => bounce(app, vec![t], None),
+        TCmd::DeleteTracks(rows, strips) => delete_tracks(s, &rows, strips),
+        TCmd::Folder => folder(s),
+        TCmd::Source(to) => {
+            s.lune.source = to;
+            s.lune.keep();
+            None
+        }
+        TCmd::Lane(t, l) => {
+            show_lane(app, t, l);
+            None
+        }
+        TCmd::Console(strips, kind) => mx::set_analog(s, strips, true, kind),
+        TCmd::Do(a) => {
+            app.act(*a);
+            None
+        }
+        TCmd::Nudge(i) => {
+            s.lune.nudge = i;
+            None
+        }
+        TCmd::NewAudio(n) => {
+            for _ in 0..n {
+                let Some(t) = crate::track_links::new_track(&s.session) else { return Some("No free track in the arranger".into()) };
+                if let Some(said) = pl::run(app, Cmd::TrackMode(t, crate::track_links::Mode::NewAudio)) {
+                    app.state.message = Some(said);
+                }
+                le::go_to_track(app, t);
+                return if n > 1 { run(app, TCmd::NewAudio(n - 1)) } else { None };
+            }
+            None
+        }
+        TCmd::ImportAudio => {
+            let dlg = crate::filedlg::FileDlg::new(crate::filedlg::Mode::Open, "Import audio", "audio", crate::dialog::Then::ImportAudio).filter("Audio", &["wav", "mp3", "flac", "ogg", "aif", "aiff", "m4a"]);
+            app.file_dialog(dlg);
+            None
+        }
+        TCmd::Heights(h) => {
+            s.playlist.row_h = f32::from(h);
+            s.lune.heights.clear();
+            None
+        }
         TCmd::Group => group(s),
         TCmd::NewCue => Some(new_cue(s)),
         TCmd::CopyToCue(n) => copy_to_cue(s, n),
@@ -93,17 +155,17 @@ pub fn run(app: &mut App, c: TCmd) -> Option<String> {
             s.lune.keep();
             Some(if n == 0 { "Pre-roll off".into() } else { format!("Pre-roll and post-roll: {n} bar{}", if n == 1 { "" } else { "s" }) })
         }
-        TCmd::Correct => {
-            let on = !s.lune.correct;
+        TCmd::Correct(e) => {
+            let on = (s.lune.correct != Some(e)).then_some(e);
             app.lune_correct(on);
             None
         }
-        TCmd::CorrectionFile => {
-            app.lune_correction_file();
+        TCmd::CorrectionFile(e) => {
+            app.lune_correction_file(e);
             None
         }
-        TCmd::NoCorrection => {
-            app.lune_no_correction();
+        TCmd::NoCorrection(e) => {
+            app.lune_no_correction(e);
             None
         }
     }
@@ -156,6 +218,215 @@ fn version(s: &mut State, t: u16, steps: Vec<(Op, String)>) -> Option<String> {
     crate::control_ui::command(s, "Track version", None, c).err()
 }
 
+/// A new version (`copy`: of the shown one) on each of `rows`, one undo step.
+pub fn new_versions(s: &mut State, rows: &[u16], copy: bool) -> Option<String> {
+    let c: Vec<Command> = rows.iter().filter(|&&t| !frozen(s, t)).map(|&t| Command::TrackVersion { track: t + 1, change: if copy { Op::Copy } else { Op::New }, name: next_name(versions(s, t)) }).collect();
+    let n = c.len();
+    if n == 0 {
+        return Some(FROZEN_FIRST.into());
+    }
+    let said = crate::control_ui::command(s, "Track version", None, c).err();
+    said.or_else(|| Some(if n == 1 { label(s, rows[0]) } else { format!("New version on {n} tracks") }))
+}
+
+/// The tracks with a clip or a name.
+pub fn used(s: &State) -> Vec<u16> {
+    let with: std::collections::BTreeSet<u16> = clips(&s.session).iter().map(|c| c.track).collect();
+    (0..pl::TRACKS).filter(|t| with.contains(t) || pl::track_info(&s.session, *t).is_some_and(|x| x.name.as_deref().is_some_and(|n| !n.is_empty()))).collect()
+}
+
+/// The mixer tracks the selected tracks are heard through; on the `console`, the selected strips.
+pub fn strips(s: &State, console: bool) -> Vec<u16> {
+    if console {
+        return mx::selected(s);
+    }
+    let (a, b) = le::tracks(s);
+    let mut v: Vec<u16> = crate::lune::heard(s, &(a..=b).collect::<Vec<_>>()).into_iter().filter_map(|h| if let crate::lune::Heard::On(n) = h { Some(n) } else { None }).collect();
+    v.sort_unstable();
+    v.dedup();
+    if v.is_empty() { vec![s.selected_mixer] } else { v }
+}
+
+/// The selected playlist tracks; on the `console`, those the selected strips are heard on.
+pub fn rows(s: &State, console: bool) -> Vec<u16> {
+    let (a, b) = le::tracks(s);
+    if !console {
+        return (a..=b).collect();
+    }
+    let (rows, on) = (used(s), mx::selected(s));
+    let heard = crate::lune::heard(s, &rows);
+    rows.into_iter().zip(heard).filter(|(_, h)| matches!(h, crate::lune::Heard::On(n) if on.contains(n))).map(|(t, _)| t).collect()
+}
+
+/// `rows` go, with their clips, and mixer tracks `strips` and those that nothing else plays into.
+fn delete_tracks(s: &mut State, rows: &[u16], mut strips: Vec<u16>) -> Option<String> {
+    let through = |s: &State, on: bool| -> Vec<u16> { clips(&s.session).iter().filter(|c| rows.contains(&c.track) == on).flat_map(|c| through(s, c)).collect() };
+    let (mine, others) = (through(s, true), through(s, false));
+    strips.extend(mine.into_iter().filter(|n| !others.contains(n) && !s.session.project.mixer.iter().any(|m| m.index != *n && m.routes.contains(n))));
+    strips.retain(|&n| n != 0);
+    strips.sort_unstable();
+    strips.dedup();
+    mx::track_ids(s);
+    s.playlist.hover_clip = None;
+    let mut down = rows.to_vec();
+    down.sort_unstable_by(|a, b| b.cmp(a));
+    let mut c: Vec<Command> = down.iter().map(|&t| Command::DeletePlaylistTrack { track: t + 1 }).collect();
+    let tracks: Vec<u32> = strips.iter().filter_map(|&n| mx::id_of(s, n)).collect();
+    if !tracks.is_empty() {
+        c.push(Command::RemoveTracks { tracks });
+    }
+    if c.is_empty() {
+        return Some("The master track can't be deleted".into());
+    }
+    if let Err(e) = crate::control_ui::command(s, "Delete tracks", None, c) {
+        return Some(e);
+    }
+    down.iter().for_each(|&t| s.lune.rows_moved(t, -1));
+    s.playlist.sel.clear();
+    None
+}
+
+/// A new track above the selected ones, their folder: its arrow folds them.
+fn folder(s: &mut State) -> Option<String> {
+    let (a, b) = le::tracks(s);
+    if b + 1 >= pl::TRACKS {
+        return Some("No free track in the arranger".into());
+    }
+    let k = 1 + (0..pl::TRACKS).filter(|&t| pl::track_info(&s.session, t).and_then(|i| i.name.as_deref()).is_some_and(|n| n.starts_with("Folder "))).count();
+    let mut c = vec![Command::InsertPlaylistTrack { at: a + 1 }, row_of(a, Some(format!("Folder {k}")), None)];
+    c.extend((a + 1..=b + 1).map(|t| {
+        let mut c = Command::set_playlist_track(t + 1);
+        if let Command::SetPlaylistTrack { grouped, .. } = &mut c {
+            *grouped = Some(true);
+        }
+        c
+    }));
+    if let Err(e) = crate::control_ui::command(s, "New folder", None, c) {
+        return Some(e);
+    }
+    s.lune.rows_moved(a, 1);
+    s.lune.tracks = (a, b + 1);
+    None
+}
+
+// ---- lanes ----------------------------------------------------------------------------------------------------
+
+/// The control of a mixer track that automation clip `c` moves, when a track can show it.
+fn lane_of(s: &State, c: &Clip) -> Option<Lane> {
+    use os_model::target::{decode, Target};
+    let ClipSource::Channel(n) = c.source else { return None };
+    let a = s.session.project.automation(n)?;
+    a.targets.iter().find_map(|&t| match decode(t) {
+        Target::MixerVolume(_) => Some(Lane::Volume),
+        Target::MixerPan(_) => Some(Lane::Pan),
+        Target::MixerSeparation(_) => Some(Lane::Width),
+        _ => None,
+    })
+}
+
+/// The clips that their tracks' views (`Lune::lane`) leave out, and those they dim: a track showing its clips has the
+/// automation that lies over them out of the way, one showing a control has that control's alone, over its clips.
+pub fn out_of_view(s: &State) -> (Vec<usize>, Vec<usize>) {
+    let (mut away, mut behind) = (Vec::new(), Vec::new());
+    if !s.lune.on {
+        return (away, behind);
+    }
+    let all = clips(&s.session);
+    let auto = |c: &Clip| is_automation(&s.session.project, c);
+    for (i, c) in all.iter().enumerate() {
+        let shows = s.lune.lane(c.track);
+        if !auto(c) {
+            if shows != Lane::Clips {
+                behind.push(i);
+            }
+            continue;
+        }
+        let out = match lane_of(s, c) {
+            Some(own) if shows == Lane::Clips => own != Lane::Clips && all.iter().any(|o| o.track == c.track && o.position < c.end() && o.end() > c.position && !auto(o)),
+            own => shows != Lane::Clips && own != Some(shows),
+        };
+        if out {
+            away.push(i);
+        }
+    }
+    (away, behind)
+}
+
+/// Track `t` shows `l`: a control without automation yet gets its own, flat, over the whole song.
+pub fn show_lane(app: &mut App, t: u16, l: Lane) {
+    app.state.lune.set_lane(t, l);
+    if l != Lane::Clips && lane_clip(app, t, l).is_none() {
+        app.state.lune.set_lane(t, Lane::Clips);
+        app.state.message = Some("This track has no mixer track of its own".into());
+    }
+}
+
+/// The automation clip of `l` on track `t`, made when there is none; with the control's level now.
+fn lane_clip(app: &mut App, t: u16, l: Lane) -> Option<(usize, f64)> {
+    let crate::lune::Heard::On(n) = crate::lune::heard(&app.state, &[t])[0] else { return None };
+    let (target, name, now) = app.automation_target(&l.control(n)?)?;
+    let find = |s: &State| {
+        let auto = |c: &Clip| matches!(c.source, ClipSource::Channel(ch) if s.session.project.automation(ch).is_some_and(|a| a.targets.contains(&target)));
+        clips(&s.session).iter().position(|c| c.track == t && auto(c))
+    };
+    let s = &mut app.state;
+    if find(s).is_none() {
+        let end = le::song_end(s).max(s.session.project.bar_ticks() * 4);
+        pl::create_automation_at(s, target, &name, now, (0, end, t));
+    }
+    Some((find(s)?, now))
+}
+
+/// The level each selected track's control (that of its view, else its volume) has now, written over the lit stretch;
+/// `trim`: the automation there moves by as much as the control did since.
+pub fn write_value(app: &mut App, trim: bool) -> Option<String> {
+    let Some((a, b)) = app.state.lune.range else { return Some("Select a stretch of time first".into()) };
+    let mut n = 0;
+    for t in rows(&app.state, false) {
+        let l = match app.state.lune.lane(t) {
+            Lane::Clips => Lane::Volume,
+            l => l,
+        };
+        let Some((i, now)) = lane_clip(app, t, l) else { continue };
+        let s = &mut app.state;
+        s.lune.set_lane(t, l);
+        let c = clips(&s.session)[i];
+        let ClipSource::Channel(ch) = c.source else { continue };
+        let ppq = f64::from(s.session.project.ppq.max(1));
+        let from = pl::window(&s.session, &c).0;
+        let beat = |tick: u32| from + (f64::from(tick) - f64::from(c.position)) / ppq;
+        pl::auto_begin(s, ch, "Write automation");
+        if let Some(points) = s.session.project.automation(ch).map(|au| over_stretch(&au.points, beat(a).max(0.0), beat(b), 1.0 / ppq, now, trim)) {
+            ed::put_points(&mut s.session, ch, points);
+        }
+        n += usize::from(pl::auto_commit(s));
+    }
+    Some(match n {
+        0 => "Nothing changed: no track with a mixer track of its own there".into(),
+        n => format!("Automation written on {n} tracks"),
+    })
+}
+
+/// `points` with `now` from beat `a` to `b`, or moved there so that `a` is at `now`; as they were outside, `step` away.
+fn over_stretch(points: &[AutoPoint], a: f64, b: f64, step: f64, now: f64, trim: bool) -> Vec<AutoPoint> {
+    let at = |x: f64| os_model::curve::value_at(points, x).unwrap_or(now);
+    let by = now - at(a);
+    let point = |beat: f64, value: f64| AutoPoint { id: os_model::Id::NONE, beat, value: value.clamp(0.0, 1.0), tension: 0.0, mode: os_model::AutoMode::Single, flag: 2 };
+    let new = |x: f64| if trim { at(x) + by } else { now };
+    let mut out: Vec<AutoPoint> = points.iter().filter(|p| p.beat < a - step).copied().collect();
+    if a > step {
+        out.push(point(a - step, at(a - step)));
+    }
+    out.push(point(a, new(a)));
+    if trim {
+        out.extend(points.iter().filter(|p| p.beat > a && p.beat < b).map(|p| AutoPoint { value: (p.value + by).clamp(0.0, 1.0), ..*p }));
+    }
+    out.push(point(b, new(b)));
+    out.push(point(b + step, at(b + step)));
+    out.extend(points.iter().filter(|p| p.beat > b + step).copied());
+    out
+}
+
 /// The name typed for track `t`'s shown version.
 pub fn rename(s: &mut State, t: u16, name: &str) {
     if name.trim() != shown(versions(s, t)) {
@@ -181,8 +452,8 @@ pub fn version_items(s: &State, t: u16) -> Vec<PItem> {
     }
     items.push(PItem::sep());
     let more = [
-        crate::lune_keys::keyed("New version", of(TCmd::New(t, false))),
-        crate::lune_keys::keyed("Duplicate the version", of(TCmd::New(t, true))),
+        PItem::new("New version", of(TCmd::New(t, false))).key(crate::lune_keys::of("New Version For Selected Tracks")),
+        PItem::new("Duplicate the version", of(TCmd::New(t, true))).key(crate::lune_keys::of("Duplicate Version For Selected Tracks")),
         PItem::new("Rename...", of(TCmd::Rename(t))),
         PItem::new("Delete this version", of(TCmd::Delete(t))),
     ];
@@ -190,6 +461,22 @@ pub fn version_items(s: &State, t: u16) -> Vec<PItem> {
     items.push(PItem::sep());
     items.extend(freeze_items(s, t).split_off(1));
     items
+}
+
+/// The same for the header's menu in Lune, its versions in lists as in LUNA.
+pub fn version_subs(s: &State, t: u16) -> Vec<PItem> {
+    let v = versions(s, t);
+    let still = frozen(s, t);
+    let each = |cmd: fn(u16, String) -> TCmd| -> Vec<PItem> { names(v).into_iter().map(|n| PItem::new(n.clone(), Cmd::Lune(cmd(t, n.clone()))).mark(Mark::Radio(n == shown(v)))).collect() };
+    let of = |label: &'static str, c: TCmd| PItem::new(label, Cmd::Lune(c)).own();
+    let items = vec![
+        of("New Version", TCmd::New(t, false)).key(crate::lune_keys::of("New Version For Selected Tracks")),
+        of("Duplicate Version", TCmd::New(t, true)).key(crate::lune_keys::of("Duplicate Version For Selected Tracks")),
+        PItem::sub("Select Version", each(TCmd::Show)).own(),
+        of("Rename Version...", TCmd::Rename(t)),
+        of("Delete Version", TCmd::Delete(t)),
+    ];
+    items.into_iter().map(|i| if still { i.off() } else { i }).collect()
 }
 
 /// How far track `t` can be frozen: its instrument alone, up to one of its effects, all of it; and its bounce.
@@ -247,8 +534,9 @@ fn is_automation(p: &os_model::Project, c: &Clip) -> bool {
 
 /// The mixer track of playlist track `t` rendered with its instruments, machines and effects, from every playlist track
 /// it plays: the render goes on `t` as a version of its own, the mixer track keeps its fader, its sends and what comes
-/// after `depth` (`LuneStrip::frozen`). With `depth` 0 it goes on a track of its own ([`bounce_place`]).
-fn freeze(app: &mut App, t: u16, depth: u8) -> String {
+/// after `depth` (`LuneStrip::frozen`). With `depth` 0 it goes on a track of its own ([`bounce_place`]), of `range` alone when
+/// it is given.
+fn freeze(app: &mut App, t: u16, depth: u8, range: Option<(u32, u32)>) -> String {
     if app.state.session.export.is_some() {
         return "Freeze: another render is running".into();
     }
@@ -281,7 +569,7 @@ fn freeze(app: &mut App, t: u16, depth: u8) -> String {
             rows.push(*row);
         }
     }
-    let end = clips(ses).iter().filter(|c| rows.contains(&c.track)).map(Clip::end).max().unwrap_or(1);
+    let end = range.map_or_else(|| clips(ses).iter().filter(|c| rows.contains(&c.track)).map(Clip::end).max().unwrap_or(1), |r| r.1);
 
     let mut own: Vec<u32> = [Action::Fader(n), Action::Knob(KnobId::MixPan(n)), Action::Knob(KnobId::MixSep(n))].iter().filter_map(|a| app.automation_target(a)).map(|x| x.0).collect();
     // What stays live is not in the render, nor what moves it.
@@ -332,7 +620,10 @@ fn freeze(app: &mut App, t: u16, depth: u8) -> String {
         Err(e) => return format!("Freeze: {e}"),
     };
     let stem = file.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let job = pl::render_job(s, &dir, &stem, end, true);
+    let mut job = pl::render_job(s, &dir, &stem, end, range.is_none());
+    if let Some((a, b)) = range {
+        job.span = Some((u64::from(a), u64::from(b)));
+    }
     app.playlist_render = Some(Render::Freeze { rows, mixer: n, file, to: depth });
     app.start_export_of(job, p, true);
     format!("{} {name}...", if depth == 0 { "Bouncing" } else { "Freezing" })
@@ -369,8 +660,37 @@ pub fn freeze_place(s: &mut State, rows: &[u16], n: u16, file: &std::path::Path,
     })
 }
 
+/// Each of `rows` that plays (in `range`, when given) rendered to a new track, one after another; those heard through
+/// one mixer track go together. `Lune::source` says what becomes of them.
+pub fn bounce(app: &mut App, mut rows: Vec<u16>, range: Option<(u32, u32)>) -> Option<String> {
+    let s = &mut app.state;
+    if s.session.export.is_some() {
+        return Some("Bounce: another render is running".into());
+    }
+    rows.retain(|&t| clips(&s.session).iter().any(|c| c.track == t && !is_automation(&s.session.project, c) && range.is_none_or(|(a, b)| c.position < b && c.end() > a)));
+    if rows.is_empty() {
+        return Some("Bounce: these tracks play nothing there".into());
+    }
+    rows.reverse();
+    s.lune.bounces = (rows, range);
+    next_bounce(app)
+}
+
+/// The next track of `bounce`; none when there is none left.
+pub fn next_bounce(app: &mut App) -> Option<String> {
+    let mut said = None;
+    while let Some(t) = app.state.lune.bounces.0.pop() {
+        let range = app.state.lune.bounces.1;
+        said = Some(freeze(app, t, 0, range));
+        if app.playlist_render.is_some() {
+            break;
+        }
+    }
+    said
+}
+
 /// The render of all of mixer track `n` but its fader is done: it goes on a playlist track and a mixer track of its own,
-/// with the same fader and the same ways out, and `rows` are muted.
+/// with the same fader and the same ways out, and `Lune::source` says what becomes of `rows`.
 pub fn bounce_place(s: &mut State, rows: &[u16], n: u16, file: &std::path::Path) -> String {
     let path = file.to_string_lossy().into_owned();
     if s.session.samples.wave(&s.session.settings, &path).is_none() {
@@ -383,21 +703,39 @@ pub fn bounce_place(s: &mut State, rows: &[u16], n: u16, file: &std::path::Path)
     let level = |d: u16| m.send_levels.iter().find(|l| l.0 == d).map_or(0.8, |l| l.1);
     let sends: Vec<(u32, f64)> = m.routes.iter().filter_map(|&d| Some((mx::id_of(s, d)?, level(d)))).collect();
     let master = mx::id_of(s, 0);
-    let (title, muted) = (name.clone(), rows.to_vec());
+    let (queue, range) = std::mem::take(&mut s.lune.bounces);
+    s.lune.bounces = (queue.into_iter().filter(|t| !rows.contains(t)).collect(), range);
+    let source = s.lune.source;
+    let was = mx::id_of(s, n);
+    let (title, mut mine) = (name.clone(), rows.to_vec());
+    mine.sort_unstable_by(|a, b| b.cmp(a));
+    let gone = mine.clone();
     let then = move |_: &State, r: &[serde_json::Value]| {
         let id = r.first().and_then(|v| v["track"].as_u64()).unwrap_or(0) as u32;
         let mut set = Command::set_track(id);
         if let Command::SetTrack { name, volume, pan, stereo, audio_out, .. } = &mut set {
             (*name, *volume, *pan, *stereo, *audio_out) = (Some(title.clone()), m.volume, m.pan, m.stereo_separation, Some(m.audio_out));
         }
-        let mut c = vec![set, Command::AddAudioClip { path, track: row + 1, position: 0, mixer: Some(id) }, row_of(row, Some(title), None)];
+        let mut c = vec![set, Command::AddAudioClip { path, track: row + 1, position: range.map_or(0, |r| r.0), mixer: Some(id) }, row_of(row, Some(title), None)];
         c.extend(master.filter(|d| !sends.iter().any(|s| s.0 == *d)).map(|to| Command::SetSend { from: id, to, level: None }));
         c.extend(sends.into_iter().map(|(to, v)| Command::SetSend { from: id, to, level: Some(v) }));
-        c.extend(muted.into_iter().map(|t| row_of(t, None, Some(false))));
+        match source {
+            Source::Archive => c.extend(mine.into_iter().map(|t| row_of(t, None, Some(false)))),
+            Source::Delete => {
+                c.extend(mine.into_iter().map(|t| Command::DeletePlaylistTrack { track: t + 1 }));
+                c.extend(was.map(|id| Command::RemoveTracks { tracks: vec![id] }));
+            }
+            Source::Keep => {}
+        }
         c
     };
     match crate::control_ui::command_then(s, "Bounce", vec![Command::AddTrack { at: None }], then) {
-        Ok(_) => format!("{name}: on track {}, what it was made from is muted", row + 1),
+        Ok(_) if source == Source::Delete => {
+            gone.iter().for_each(|&t| s.lune.rows_moved(t, -1));
+            format!("{name}: in place of what it was made from")
+        }
+        Ok(_) if source == Source::Archive => format!("{name}: on track {}, what it was made from is muted", row + 1),
+        Ok(_) => format!("{name}: on track {}", row + 1),
         Err(e) => format!("Bounce: {e}"),
     }
 }
@@ -721,6 +1059,18 @@ mod tests {
     }
 
     /// A version has its own clips, the others keep theirs, in the project's file too; each change is one undo step.
+    /// Written automation is as it was outside the stretch; a trim keeps its shape inside.
+    #[test]
+    fn a_written_stretch_leaves_the_rest() {
+        let p = |beat: f64, value: f64| AutoPoint { id: os_model::Id::NONE, beat, value, tension: 0.0, mode: os_model::AutoMode::Single, flag: 2 };
+        let was = [p(0.0, 0.2), p(4.0, 0.8)];
+        let at = |points: &[AutoPoint], x: f64| (os_model::curve::value_at(points, x).unwrap() * 1000.0).round();
+        let written = over_stretch(&was, 1.0, 2.0, 0.01, 0.9, false);
+        assert_eq!([0.5, 1.5, 3.0].map(|x| at(&written, x)), [275.0, 900.0, 650.0]);
+        let trimmed = over_stretch(&was, 1.0, 2.0, 0.01, 0.45, true);
+        assert_eq!([0.5, 1.0, 1.5, 2.0, 3.0].map(|x| at(&trimmed, x)), [275.0, 450.0, 525.0, 600.0, 650.0]);
+    }
+
     #[test]
     fn a_track_has_versions() {
         let (mut a, dir) = app("versions", |d| vec![(tone(d, "Un.wav", &[(0.5, 0.2)]), 0, 0, 1), (tone(d, "Deux.wav", &[(0.5, 0.2)]), 1, 96, 2)]);
@@ -745,7 +1095,7 @@ mod tests {
         assert_eq!(at(&a, 1), other, "the other track");
 
         let listed = |s: &State| pl::track_menu(s, 0, 0.0, 0.0).items.iter().any(|i| i.label == "Version");
-        assert!(listed(&a.state));
+        assert!(pl::track_menu(&a.state, 0, 0.0, 0.0).items.iter().any(|i| i.label == "New Version"));
         a.state.lune.on = false;
         assert!(listed(&a.state), "Studio shows them once there are some");
         assert!(!pl::track_menu(&a.state, 1, 0.0, 0.0).items.iter().any(|i| i.label == "Version"));

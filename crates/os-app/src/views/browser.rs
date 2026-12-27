@@ -79,6 +79,9 @@ pub const PROJECT_DATA: &str = "Project data";
 pub const PROJECT_TAB: usize = 1;
 pub const PLUGIN_TAB: usize = 2;
 pub const FAV_TAB: usize = 3;
+/// Lune's: the tracks, and the saved ones.
+pub const TRACK_TAB: usize = 4;
+pub const PRESET_TAB: usize = 5;
 
 /// The Plugin database's section listing every plugin by format (spec §2).
 pub const INSTALLED: &str = "Installed";
@@ -127,6 +130,12 @@ pub enum Item {
     /// Lemon Studio's container (its Patcher, `crate::container`): dropped on a slot or channel with Shift, it wraps
     /// the plugin there; without, it puts an empty container there (spec: plugins/patcher/README.md §3.3 "Shift+drop").
     Container,
+    /// A track of the arranger: a click goes to it.
+    Track(u16),
+    /// A mixer track others go into.
+    Bus(u16),
+    /// A saved mixer track: a double click makes a new one of it.
+    Saved(PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -249,6 +258,11 @@ fn tree(s: &State) -> Vec<Row> {
         0 => (0..ROOTS.len()).map(Ok).collect(),
         1 => vec![Ok(0)],
         2 => vec![Ok(1)],
+        TRACK_TAB => return track_rows(s),
+        PRESET_TAB => {
+            let saved = crate::mixer_state::list().into_iter();
+            return saved.map(|(label, p)| Row { key: format!("{tab}:{label}"), depth: 0, label, icon: Icon::FilePreset, cat: FILE, open: None, bright: false, item: Item::Saved(p), path: None }).collect();
+        }
         _ => {
             fav_rows(s, &mut out);
             return out;
@@ -306,6 +320,18 @@ fn tree(s: &State) -> Vec<Row> {
             }
         }
     }
+    out
+}
+
+/// The arranger's tracks in use, then the mixer tracks others go into.
+fn track_rows(s: &State) -> Vec<Row> {
+    let row = |key: String, label: String, icon: Icon, item: Item| Row { key: format!("{TRACK_TAB}:{key}"), depth: 0, label, icon, cat: FILE, open: None, bright: true, item, path: None };
+    let mut out: Vec<Row> = crate::lune_tracks::used(s)
+        .into_iter()
+        .map(|t| row(format!("t{t}"), crate::playlist::track_name(&s.session, t), super::lune::sign(s, t), Item::Track(t)))
+        .collect();
+    let buses = s.session.project.mixer.iter().filter(|m| m.index != 0 && crate::mixer::receives(&s.session, m.index));
+    out.extend(buses.map(|m| row(format!("b{}", m.index), crate::mixer::name(&s.session, m.index), Icon::Speaker, Item::Bus(m.index))));
     out
 }
 
@@ -897,7 +923,7 @@ fn paint_info(ui: &mut Ui, s: &State, path: &Path, r: Rect) {
 /// Top of the rows: below the search box when "Search box on top" is on (spec §4).
 pub fn list_top(s: &State) -> f32 {
     if s.lune.on {
-        return super::work_y(s) + LUNE_PAD + LUNE_TAB_H + 5.0 + LUNE_SEARCH_H + 6.0;
+        return super::work_y(s) + LUNE_PAD + LUNE_TAB_H + 5.0 + LUNE_SEARCH_H + 6.0 + if s.browser_tab == TRACK_TAB { 28.0 } else { 0.0 };
     }
     let lift = super::work_y(s) - super::WORK_Y;
     lift + if opt(s, OPT_TOP) { LIST_Y + SEARCH_ROW } else { LIST_Y }
@@ -947,13 +973,24 @@ pub fn marquee_offset(t: f32, over: f32) -> f32 {
 /// What an empty list says instead of its rows.
 fn empty_lines(s: &State) -> &'static [&'static str] {
     if s.browser_search.is_empty() {
-        &["No favorites yet: right-click a", "file or a plugin, tick Favorite"]
+        match s.browser_tab {
+            TRACK_TAB => &["No track yet: New Tracks, or drop", "a sound in the timeline"],
+            PRESET_TAB => &["No saved track yet: Track menu,", "Save Track As Preset"],
+            _ => &["No favorites yet: right-click a", "file or a plugin, tick Favorite"],
+        }
     } else if opt(s, OPT_INDEX) && s.browser_index.building() {
         &["No matches yet (indexing folders)"]
     } else {
         &["No matches"]
     }
 }
+
+fn t_dark(ui: &Ui) -> Color {
+    ui.t.tone(super::lune::EDGE)
+}
+
+/// The browser's tabs in the interface Lune: the name, the tab, what it is.
+pub const LUNE_TABS: [(&str, usize, &str); 4] = [("TRACKS", TRACK_TAB, "Every track: a click goes to it, its lamp shows or hides it"), ("PLUG-INS", PLUGIN_TAB, "Plug-ins: a double click puts one on the selected track"), ("PRESETS", PRESET_TAB, "Saved tracks: a double click makes a new one"), ("FILES", 0, "Every sound, preset and project")];
 
 /// The browser as the interface Lune draws it: its tabs by name, the search under them, one panel with the tree. What
 /// the tabs, rows and menus do is the same as in Studio's.
@@ -964,18 +1001,18 @@ fn paint_lune(ui: &mut Ui, s: &State, r: Rect) {
     ui.c.fill_rect(r, t.tone(METAL));
     let (x, w) = (r.x + LUNE_PAD, r.w - 2.0 * LUNE_PAD - 1.0);
     let y = r.y + LUNE_PAD;
-    let tab_w = w / 4.0;
-    for (i, (name, hint)) in [("FILES", "Every sound, preset and project"), ("PROJECT", "Current project"), ("PLUG-INS", "Plugin library"), ("FAVORITES", "Favorites")].into_iter().enumerate() {
+    let tab_w = w / LUNE_TABS.len() as f32;
+    for (i, (name, tab, hint)) in LUNE_TABS.into_iter().enumerate() {
         let b = Rect::new((x + tab_w * i as f32).round(), y, tab_w.round() - 1.0, LUNE_TAB_H);
-        let hov = ui.hit(b, Action::BrowserTab(i), hint);
-        let on = i == s.browser_tab;
+        let hov = ui.hit(b, Action::BrowserTab(tab), hint);
+        let on = tab == s.browser_tab;
         if on {
             ui.c.fill_rect(Rect::new(b.x, b.y, b.w, 2.0), WHITE);
         } else {
             ui.c.fill_rect(b, t.tone(PANEL));
         }
         let f = ui.c.fit_font(bold(12), name, b.w - 6.0);
-        center(ui, f, b, if on { WHITE } else if hov { GLYPH } else { LABEL }, name);
+        lang::raw(|| center(ui, f, b, if on { WHITE } else if hov { GLYPH } else { LABEL }, name));
     }
 
     let field = Rect::new(x, y + LUNE_TAB_H + 5.0, w - 24.0, LUNE_SEARCH_H);
@@ -994,6 +1031,25 @@ fn paint_lune(ui: &mut Ui, s: &State, r: Rect) {
     let hov = ui.hit(m, Action::BrowserMenu, "Browser options");
     for k in [-1.0, 0.0, 1.0] {
         ui.c.fill_rrect(Rect::new(m.cx() - 2.0, m.cy() - 2.0 + 7.0 * k, 4.0, 4.0), 1.0, if hov || open { YELLOW } else { WHITE });
+    }
+
+    if s.browser_tab == TRACK_TAB {
+        let at = crate::lune_keys::at;
+        let w = ((w - 4.0) / 3.0).floor();
+        for (i, (text, act, on, hint)) in [
+            ("NEW TRACKS", at("New Tracks"), false, "New tracks: audio, instrument, bus"),
+            ("NEW GROUP", at("New Track Group"), false, "The selected tracks in a group"),
+            ("SUSPEND", at("Suspend Groups"), !crate::enable_groups::on(), "Suspend the groups"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = Rect::new(x + (w + 2.0) * i as f32, field.bottom() + 5.0, w, 22.0);
+            let hov = ui.hit(b, act, hint);
+            ui.c.fill_rrect(b, 2.0, t.tone(os_theme::Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 })));
+            let f = ui.c.fit_font(bold(12), text, b.w - 6.0);
+            lang::raw(|| center(ui, f, b, if on { YELLOW } else if hov { WHITE } else { GLYPH }, text));
+        }
     }
 
     let rows = rows(s);
@@ -1033,6 +1089,20 @@ fn paint_lune(ui: &mut Ui, s: &State, r: Rect) {
             ui.c.fill_rect(Rect::new(from, cy.round(), tx - 4.0 - from, 1.0), line);
         }
         let folder = row.open.is_some();
+        // A track: its lamp, its colour.
+        let lune_tint = match row.item {
+            Item::Track(t) => {
+                let shown = !s.lune.hidden.contains(&t);
+                let lamp = Rect::new(list.x + 3.0, y + 2.0, 18.0, ROW_H - 4.0);
+                ui.hit(lamp, Action::Lune(crate::lune::LHit::Show(t)), "Show or hide this track in the timeline");
+                ui.c.fill_circle(lamp.cx(), cy, 4.5, t_dark(ui));
+                ui.c.fill_circle(lamp.cx(), cy, 3.4, if shown { YELLOW } else { LABEL.mix(EDGE, 0.5) });
+                Some(super::lune::row_color(s, t))
+            }
+            Item::Bus(n) => Some(super::lune::tint(s, n)),
+            _ => None,
+        };
+        let tx = if lune_tint.is_some() { list.x + 28.0 } else { tx };
         let ink = match row.item {
             Item::History(e) if s.session.history.undone(e) => LABEL,
             _ if folder && !row.bright => GLYPH,
@@ -1047,7 +1117,7 @@ fn paint_lune(ui: &mut Ui, s: &State, r: Rect) {
             }
             lx += 13.0;
         } else if row.cat == FILE {
-            icons::draw(ui.c, row.icon, Rect::new(lx, cy - 7.0, 14.0, 14.0), GLYPH);
+            icons::draw(ui.c, row.icon, Rect::new(lx, cy - 7.0, 14.0, 14.0), lune_tint.unwrap_or(GLYPH));
             lx += 18.0;
         }
         let fav = is_favorite(s, row);
@@ -1059,7 +1129,7 @@ fn paint_lune(ui: &mut Ui, s: &State, r: Rect) {
         let label = if row.path.is_some() { middle_cut(ui, f, &row.label, room) } else { row.label.clone() };
         mid(ui, f, lx, cy, room, ink, &label);
     }
-    if rows.is_empty() && (s.browser_tab == FAV_TAB || !s.browser_search.is_empty()) {
+    if rows.is_empty() && (s.browser_tab >= FAV_TAB || !s.browser_search.is_empty()) {
         for (k, line) in empty_lines(s).iter().enumerate() {
             ui.c.text(os_ui::Font::new(13), list.x + 12.0, top + 10.0 + 18.0 * k as f32, LABEL, line);
         }

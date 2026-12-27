@@ -63,9 +63,6 @@ pub fn drop_slot(app: &mut App, t: u16, k: u8) -> Option<String> {
     let slot = slot_at(app, x, y);
     let strip = strip_at(app, x, y);
     let s = &mut app.state;
-    let Some((index, state)) = source(s, t, k) else {
-        return Some("This plugin can't be copied by dragging yet".into());
-    };
     let places: Vec<(u16, u8)> = match (slot, strip) {
         (Some(to), _) => vec![(s.selected_mixer, to)],
         (None, Some(n)) => {
@@ -82,6 +79,15 @@ pub fn drop_slot(app: &mut App, t: u16, k: u8) -> Option<String> {
     if places.is_empty() {
         return Some("No free effect slot on this track".into());
     }
+    copy_slot(app, (t, k), places)
+}
+
+/// A copy of the effect of slot (`t`, `k`) in each of `places`, over what is there: one undo step.
+pub fn copy_slot(app: &mut App, (t, k): (u16, u8), places: Vec<(u16, u8)>) -> Option<String> {
+    let s = &mut app.state;
+    let Some((index, state)) = source(s, t, k) else {
+        return Some("This plugin can't be copied by dragging yet".into());
+    };
     let plugin = s.session.plugins.effects.get(index)?.desc.name.clone();
     track_ids(s);
     let mut c = Vec::new();

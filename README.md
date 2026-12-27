@@ -32,7 +32,9 @@ merci à eux. L'historique complet de leur travail est conservé dans ce dépôt
   invalide d'un plugin coupée au lieu de tout faire taire.
 - LEVELER : égalise les voix des pistes choisies, mot par mot, et montre sur le clip ce qu'il a changé.
 - Chaque interface a ses thèmes, son navigateur, ses réglages et ses raccourcis : ceux de FL Studio dans Studio, ceux de
-  LUNA dans Lune (la liste est dans AIDE ▸ Raccourcis clavier).
+  LUNA dans Lune (la liste est dans AIDE ▸ Raccourcis clavier, et dans Help pour Lune).
+- Lune reprend les repères de LUNA : ses menus, ses barres de travail (REC, MIDI, EDIT, MIX), l'ordre de sa console, sa
+  colonne d'écoute et ses gestes de souris.
 - Dans Lune : une bande par piste et une console de sommation par bus, versions de piste, gel, groupes de tranches, retours
   casque, silences retirés, export clip par clip, pré-roll, correction des enceintes depuis un fichier de filtres.
 - Dans Studio, raccourcis clavier de FL Studio, valeur affichée quand on tourne un potard, souris plus réactive.

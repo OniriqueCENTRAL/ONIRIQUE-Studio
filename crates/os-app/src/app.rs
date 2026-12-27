@@ -1010,6 +1010,10 @@ pub enum Drag {
     /// Ctrl+Shift+press on a mixer strip, held: every strip from `from` to the one under the cursor joins the selection,
     /// which keeps the tracks selected before (spec: ui/mixer.md §2).
     MixSweep { from: u16 },
+    /// Lune: the header of track `t`, the selected ones with it, to another place; `copy`: a copy of them.
+    LuneRows { t: u16, y0: f32, copy: bool },
+    /// Lune: the foot of track `t`'s header, `h0` px tall when the drag started.
+    LuneHeight { t: u16, y0: f32, h0: f32 },
     /// The mixer slot menu's "Save preset as..." dragged out of the menu: a copy of slot `slot` of track `track` goes
     /// where it is released (spec: ui/mixer-selection.md §2, `crate::mixer::slot_drag`).
     SlotCopy { track: u16, slot: u8 },
@@ -1030,6 +1034,8 @@ pub enum Drag {
     /// Piano roll: move notes (originals by index), resize their ends, erase, draw velocities.
     NoteMove { x0: f32, y0: f32, orig: Vec<(usize, Note)> },
     NoteResize { x0: f32, orig: Vec<(usize, Note)> },
+    /// Velocity tool: the notes' velocities as they were.
+    NoteLoud { y0: f32, orig: Vec<(usize, u8)> },
     NoteErase,
     /// Mute tool swipe: every note touched gets `on` (the first note's new state, §9).
     NoteMute { on: bool },
@@ -1582,6 +1588,8 @@ pub struct App {
     pub right_down: bool,
     /// The piano roll's last right press on a ghost note: its channel's rack row, and when (`App::ghost_double`).
     ghost_right: Option<(usize, std::time::Instant)>,
+    /// Where and when the piano roll's grid was last clicked (`piano_double`).
+    piano_clicked: Option<((f32, f32), std::time::Instant)>,
     /// The right Shift key is held (the playlist's quick slice, ui/playlist.md §3).
     pub rshift: bool,
     /// The key now passed to [`App::key`] is an auto-repeat of a held key (spec: ui/piano-keys.md §4 rule 1).
@@ -1719,7 +1727,7 @@ impl App {
                 playlist_bar_w: views::playlist::BAR_W,
                 mixer_scroll: 0.0,
                 rack_scroll: 0.0,
-                browser_tab: 0,
+                browser_tab: crate::lune::first_tab(crate::lune::kept()),
                 browser_open: views::browser::default_open(),
                 browser_folders: crate::browser::load_folders(),
                 browser_names: crate::browser::load_names(),
@@ -1859,6 +1867,7 @@ impl App {
             alt: false,
             right_down: false,
             ghost_right: None,
+            piano_clicked: None,
             rshift: false,
             repeat: false,
             code: None,
@@ -1890,6 +1899,10 @@ impl App {
         let snap = crate::snap::load(app.state.lune.on);
         crate::snap::apply(&mut app.state, snap);
         crate::project_info_ui::created(&mut app.state);
+        if app.state.lune.on {
+            app.state.piano.tool = crate::lune::first_piano(true);
+            app.state.set_song_mode(true);
+        }
         app.mark_saved();
         if let Some(p) = path {
             app.open(p);
@@ -1963,6 +1976,9 @@ impl App {
                 self.forget_project_ui();
                 let s = &mut self.state;
                 crate::project_info_ui::opened(s);
+                if s.lune.on {
+                    s.set_song_mode(true);
+                }
                 s.message = Some(format!("Opened {}", path.display()));
                 crate::templates::remember(&path);
                 crate::recent::add(&path);
@@ -2426,6 +2442,15 @@ impl App {
                     self.toolbar_deleted(path);
                 }
             }
+            Then::ImportAudio => {
+                let s = &mut self.state;
+                let (t, at) = (s.playlist.track, s.lune.range.map_or(s.session.song_pos, |r| r.0));
+                let Some(name) = file.map(|p| p.to_string_lossy().into_owned()) else { return };
+                if crate::playlist::add_audio_clip(s, &name, t, at).is_none() {
+                    s.message = Some(format!("Could not read {name} as audio"));
+                }
+                self.invalidate();
+            }
             Then::RackSample(row) => {
                 if let Some(p) = file {
                     crate::rack::sample_chosen(self, row, p);
@@ -2522,7 +2547,7 @@ impl App {
                     self.rec_file_chosen(t, p);
                 }
             }
-            Then::Correction => self.lune_correction(file),
+            Then::Correction(e) => self.lune_correction(e, file),
             Then::Release => {
                 if let Some(dir) = file {
                     self.release_export(dir);
@@ -2596,8 +2621,8 @@ impl App {
         s.session.path = None;
         s.set_tempo(130.0);
         s.set_pattern(1);
-        // FL's default template is saved in pattern mode.
-        s.set_song_mode(false);
+        // FL's default template is saved in pattern mode; LUNA only has the song.
+        s.set_song_mode(s.lune.on);
         s.session.control.event(&crate::control::By::User, "opened", "New project", Vec::new());
         crate::playlist::load_view(s);
         s.session.dirty = true;
@@ -6001,6 +6026,9 @@ impl App {
         if self.drag.is_none() && crate::browser::autohide_move(&mut self.state, x, y) {
             self.invalidate();
         }
+        if self.state.lune.on && self.drag.is_none() {
+            self.lune_menu_glide();
+        }
         // A drag between windows came onto another surface: its ghost leaves the one it was drawn on.
         if self.cross_drag() && self.state.drag_on != self.state.surface {
             self.state.drag_on = self.state.surface;
@@ -6094,6 +6122,19 @@ impl App {
                 }
                 Drag::NoteResize { x0, orig } => {
                     self.drag_notes(x0, 0.0, &orig, true);
+                    self.state.session.dirty = true;
+                }
+                Drag::NoteLoud { y0, orig } => {
+                    let by = ((y0 - y) * 0.7) as i32;
+                    let mut first = None;
+                    for &(i, v) in &orig {
+                        if let Some(n) = piano::pattern_mut(&mut self.state.session).notes.get_mut(i) {
+                            n.velocity = (i32::from(v) + by).clamp(1, 127) as u8;
+                            first.get_or_insert(n.velocity);
+                        }
+                    }
+                    self.hint = Cow::Owned(format!("Velocity: {}", first.unwrap_or(0)));
+                    self.damage_piano();
                     self.state.session.dirty = true;
                 }
                 Drag::NoteErase => self.erase_at(x, y),
@@ -6315,7 +6356,11 @@ impl App {
                         |l| 1.0 / f64::from(l.1.max(1.0)),
                     );
                     let along = if lane.is_some_and(|l| l.0) { -x } else { y };
+                    let rate = if self.state.lune.on && self.shift { 0.1 } else { rate };
                     let v = (v0 - f64::from(along - y0) * rate * per_px).clamp(0.0, 1.0);
+                    if self.state.lune.on {
+                        self.drag = Some(Drag::Fader { track, y0: along, v0: v, lane, level, others: others.clone(), rate, same });
+                    }
                     if let Some(t) = crate::edit::mixer::track_mut(&mut self.state.session, track) {
                         t.volume = Some(v);
                         self.state.session.dirty = true;
@@ -6341,7 +6386,13 @@ impl App {
                     self.damage_band(HINT_RECT);
                 }
                 Drag::Knob { id, y0, v0 } => {
-                    self.state.set_knob(id, v0 - (y - y0) * id.drag_rate());
+                    let mut v = v0 - (y - y0) * id.drag_rate();
+                    if self.state.lune.on {
+                        // Shift there: ten times finer, from where it is.
+                        v = v0 + (v - v0) * if self.shift { 0.1 } else { 1.0 };
+                        self.drag = Some(Drag::Knob { id, y0: y, v0: v.clamp(0.0, 1.0) });
+                    }
+                    self.state.set_knob(id, v);
                     self.record_knob(id);
                     self.multilink_knob(id.target());
                     self.hint = Cow::Owned(self.state.knob_text(id));
@@ -6358,6 +6409,8 @@ impl App {
                     self.damage_band(HINT_RECT);
                 }
                 Drag::LuneSong => self.lune_song(),
+                Drag::LuneRows { y0, .. } => self.lune_rows_drag(y0),
+                Drag::LuneHeight { t, y0, h0 } => self.lune_height(t, y0, h0),
                 Drag::LuneLevel { y0, v0 } => self.lune_level(v0 - (y - y0) * 0.3),
                 Drag::LimitKeys => {
                     let k = views::piano_dlg::kb_key(&self.state, x, y, false);
@@ -6825,7 +6878,7 @@ impl App {
                 _ => Cursor::NeswResize,
             };
         }
-        if matches!((&self.drag, &self.hover), (Some(Drag::PianoSplit { .. }), _) | (None, Some(Action::PianoSplitter))) {
+        if matches!((&self.drag, &self.hover), (Some(Drag::PianoSplit { .. } | Drag::LuneHeight { .. }), _) | (None, Some(Action::PianoSplitter | Action::Lune(crate::lune::LHit::Foot(_))))) {
             return Cursor::NsResize;
         }
         if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
@@ -7374,6 +7427,7 @@ impl App {
             Some(Drag::ZoomBox { x0, y0 }) => self.zoom_to(x0, y0),
             Some(Drag::SongPos { .. } | Drag::LuneSong) => self.song_pos_release(),
             Some(Drag::Bar(d)) => self.bar_drop(d),
+            Some(Drag::LuneRows { t, copy, .. }) => self.lune_rows_drop(t, copy),
             Some(Drag::PianoSplit { .. }) => crate::piano_split::save(self.state.piano.split),
             Some(Drag::BrowserSplit { .. }) => crate::browser::save_width(&self.state),
             Some(Drag::Marker) if self.state.session.transport.playing() && !self.state.session.transport.song() => {
@@ -7389,7 +7443,7 @@ impl App {
         if had_overlay {
             self.damage_piano();
         }
-        if matches!(self.drag, Some(Drag::NoteMove { .. } | Drag::NoteResize { .. } | Drag::NoteErase | Drag::NoteMute { .. } | Drag::NotePaint { .. })) {
+        if matches!(self.drag, Some(Drag::NoteMove { .. } | Drag::NoteResize { .. } | Drag::NoteLoud { .. } | Drag::NoteErase | Drag::NoteMute { .. } | Drag::NotePaint { .. })) {
             piano::finish_edit(&mut self.state);
             self.state.session.dirty = true;
             self.damage_piano();
@@ -7928,7 +7982,10 @@ impl App {
     /// The wheel's work; returns the window when only that window's view moved (else everything is repainted).
     fn wheel_act(&mut self, dx: f32, dy: f32, shift: bool, ctrl: bool) -> Option<Win> {
         let (x, y) = self.mouse;
-        let area = self.top_hit(x, y).map(|h| h.action.clone());
+        // Lune: the wheel goes on over the knobs and faders, as LUNA's; with Alt it turns them.
+        let still = self.state.lune.on && !self.alt;
+        let control = |h: &&Hit| matches!(h.action, Action::Knob(_) | Action::Fader(_));
+        let area = if still { self.hits.iter().rev().filter(|h| h.rect.contains(x, y)).find(|h| !control(h)) } else { self.top_hit(x, y) }.map(|h| h.action.clone());
         if matches!(area, Some(Action::BrowserList | Action::BrowserRow(_) | Action::BrowserTab(_))) {
             self.browser_wheel(dy + dx);
             return None;
@@ -8703,12 +8760,29 @@ impl App {
                 return true;
             }
         }
-        let Some(semi) = typing_semitone(code) else { return false };
+        let lune = self.state.lune.on;
+        if lune {
+            // LUNA's: a row of white keys on A, the black ones over it; Z and X the octave, C and V the velocity.
+            let turn = match code {
+                KeyCode::KeyZ => Some(crate::lune::LHit::Octave(-1)),
+                KeyCode::KeyX => Some(crate::lune::LHit::Octave(1)),
+                KeyCode::KeyC => Some(crate::lune::LHit::Velocity(-10)),
+                KeyCode::KeyV => Some(crate::lune::LHit::Velocity(10)),
+                _ => None,
+            };
+            if let Some(h) = turn {
+                self.lune_act(h, false);
+                return true;
+            }
+        }
+        let semi = if lune { crate::lune_mouse::KEYS.iter().position(|k| k.0 == code).map(|k| 12 + k as i32) } else { typing_semitone(code) };
+        let Some(semi) = semi else { return false };
+        let (octave, velocity) = if lune { (self.state.lune.octave, self.state.lune.velocity) } else { (self.typing_octave, TYPING_VELOCITY) };
         if self.typing_held.iter().any(|h| h.0 == code) {
             return true; // auto-repeat
         }
         // Snap incoming MIDI ▸ Typing to piano keyboard puts the note on the scale (spec: ui/piano-scale-snap.md §4).
-        let key = crate::scale_snap::typed(&self.state, 48 + semi + 12 * self.typing_octave);
+        let key = crate::scale_snap::typed(&self.state, 48 + semi + 12 * octave);
         // A channel locked to the computer keyboard takes its notes (spec: ui/channel-rack.md §18 Receive notes from).
         let row = self.state.rack.note_row(crate::rack::NoteSrc::Typing, self.state.selected_channel);
         if !(0..=127).contains(&key) || row >= self.state.session.project.channels.len() {
@@ -8717,9 +8791,9 @@ impl App {
         self.locked_hint(crate::rack::NoteSrc::Typing, row);
         self.sync_live();
         let key = key as u16;
-        self.state.session.live(crate::session::Live::NoteOn { row, key, velocity: TYPING_VELOCITY, midi: 0 });
+        self.state.session.live(crate::session::Live::NoteOn { row, key, velocity, midi: 0 });
         self.typing_held.push((code, row, key));
-        self.step_edit_down(crate::step_edit_ui::typing(code), key, TYPING_VELOCITY);
+        self.step_edit_down(crate::step_edit_ui::typing(code), key, velocity);
         self.typing_lit_changed();
         self.key_tap(); // spec: ui/tempo-tapper.md §8
         true
@@ -8846,6 +8920,17 @@ impl App {
             && !self.pl_focus()
     }
 
+    /// Whether this click on the grid is the second one there in a row: in Lune it adds a note.
+    fn piano_double(&mut self) -> bool {
+        let (now, at) = (std::time::Instant::now(), self.mouse);
+        let last = self.piano_clicked.replace((at, now));
+        let double = last.is_some_and(|((x, y), t)| (x - at.0).abs() < 4.0 && (y - at.1).abs() < 4.0 && now.duration_since(t).as_millis() < 400);
+        if double {
+            self.piano_clicked = None;
+        }
+        double
+    }
+
     /// Left click in the piano roll (spec: ui/piano-roll.md §8 Draw tool, §9 other tools).
     fn piano_click(&mut self, a: &Action) {
         let (x, y) = self.mouse;
@@ -8854,10 +8939,12 @@ impl App {
             self.state.message = Some("Piano roll: no channel selected".into());
             return;
         };
-        let tool = self.state.piano.tool;
+        // Ctrl in Lune is the pencil.
+        let pencil = self.state.lune.on && (self.ctrl && matches!(a, Action::PianoGrid | Action::PianoNote(_)) || *a == Action::PianoGrid && self.piano_double());
+        let tool = if pencil { Tool::Draw } else { self.state.piano.tool };
         // Ctrl in the Draw and Paint tools selects without switching tools (issue #315): a Ctrl+drag draws the Select
         // tool's marquee, and a Ctrl+click on a note selects that note only (spec: ui/piano-keys.md "Selecting").
-        if self.ctrl && matches!(tool, Tool::Draw | Tool::Paint) && matches!(a, Action::PianoGrid | Action::PianoNote(_)) {
+        if self.ctrl && !pencil && matches!(tool, Tool::Draw | Tool::Paint) && matches!(a, Action::PianoGrid | Action::PianoNote(_)) {
             let s = &mut self.state;
             let base = if let Action::PianoNote(i) = *a { vec![i] } else { Vec::new() };
             s.piano.select(s.pattern(), ch, base.clone());
@@ -8894,6 +8981,17 @@ impl App {
                     let on = !piano::notes(&s.session)[i].muted();
                     self.drag = Some(Drag::NoteMute { on });
                     self.mute_at(x, y, on);
+                    return;
+                }
+                Tool::Velocity => {
+                    let Some(i) = note else { return };
+                    piano::snapshot(&mut s.session);
+                    let sel = s.piano.selection(s.pattern(), Some(ch));
+                    let idx = if sel.contains(&i) { sel } else { vec![i] };
+                    let notes = piano::notes(&s.session);
+                    // The clicked note first: its velocity is the one told.
+                    let orig = std::iter::once(i).chain(idx.into_iter().filter(|&j| j != i)).filter_map(|j| Some((j, notes.get(j)?.velocity))).collect();
+                    self.drag = Some(Drag::NoteLoud { y0: y, orig });
                     return;
                 }
                 Tool::Paint if note.is_none() => {
@@ -9086,6 +9184,9 @@ impl App {
             Action::PlHeader(t) => {
                 let at = self.top_hit(self.mouse.0, self.mouse.1).map_or(self.mouse, |h| (h.rect.x, h.rect.y));
                 pl::press_header(self, t, right, at);
+                if !right {
+                    self.lune_header(t);
+                }
             }
             Action::PlLed(t) => pl::press_led(self, t, right),
             Action::PlGroupArrow(t) => {
@@ -9193,6 +9294,9 @@ impl App {
         if let Action::Scrollbar(t) = a {
             return self.scrollbar_press(t, false);
         }
+        if self.lune_press(&a) {
+            return;
+        }
         if let Action::Lune(h) = a {
             return self.lune_act(h, false);
         }
@@ -9297,6 +9401,9 @@ impl App {
                 }
             }
             Action::Stop => {
+                // Lune's other way to stop: right there.
+                let tr = &self.state.session.transport;
+                let here = (self.state.lune.on && self.state.lune.stop_here && tr.playing() && tr.song()).then(|| tr.tick().max(0.0) as u32);
                 self.perf_transport();
                 self.state.session.transport.stop();
                 self.record_stopped();
@@ -9304,7 +9411,7 @@ impl App {
                 // stays where it was put, so the next start plays from there again; with a time selection, its start.
                 let s = &mut self.state;
                 if s.song_mode() {
-                    if let Some((a, _)) = s.playlist.range {
+                    if let Some(a) = here.or(s.playlist.range.map(|r| r.0)) {
                         s.session.song_pos = a;
                     }
                     // A song position move: the initial values (spec: ui/settings-choices.md "Advanced: Initialize
@@ -9469,7 +9576,9 @@ impl App {
                 }
                 let in_group = crate::mixer::in_group(s, t);
                 crate::mixer::select(s, t, in_group);
-                let (rate, same) = (if self.ctrl && in_group { 0.25 } else { 1.0 }, self.shift && in_group);
+                let (rate, same) = if s.lune.on { (1.0, false) } else { (if self.ctrl && in_group { 0.25 } else { 1.0 }, self.shift && in_group) };
+                // Ctrl in Lune: that one alone, the group it is in stays where it is.
+                let in_group = in_group && !(s.lune.on && self.ctrl);
                 let v0 = crate::edit::mixer::volume(&s.session, t);
                 let mut others = if in_group { crate::mixer::group_levels(s) } else { Vec::new() };
                 let level = others.iter().find(|o| o.0 == t).map_or(v0, |o| o.1);
@@ -9522,7 +9631,7 @@ impl App {
             }
             // Alt+click on a mixer track's pan or stereo separation knob: back to the default as one undo step, and no drag
             // follows. Only that knob resets, whatever is selected, and the selection stays (spec: ui/mixer.md §4).
-            Action::Knob(id @ (crate::knobs::KnobId::MixPan(_) | crate::knobs::KnobId::MixSep(_))) if self.alt => {
+            Action::Knob(id) if self.alt && (s.lune.on || matches!(id, crate::knobs::KnobId::MixPan(_) | crate::knobs::KnobId::MixSep(_))) => {
                 self.reset_control(crate::knobs::Control::Knob(id));
             }
             Action::Knob(id) => {

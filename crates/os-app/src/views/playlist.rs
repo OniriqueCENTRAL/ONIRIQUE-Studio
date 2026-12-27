@@ -155,7 +155,7 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     let over = overview_rect(s, grid);
     debug_assert!(s.lune.on || over == Rect::new(grid_x, client.y + 1.0, grid_w, hbar));
     if s.lune.on {
-        super::lune::timeline_foot(ui, Rect::span(head_x, r.right(), grid.bottom(), r.bottom()), over.right() + 3.0);
+        super::lune::timeline_foot(ui, s, Rect::span(head_x, r.right(), grid.bottom(), r.bottom()), over.right() + 3.0);
     }
     super::scrollbar(ui, over, false, sx, grid_w, bars * bar_w, crate::app::Scroll::PlaylistX);
     // High visibility: two lighter edges at the top and bottom of the track, around the thumb (spec:
@@ -187,7 +187,9 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     let mut visible = Vec::new();
     let mut row = g.track_at(grid.y);
     while row < TRACKS && g.y_of(row) < grid.bottom() {
-        visible.push(row);
+        if g.rows.height(row) > 0.0 {
+            visible.push(row);
+        }
         row += 1;
     }
     if s.lune.on {
@@ -232,8 +234,12 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     // Clips reaching the painted part of the grid (a scrolled-in strip is a small part, see `App::playlist_scrolled`);
     // a clip draws inside its own rect.
     for (i, c) in pl::clips(&s.session).iter().enumerate() {
-        if ui.c.visible(g.clip_rect(c).outset(2.0)) {
+        let r = g.clip_rect(c);
+        if ui.c.visible(r.outset(2.0)) && !g.away.contains(&i) {
             clip_paint(ui, s, &g, i, c);
+            if g.behind.contains(&i) {
+                ui.c.fill_rect(r, t.grid.with_alpha(150));
+            }
         }
     }
     if let Some((r, on)) = crate::lune_edit::lit(s, &g) {
@@ -300,6 +306,10 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
         } else {
             header(ui, s, &g, row, heads);
         }
+    }
+    // Where the dragged headers go.
+    if let Some(gap) = s.lune.drop.filter(|_| s.lune.on) {
+        ui.c.fill_rect(Rect::new(heads.x, g.y_of(gap) - 2.5, heads.w, 3.0), super::lune::YELLOW);
     }
     // Performance track progress (spec: ui/performance-mode.md §3): a bar along the bottom of a launched track's header.
     if f.playing && f.song && s.playlist.perf_track_progress {
@@ -371,7 +381,7 @@ pub(super) fn tools(ui: &mut Ui, s: &State, x: f32, ty: f32) {
 /// The overview bar above `grid` (a miniature of the clips that is also the horizontal scroll bar, §1).
 pub fn overview_rect(s: &State, grid: Rect) -> Rect {
     if s.lune.on {
-        return Rect::new(grid.x + 2.0, grid.bottom() + 3.0, (grid.w - 34.0).max(1.0), bar_sizes(s).0);
+        return Rect::new(grid.x + 2.0, grid.bottom() + 3.0, (grid.w - 51.0).max(1.0), bar_sizes(s).0);
     }
     Rect::new(grid.x, lane_rect(s, grid).y - 41.0, grid.w, bar_sizes(s).0)
 }
@@ -1806,7 +1816,7 @@ fn lune_header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     }
     let face = if s.playlist.track == row { t.track_header.shade(0.07) } else { t.track_header };
     ui.c.fill_rect(hr, if on { face } else { face.mix(t.grid_gap, 0.4) });
-    ui.hit(hr, Action::PlHeader(row), "Track (double-click: rename, right-click: menu, Shift+wheel: move)");
+    ui.hit(hr, Action::PlHeader(row), "Track (drag: move, Alt+drag: copy, double-click: rename, right-click: menu)");
     let editing = matches!(s.playlist.edit.as_ref().map(|e| e.target), Some(pl::EditTarget::TrackName(r)) if r == row);
     let info = pl::track_info(&s.session, row);
     let lead = pl::is_group_track(&s.session, row);
@@ -1828,6 +1838,9 @@ fn lune_header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     if locked {
         icons::draw(ui.c, Icon::Lock, Rect::new(x, hr.y + 8.5, 11.0, 11.0), ink);
     }
+    use crate::lune::LHit;
+    ui.hit(Rect::new(hr.x, hr.y, 8.0, hr.h), Action::Lune(LHit::Tint(row)), "The track's colour");
+    ui.hit(Rect::new(hr.x, hr.bottom() - crate::lune_mouse::EDGE, hr.w, crate::lune_mouse::EDGE + 3.0), Action::Lune(LHit::Foot(row)), "The track's height (Alt: every track's)");
     ui.clamp_hits(from, heads);
 }
 
@@ -1883,7 +1896,7 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     }
     // The LED and "…" keep their distance from the row's bottom when the track height changes (Alt+wheel); short
     // rows drop the "…" and keep the name clear of the LED.
-    let short = g.rows.row_h < pl::ROW_H - 8.0;
+    let short = g.rows.height(row) < pl::ROW_H - 8.0;
     let led = Rect::new(hr.right() - 19.0, (h - gap - 15.0).max(1.0) + hr.y, 14.0, 14.0);
     ui.hit_in(heads, led, Action::PlLed(row), "Mute track (right-click / Ctrl+click: solo; with Alt: the whole group)");
     // An audio or instrument track (§6c): a light disc with "A" / "I" before its name, which is drawn bright.
@@ -2079,6 +2092,11 @@ pub fn menu_highlight(ui: &mut Ui, rr: Rect, lemon: bool) {
     }
 }
 
+/// `f` with the label of `it` in LUNA's words, or in the interface's language.
+fn as_written<T>(it: &pl::PItem, f: impl FnOnce() -> T) -> T {
+    if it.own { os_ui::lang::raw(f) } else { f() }
+}
+
 /// Draw a popup list at (x, y) kept on screen; returns its rect and each item's row rect. Columns wider than the
 /// screen: the ones that fit from column `scroll` on, and a scroll bar under them (spec: ui/menus.md "Menus wider than
 /// the window"). It appears and its highlight glides as `fx` says (spec: ui/animations.md §4.2).
@@ -2092,7 +2110,7 @@ fn popup_list(ui: &mut Ui, items: &[pl::PItem], x: f32, y: f32, screen: (f32, f3
     // Lune writes her own keys.
     let key_of = |it: &pl::PItem| if fx.s.lune.on { crate::lune_keys::beside(fx.s.keys_of(), it) } else { it.key };
     for it in items {
-        lw = lw.max(ui.c.text_width(font, &it.label));
+        lw = lw.max(as_written(it, || ui.c.text_width(font, &it.label)));
         if !it.key.is_empty() {
             kw = kw.max(ui.c.text_width(font.italic(), key_of(it)));
         }
@@ -2166,7 +2184,7 @@ fn popup_list(ui: &mut Ui, items: &[pl::PItem], x: f32, y: f32, screen: (f32, f3
             } else {
                 ui.c.fill_rect(rr, t.menu_pop_head);
             }
-            ui.c.text(Font::new(12), rr.x + 4.0, rr.y + 1.0 + (rr.h - os_ui::kit::menu::HEAD) / 2.0, t.menu_pop_head_text, &it.label);
+            as_written(it, || ui.c.text(Font::new(12), rr.x + 4.0, rr.y + 1.0 + (rr.h - os_ui::kit::menu::HEAD) / 2.0, t.menu_pop_head_text, &it.label));
             continue;
         }
         // Greyed out: a disabled entry, or a submenu with nothing available in it (it still opens, to show what is
@@ -2195,7 +2213,7 @@ fn popup_list(ui: &mut Ui, items: &[pl::PItem], x: f32, y: f32, screen: (f32, f3
                 ui.c.line(mx - 1.0, my + 3.0, mx + 4.0, my - 3.0, 1.5, color);
             }
             // Unticked checks show a faint tick (FL browser options menu, spec ui/browser.md §4).
-            Mark::Check(false) => {
+            Mark::Check(false) if !fx.s.lune.on => {
                 ui.c.line(mx - 4.0, my, mx - 1.0, my + 3.0, 1.5, t.menu_pop_dim.shade(-0.15));
                 ui.c.line(mx - 1.0, my + 3.0, mx + 4.0, my - 3.0, 1.5, t.menu_pop_dim.shade(-0.15));
             }
@@ -2206,11 +2224,11 @@ fn popup_list(ui: &mut Ui, items: &[pl::PItem], x: f32, y: f32, screen: (f32, f3
         // At Playful the captions enter one after another; the rest of a row is there at once.
         let (left, shows) = fx.s.motion.borrow().caption(fx.slot, i);
         let color = color.with_alpha((f32::from(color.a) * shows) as u8);
-        ui.c.text_clip(font, rr.x + 20.0 - left, rr.y + 2.0 + dy, lw + 4.0, color, &it.label);
+        as_written(it, || ui.c.text_clip(font, rr.x + 20.0 - left, rr.y + 2.0 + dy, lw + 4.0, color, &it.label));
         let right = rr.right() - if it.children.is_empty() { 8.0 } else { 16.0 };
         if !it.key.is_empty() {
             let sc = if live { t.menu_pop_shortcut } else { t.menu_pop_dim.mix(t.menu_pop, 0.35) };
-            ui.c.text_right(font.italic(), right, rr.y + 3.0 + dy, sc, key_of(it));
+            ui.c.text_right(if fx.s.lune.on { font } else { font.italic() }, right, rr.y + 3.0 + dy, sc, key_of(it));
         }
         if !it.children.is_empty() {
             let ax = rr.right() - 11.0;

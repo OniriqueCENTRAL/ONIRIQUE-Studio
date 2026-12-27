@@ -417,9 +417,9 @@ pub fn merge_track(s: &mut State, t: u16) -> Option<String> {
 }
 
 /// Clone... (track menu) and Tools ▸ Clone selected playlist track(s) (Shift+Ctrl+B, §3): each track of `tracks`
-/// (0-based) gets a copy right below it, with its name, colour and clips (the clips play the same sources). One undo
-/// step.
-pub fn clone_tracks(s: &mut State, tracks: &[u16]) -> Option<String> {
+/// (0-based) gets a copy right below it, with its name, colour and, with `content`, its clips (they play the same
+/// sources). One undo step.
+pub fn clone_tracks(s: &mut State, tracks: &[u16], content: bool) -> Option<String> {
     let mut ts: Vec<u16> = tracks.iter().copied().filter(|&t| t + 1 < crate::playlist::TRACKS).collect();
     ts.sort_unstable();
     ts.dedup();
@@ -465,7 +465,7 @@ pub fn clone_tracks(s: &mut State, tracks: &[u16]) -> Option<String> {
         let mut used: Vec<u16> = all.iter().map(Clip::group).collect();
         let mut groups = std::collections::HashMap::new();
         for &(from, to) in &moved {
-            for c in all.iter().filter(|c| c.track == from) {
+            for c in all.iter().filter(|c| content && c.track == from) {
                 let mut c = *c;
                 if c.group() != 0 {
                     let g = *groups.entry(c.group()).or_insert_with(|| {
@@ -766,7 +766,7 @@ mod tests {
         }
         // Track 1 (muted) and track 4 (leads a group).
         app.state.playlist.sel = vec![0, 2];
-        assert_eq!(clone_tracks(&mut app.state, &[0, 3]), Some("Cloned 2 tracks".into()));
+        assert_eq!(clone_tracks(&mut app.state, &[0, 3], true), Some("Cloned 2 tracks".into()));
         let t = |k: u16| track_info(&app.state.session, k).unwrap().clone();
         assert!(!t(1).enabled && t(1).perf.motion == 2 && t(1).clip_lock == Some(ClipSource::Pattern(2)), "{:?}", t(1));
         assert!(!t(1).grouped, "track 1 is not in a group");

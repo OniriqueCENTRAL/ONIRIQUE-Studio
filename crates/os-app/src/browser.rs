@@ -97,6 +97,18 @@ impl App {
                     self.invalidate();
                     return true;
                 }
+                if click == crate::browser_pick::Click::Double && self.state.lune.on {
+                    let said = match &row.item {
+                        Item::Effect(i) => crate::plugin_menu::add_effect(self, *i, None),
+                        Item::Generator(i) => crate::plugin_menu::add_generator(self, *i, None),
+                        Item::Saved(p) => {
+                            let n = crate::mixer::inserts(&self.state.session);
+                            crate::mixer::run(self, crate::mixer::MCmd::InsertState(n, p.clone()))
+                        }
+                        _ => None,
+                    };
+                    self.state.message = said.or(self.state.message.take());
+                }
                 let s = &mut self.state;
                 // The selection is `click`'s when several rows are; the row's own action is done all the same.
                 if !several {
@@ -121,7 +133,12 @@ impl App {
                 }
                 let s = &mut self.state;
                 s.browser_scroll = s.browser_scroll.min(view::max_scroll(s));
-                if !matches!(row.item, Item::None | Item::File(_) | Item::History(_)) {
+                match row.item {
+                    Item::Track(t) => crate::lune_edit::go_to_track(self, t),
+                    Item::Bus(n) => crate::mixer::select(&mut self.state, n, false),
+                    _ => {}
+                }
+                if crate::browser_pick::draggable(&row.item) {
                     self.drag = Some(Drag::Browser { item: row.item, label: row.label, m0: self.mouse, started: false });
                 }
             }
@@ -630,7 +647,7 @@ impl App {
                 Win::Mixer => slot(),
                 _ => grid.or(rack),
             },
-            Item::None | Item::File(_) | Item::History(_) | Item::Preset(_) => None,
+            Item::None | Item::File(_) | Item::History(_) | Item::Preset(_) | Item::Track(_) | Item::Bus(_) | Item::Saved(_) => None,
         }?;
         Some((win, r))
     }
@@ -796,7 +813,7 @@ impl App {
                     self.state.message = Some(m);
                 }
             }
-            Item::None | Item::File(_) | Item::History(_) | Item::Preset(_) => {}
+            Item::None | Item::File(_) | Item::History(_) | Item::Preset(_) | Item::Track(_) | Item::Bus(_) | Item::Saved(_) => {}
         }
     }
 
@@ -1237,7 +1254,9 @@ pub fn row_menu(s: &crate::app::State, row: &view::Row) -> Vec<PItem> {
             items.push(if s.session.hosted_rows.contains(&key) { it } else { it.off() });
         }
         Item::File(_) if crate::browser_pick::openable(row).is_some() => items.push(r("Open", RowCmd::OpenFile)),
-        Item::None | Item::File(_) | Item::Param(..) | Item::Container => {}
+        Item::Track(t) => return crate::lune_menus::track_items(s, t, Vec::new()),
+        Item::Saved(ref p) => items.push(PItem::new("New track from it", Cmd::Mixer(crate::mixer::MCmd::InsertState(crate::mixer::inserts(&s.session), p.clone())))),
+        Item::None | Item::File(_) | Item::Param(..) | Item::Container | Item::Bus(_) => {}
     }
     if let Some(path) = &row.path {
         sep(&mut items);
@@ -1289,7 +1308,11 @@ pub fn options_menu(s: &crate::app::State) -> Vec<PItem> {
         let it = b(label, BCmd::Find(dir)).key(key);
         if searching { it } else { it.off() }
     };
-    vec![
+    // What Lune has no tab for.
+    let tab = |label: &'static str, i: usize| crate::lune_menus::act(label, crate::app::Action::BrowserTab(i)).mark(Mark::Radio(s.browser_tab == i));
+    let more = vec![tab("Current project", view::PROJECT_TAB), tab("Favorites", view::FAV_TAB), PItem::sep()];
+    let mut items = if s.lune.on { more } else { Vec::new() };
+    items.extend([
         PItem::head("Search"),
         find("Find previous", "F2", -1),
         find("Find next", "F3", 1),
@@ -1324,7 +1347,8 @@ pub fn options_menu(s: &crate::app::State) -> Vec<PItem> {
         PItem::head("Content"),
         b("Configure extra folders", BCmd::Configure),
         b("Rescan plugins (fast)", BCmd::Rescan),
-    ]
+    ]);
+    items
 }
 
 /// Reread structure (spec §4): folders are read from disk again, the index too (§11); open nodes and the selection

@@ -114,7 +114,7 @@ pub fn band_k(s: &State) -> f32 {
 /// at its scale.
 pub fn band_h(s: &State) -> f32 {
     // Lune's band is one height, whatever the toolbar's layout.
-    if s.lune.on { lune::BAND_H * band_k(s) } else { s.bar.layout.band_h() * band_k(s) }
+    if s.lune.on { lune::band_h(s) * band_k(s) } else { s.bar.layout.band_h() * band_k(s) }
 }
 
 /// `r` in px `k` times as big.

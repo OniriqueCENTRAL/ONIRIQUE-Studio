@@ -971,6 +971,12 @@ pub fn unmute_all(s: &mut State) {
     lights(s, |_| true);
 }
 
+/// `tracks` on or off, the others as they are.
+pub fn set_on(s: &mut State, tracks: &[u16], on: bool) {
+    s.mixer.solo = None;
+    lights(s, |m| if tracks.contains(&m.index) { on } else { m.enabled });
+}
+
 /// Every track on or off as `on` says, the mute-locked ones aside (no undo step, as a click on a light).
 fn lights(s: &mut State, on: impl Fn(&os_model::MixerTrack) -> bool) {
     track_ids(s);
@@ -1565,6 +1571,18 @@ fn sidechain_items(s: &State, slot: u8) -> Vec<PItem> {
 // ---------------------------------------------------------------------------------------------------------
 // Commands
 
+/// The console (`sum`) or the tape `kind` on each of `strips`, one undo step.
+pub fn set_analog(s: &mut State, strips: Vec<u16>, sum: bool, kind: u8) -> Option<String> {
+    track_ids(s);
+    let v = Some(kind);
+    let commands = strips
+        .into_iter()
+        .filter_map(|n| id_of(s, n))
+        .map(|id| Command::SetLune { track: id, tape: v.filter(|_| !sum), tape_drive: None, sum: v.filter(|_| sum), sum_drive: None, frozen: None, cue: None, group: None })
+        .collect();
+    apply(s, if sum { "Summing" } else { "Tape" }, commands)
+}
+
 pub fn run(app: &mut App, c: MCmd) -> Option<String> {
     if let MCmd::SlotScale(slot, pct) = c {
         let key = crate::plugins::fx_key(app.state.selected_mixer, slot);
@@ -1838,13 +1856,8 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
             track_ids(s);
             let ses = &s.session;
             let all = (0..=inserts(ses)).filter(|&n| !sum || n == 0 || receives(ses, n));
-            let v = Some(kind);
-            let commands = t.map_or_else(|| all.collect::<Vec<_>>(), |t| vec![t])
-                .into_iter()
-                .filter_map(|n| id_of(s, n))
-                .map(|id| Command::SetLune { track: id, tape: v.filter(|_| !sum), tape_drive: None, sum: v.filter(|_| sum), sum_drive: None, frozen: None, cue: None, group: None })
-                .collect();
-            apply(s, if sum { "Summing" } else { "Tape" }, commands)
+            let strips = t.map_or_else(|| all.collect::<Vec<_>>(), |t| vec![t]);
+            set_analog(s, strips, sum, kind)
         }
         MCmd::Solo(n) => {
             solo(s, n);

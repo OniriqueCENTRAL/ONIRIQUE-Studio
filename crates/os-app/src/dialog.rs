@@ -98,6 +98,8 @@ pub enum Then {
     SaveToolbarPreset,
     /// The delete question for this toolbar preset file: Yes deletes it.
     DeleteToolbarPreset(PathBuf),
+    /// Lune's Import ▸ Audio file: onto the selected track, at the place.
+    ImportAudio,
     /// Load sample... for this rack row.
     RackSample(usize),
     /// The replace question of the Save dialog under it: Yes answers that dialog with this path.
@@ -127,7 +129,7 @@ pub enum Then {
     /// The file mixer track n's next recording goes to (the disk-record button's right click, `App::rec_file_chosen`).
     RecordTo(u16),
     /// The loudspeakers' correction (`crate::lune`).
-    Correction,
+    Correction(crate::lune::Ears),
     /// The release's folder (`crate::release_ui`).
     Release,
     /// The reference track's file (`crate::reference_ui`).

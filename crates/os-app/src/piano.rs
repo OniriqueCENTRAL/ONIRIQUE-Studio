@@ -29,10 +29,12 @@ pub enum Tool {
     Select,
     Zoom,
     Playback,
+    /// Lune's: a note dragged up plays louder, and the selected ones with it.
+    Velocity,
 }
 
 impl Tool {
-    /// The tools in the title bar's order.
+    /// The tools in the title bar's order, those Studio has.
     pub const ALL: [Tool; 8] = [Tool::Draw, Tool::Paint, Tool::Delete, Tool::Mute, Tool::Slice, Tool::Select, Tool::Zoom, Tool::Playback];
 
     pub fn from_letter(c: &str) -> Option<Tool> {

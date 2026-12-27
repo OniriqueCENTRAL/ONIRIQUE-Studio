@@ -3772,3 +3772,129 @@ Set up for MIDI export	Préparer pour l'export MIDI
 Device rate: {n} Hz	Fréquence de l'appareil : {n} Hz
 Device rate: closed	Fréquence de l'appareil : fermé
 Leveler: evens out the voices of the tracks you pick, word by word (right-click: hides the curves)	Leveler : égalise les voix des pistes choisies, mot par mot (clic droit : cache les courbes)
+New track from it	Nouvelle piste à partir de lui
+Copied: click the places it goes to	Copié : cliquez les emplacements où le coller
+Relative grid snap: a moved clip keeps its distance to the grid	Grille relative : un clip déplacé garde son écart avec la grille
+Snap to grid: a moved clip lands on the grid	Calé sur la grille : un clip déplacé tombe sur la grille
+Correction of the headphones	Correction du casque
+Consolidate: no audio clip there	Consolider : aucun clip audio à cet endroit
+Consolidate: nothing to join there	Consolider : rien à réunir à cet endroit
+No other clip on that side	Pas d'autre clip de ce côté
+Align: the tempo is automated	Aligner : le tempo est automatisé
+Align: put the playhead on the beat that should be on the grid	Aligner : placez la tête de lecture sur le temps qui doit tomber sur la grille
+Align: the grid is already there	Aligner : la grille y est déjà
+Align: {}	Aligner : {}
+This session has no version yet: save it first	Cette session n'a pas encore de version : enregistrez-la d'abord
+No free track in the arranger	Plus de piste libre dans l'arrangeur
+Import audio	Importer un fichier audio
+New version on {n} tracks	Nouvelle version sur {n} pistes
+Delete tracks	Supprimer les pistes
+This track has no mixer track of its own	Cette piste n'a pas de piste de mixage à elle
+Nothing changed: no track with a mixer track of its own there	Rien n'a changé : aucune piste n'a de piste de mixage à elle à cet endroit
+Automation written on {n} tracks	Automation écrite sur {n} pistes
+Rename Version...	Renommer la version...
+Bounce: another render is running	Bounce : un autre rendu est en cours
+Bounce: these tracks play nothing there	Bounce : ces pistes ne jouent rien à cet endroit
+{}: in place of what it was made from	{} : à la place de ce dont il est fait
+{}: on track {}	{} : sur la piste {}
+No track yet: New Tracks, or drop	Pas encore de piste : NEW TRACKS, ou
+a sound in the timeline	glissez un son dans la timeline
+No saved track yet: Track menu,	Pas encore de piste enregistrée : menu
+Save Track As Preset	Track, Save Track As Preset
+Every track: a click goes to it, its lamp shows or hides it	Toutes les pistes : un clic y va, la lampe la montre ou la cache
+Plug-ins: a double click puts one on the selected track	Plug-ins : un double-clic en met un sur la piste choisie
+Saved tracks: a double click makes a new one	Pistes enregistrées : un double-clic en crée une nouvelle
+New tracks: audio, instrument, bus	Nouvelles pistes : audio, instrument, bus
+The selected tracks in a group	Les pistes choisies dans un groupe
+Show or hide this track in the timeline	Montrer ou cacher cette piste dans la timeline
+Views: what shows around the timeline and the console	Vues : ce qui s'affiche autour de la timeline et de la console
+Close this bar (a workflow's sign in the transport opens it again)	Fermer cette barre (le signe d'un mode de travail, dans le transport, la rouvre)
+The selected clips, each to its own file	Les clips choisis, chacun dans son fichier
+How far the nudge keys move the selection	De combien les touches de décalage bougent la sélection
+Every sound off	Couper tous les sons
+Lower: the notes the computer's keyboard plays	Plus bas : les notes que joue le clavier de l'ordinateur
+Higher: the notes the computer's keyboard plays	Plus haut : les notes que joue le clavier de l'ordinateur
+The headphones' own mixes	Les mixages du casque
+The bars played before and after a recording	Les mesures jouées avant et après un enregistrement
+Each solo joins the others	Chaque solo s'ajoute aux autres
+A solo puts the others out	Un solo éteint les autres
+Lit: the song is heard without its tape machines and consoles (an export has them)	Allumé : le morceau s'entend sans ses bandes ni ses consoles (l'export les garde)
+Lit: the song is heard without its tapes, consoles and effects (an export has them)	Allumé : le morceau s'entend sans ses bandes, ses consoles ni ses effets (l'export les garde)
+Control room: dim, mono, mute, the reference	Écoute : atténuer, mono, couper, la référence
+The headphones' correction, from a file of filters (right-click: choose it)	La correction du casque, depuis un fichier de filtres (clic droit : le choisir)
+Show or fold this row of the console (Ctrl: only this one)	Montrer ou replier cette rangée de la console (Ctrl : elle seule)
+Lit: a click on an insert copies it, a click on another place pastes it there	Allumé : un clic sur un insert le copie, un clic à un autre endroit l'y colle
+A console on the selected tracks	Une console sur les pistes choisies
+The browser: tracks, plug-ins, presets, files	L'explorateur : pistes, plug-ins, préréglages, fichiers
+Snap to grid (right-click: relative, a moved clip keeps its distance to the grid)	Caler sur la grille (clic droit : relatif, un clip déplacé garde son écart avec la grille)
+The tracks' heights	La hauteur des pistes
+Marquee zoom: frame what to zoom on (or Alt+drag)	Zoom au cadre : entourez ce qu'il faut agrandir (ou Alt+glisser)
+What the timeline shows of this track	Ce que la timeline montre de cette piste
+Track (drag: move, Alt+drag: copy, double-click: rename, right-click: menu)	Piste (glisser : déplacer, Alt+glisser : copier, double-clic : renommer, clic droit : menu)
+The track's colour	La couleur de la piste
+The track's height (Alt: every track's)	La hauteur de la piste (Alt : de toutes les pistes)
+Waveforms drawn at {} %	Formes d'onde dessinées à {} %
+Projects and sounds	Projets et sons
+(nothing yet)	(rien pour l'instant)
+Audio file...	Fichier audio...
+Under {} dB	Sous {} dB
+Move tracks	Déplacer les pistes
+Write automation	Écrire l'automation
+Velocity: {}	Vélocité : {}
+Bounce The Whole Mix There	Bounce de tout le mixage à cet endroit
+The plug-in picker	Le choix de plug-ins
+Shift+Space	Maj+Espace
+Ctrl+Alt+Shift+I	Ctrl+Alt+Maj+I
+Ctrl+Shift+O	Ctrl+Maj+O
+Ctrl+Shift+W	Ctrl+Maj+W
+Ctrl+Shift+E	Ctrl+Maj+E
+Ctrl+= or Ctrl+Num =	Ctrl+= ou Ctrl+Num =
+` or Alt+F8	` ou Alt+F8
+Alt+Shift+`	Alt+Maj+`
+Ctrl+Shift+=	Ctrl+Maj+=
+Ctrl+Shift+`	Ctrl+Maj+`
+Ctrl+Shift+P	Ctrl+Maj+P
+Alt+Shift+P	Alt+Maj+P
+Alt+Shift+D	Alt+Maj+D
+Ctrl+Shift+\	Ctrl+Maj+\
+Ctrl+Alt+Shift+\	Ctrl+Alt+Maj+\
+Shift+Up	Maj+Haut
+Shift+Down	Maj+Bas
+Ctrl+] or T	Ctrl+] ou T
+Ctrl+[ or R	Ctrl+[ ou R
+Ctrl+Up	Ctrl+Haut
+Ctrl+Alt+Up	Ctrl+Alt+Haut
+Ctrl+Alt+Down	Ctrl+Alt+Bas
+Left or Q	Gauche ou Q
+Right or W	Droite ou W
+Shift+[ or Shift+Num 1	Maj+[ ou Maj+Num 1
+Shift+] or Shift+Num 2	Maj+] ou Maj+Num 2
+Ctrl+Tab or Alt+Tab	Ctrl+Tab ou Alt+Tab
+Ctrl+Shift+Tab or Alt+Shift+Tab	Ctrl+Maj+Tab ou Alt+Maj+Tab
+Ctrl+Alt+Shift+'	Ctrl+Alt+Maj+'
+Ctrl+Alt+Shift+;	Ctrl+Alt+Maj+;
+, or Num -	, ou Num -
+. or Num +	. ou Num +
+Ctrl+Del	Ctrl+Suppr
+Ctrl+Shift+X	Ctrl+Maj+X
+Alt+Shift+3 or Alt+Shift+Num 3	Alt+Maj+3 ou Alt+Maj+Num 3
+Ctrl+Alt+Shift+3 or Ctrl+Alt+Shift+Num 3	Ctrl+Alt+Maj+3 ou Ctrl+Alt+Maj+Num 3
+Ctrl+Shift+R	Ctrl+Maj+R
+Ctrl+F or F	Ctrl+F ou F
+Shift+\ or Alt+Shift+/	Maj+\ ou Alt+Maj+/
+Shift+= or Shift+Num +	Maj+= ou Maj+Num +
+Shift+- or Shift+Num -	Maj+- ou Maj+Num -
+Ctrl+Alt+= or Ctrl+Alt+Num +	Ctrl+Alt+= ou Ctrl+Alt+Num +
+Ctrl+Alt+- or Ctrl+Alt+Num -	Ctrl+Alt+- ou Ctrl+Alt+Num -
+Shift+,	Maj+,
+Shift+.	Maj+.
+Ctrl+Alt+Shift+G	Ctrl+Alt+Maj+G
+Alt+Shift+B	Alt+Maj+B
+Ctrl+Left	Ctrl+Gauche
+Ctrl+Right	Ctrl+Droite
+1 or Num 1	1 ou Num 1
+2 or Num 2	2 ou Num 2
+3 or Num 3	3 ou Num 3
+4 or Num 4	4 ou Num 4
+5 or Num 5	5 ou Num 5
+Del or Ctrl+Del	Suppr ou Ctrl+Suppr

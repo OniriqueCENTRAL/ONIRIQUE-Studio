@@ -556,7 +556,7 @@ pub fn label_of(menu: usize, item: &Item) -> std::borrow::Cow<'static, str> {
 /// The key shown beside `item`: the browser's and the pickers' follow General ▸ Input ▸ Manage shortcuts
 /// (`crate::shortcuts::menu_key`).
 pub fn shortcut_now(s: &State, item: &Item) -> &'static str {
-    if s.lune.on { crate::lune_keys::of(item.label) } else { crate::shortcuts::menu_key(item.label, item.shortcut) }
+    if s.lune.on { crate::lune_keys::beside_studio(item.label) } else { crate::shortcuts::menu_key(item.label, item.shortcut) }
 }
 
 /// `label_of` for the project as it is now: EDIT's entries name the step they act on, "Undo step seq edit" (spec:
@@ -903,7 +903,7 @@ pub fn paint_dropdown(ui: &mut Ui, s: &State, menu: usize, k: f32) {
     let (ax, ay) = match (menu == PATTERNS, s.pat_ui.menu_at) {
         (true, Some(at)) => at,
         _ if s.lune.on => {
-            let (at, b) = (super::lune::menu_at(ui.c, menu), super::band_k(s));
+            let (at, b) = (super::lune::menu_at(), super::band_k(s));
             (at.0 * b, at.1 * b)
         }
         _ => {

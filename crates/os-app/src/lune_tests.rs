@@ -6,7 +6,7 @@
 //! the project, and that a partial repaint draws what a whole one does.
 
 use crate::app::{Action, App, Win, THEME_DIR};
-use crate::lune::{Flow, LHit, Modifier, Row, LUNE, STUDIO, TOOLS};
+use crate::lune::{Flow, LHit, Modifier, Row, Side, LUNE, STUDIO, TOOLS};
 use crate::mixer::{self as mx, MHit};
 use crate::views::settings::{SAct, THEME};
 use os_ui::{Canvas, Rect};
@@ -150,7 +150,7 @@ fn each_interface_keeps_its_own_settings() {
 fn lunes_browser_answers() {
     let (mut a, mut c, dir) = app("browser", 1600, 900);
     click(&mut a, &mut c, &Action::ToggleWin(Win::Browser));
-    for tab in [0, 1, 2, 3] {
+    for (_, tab, _) in crate::views::browser::LUNE_TABS {
         click(&mut a, &mut c, &Action::BrowserTab(tab));
         let whole = c.pixmap.clone();
         a.paint(&mut c, Some(Rect::new(40.0, 200.0, 90.0, 300.0)));
@@ -315,14 +315,17 @@ fn the_console_acts_on_the_strip_clicked() {
     }
 
     // The song in little: a press in its middle puts the position in the song's middle.
+    a.lune_act(LHit::Flow(Flow::Mix), false);
+    a.state.lune.closed = false;
+    still(&mut a, &mut c);
     let r = at(&a, &Action::Lune(LHit::Song));
     let range = crate::song_pos_ui::range(&a.state).expect("a song");
     click(&mut a, &mut c, &Action::Lune(LHit::Song));
     let off = a.state.session.song_pos as f32 - range as f32 / 2.0;
     assert!(off.abs() <= 1.5 * range as f32 / r.w, "{off} of {range}");
 
-    a.lune_act(LHit::Row(Row::Eq), false);
-    assert!(!a.state.lune.rows[Row::Eq as usize]);
+    a.lune_act(LHit::Row(Row::Console), false);
+    assert!(!a.state.lune.rows[Row::Console as usize]);
     end(&dir);
 }
 
@@ -479,7 +482,7 @@ fn each_interface_has_its_own_keys() {
     crate::lune_keys::show(&mut a);
     still(&mut a, &mut c);
     let popup = a.state.playlist.popup.clone().unwrap();
-    assert!(popup.items.iter().any(|i| i.label == "Heal" && i.key == "Ctrl+H"));
+    assert!(popup.items.iter().any(|i| i.label == "Heal Separation" && i.key == "Ctrl+H"));
     a.state.playlist.popup = None;
     // Studio keeps FL's, with its typing keyboard and its tool.
     a.set_interface(STUDIO);
@@ -490,5 +493,190 @@ fn each_interface_has_its_own_keys() {
     press(&mut a, "Ctrl+m");
     a.set_interface(LUNE);
     assert!(!typing(&a));
+    end(&dir);
+}
+
+/// Lune's solos join each other (LATCH) or put the others out (X-OR), and Alt or CLEAR ends them all.
+#[test]
+fn solos_join_or_replace_each_other() {
+    let (mut a, mut c, dir) = app("solos", 1600, 900);
+    let rows = |a: &App| (0..2).map(|t| crate::playlist::track_on(&a.state.session, t)).collect::<Vec<_>>();
+    let strips = |a: &App| [1, 2, 3].map(|n| mx::track(&a.state.session, n).unwrap().enabled);
+    let (was_rows, was) = (rows(&a), strips(&a));
+    a.lune_act(LHit::RowSolo(0), false);
+    assert_eq!(rows(&a), [true, false]);
+    a.lune_act(LHit::RowSolo(1), false);
+    assert_eq!((rows(&a), &a.state.lune.solos.1[..]), (vec![true, true], &[0, 1][..]));
+    a.lune_act(LHit::RowSolo(0), false);
+    assert_eq!(rows(&a), [false, true]);
+    a.lune_act(LHit::Solo(1), false);
+    a.lune_act(LHit::Solo(2), false);
+    assert_eq!(strips(&a), [true, true, false]);
+    a.lune_act(LHit::Xor(true), false);
+    a.lune_act(LHit::Solo(3), false);
+    assert_eq!((strips(&a), a.state.lune.solos.0.len()), ([false, false, true], 1));
+    a.lune_act(LHit::AllSolo, false);
+    assert_eq!((rows(&a), strips(&a)), (was_rows, was));
+    assert!(a.state.mixer.solo.is_none() && a.state.playlist.solo.is_none());
+    // The other way: Alt on a lit one.
+    a.lune_act(LHit::Solo(1), false);
+    a.alt = true;
+    assert!(a.lune_press(&Action::Lune(LHit::Solo(2))));
+    a.alt = false;
+    assert_eq!(strips(&a), was);
+    still(&mut a, &mut c);
+    end(&dir);
+}
+
+/// The TRACKS tab: its lamp takes a track out of the timeline, a click goes to one; the views put the strips away.
+#[test]
+fn tracks_and_views_hide_and_come_back() {
+    use crate::views::browser::{self as view, Item};
+    let (mut a, mut c, dir) = app("hide", 1600, 900);
+    click(&mut a, &mut c, &Action::ToggleWin(Win::Browser));
+    assert_eq!(a.state.browser_tab, view::TRACK_TAB);
+    let list = view::rows(&a.state);
+    assert!(list.iter().any(|r| r.item == Item::Track(0)) && list.iter().any(|r| r.item == Item::Track(1)));
+    let y = |a: &App, t: u16| spot(a, 0, t, 0.0).1;
+    let (y0, y1) = (y(&a, 0), y(&a, 1));
+    click(&mut a, &mut c, &Action::Lune(LHit::Show(0)));
+    assert!(y(&a, 1) == y0 && !a.hits.iter().any(|h| h.action == Action::PlHeader(0)));
+    click(&mut a, &mut c, &Action::Lune(LHit::Show(0)));
+    assert_eq!(y(&a, 1), y1);
+    let i = list.iter().position(|r| r.item == Item::Track(1)).unwrap();
+    click(&mut a, &mut c, &Action::BrowserRow(i));
+    assert_eq!((a.state.playlist.track, a.state.lune.tracks), (1, (1, 1)));
+
+    let grid = a.pl_grid().unwrap();
+    for (side, k) in [(Side::Monitor, 0), (Side::Info, 1), (Side::Focus, 2)] {
+        a.lune_act(LHit::Side(side), false);
+        still(&mut a, &mut c);
+        let m = crate::views::lune::margins(&a.state);
+        assert_eq!([m.1, m.2, m.0][k], 0.0, "{side:?}");
+    }
+    let wide = a.pl_grid().unwrap();
+    assert!(wide.w > grid.w + 150.0 && wide.h > grid.h + 20.0, "{grid:?} {wide:?}");
+    // The bar away gives its height, and a workflow's sign brings it back.
+    click(&mut a, &mut c, &Action::Lune(LHit::CloseBar));
+    assert!(a.pl_grid().unwrap().y < wide.y);
+    click(&mut a, &mut c, &Action::Lune(LHit::Flow(Flow::Mix)));
+    assert!(a.pl_grid().unwrap().y == wide.y && a.state.lune.flow == Flow::Mix);
+    // Kept for the next start.
+    let l = crate::lune::Lune::load();
+    assert!(l.away == [true; 3] && !l.closed && l.flow == Flow::Mix);
+    end(&dir);
+}
+
+/// The rows a version before 0.5.0 kept: SUMMING or EQ shown is CONSOLE shown.
+#[test]
+fn the_consoles_old_rows_are_read() {
+    let (_a, _c, dir) = app("rows", 1200, 800);
+    let read = |view: &str| {
+        crate::settings_file::write("lune_view", view);
+        crate::lune::Lune::load().rows.map(u8::from)
+    };
+    assert_eq!(read("3 0100000 0 0 0"), [0, 1, 1, 0, 0, 0, 1, 0, 0]);
+    assert_eq!(read("3 101000011 0 1 2 0 1"), [1, 0, 0, 1, 0, 0, 1, 1, 1]);
+    assert_eq!(read("3 101000011 0 1 2 0 1 0 0 000 0"), [1, 0, 1, 0, 0, 0, 0, 1, 1]);
+    end(&dir);
+}
+
+/// The program opened in Lune is as when one comes to it: on the song, with its pointers.
+#[test]
+fn lune_opens_on_the_song() {
+    let (_a, _c, dir) = app("opens", 1200, 800);
+    let mut a = App::new(None);
+    let s = &a.state;
+    assert!(s.lune.on && s.song_mode() && s.piano.tool == crate::piano::Tool::Select && !a.unsaved());
+    a.state.set_song_mode(false);
+    a.empty_project();
+    assert!(a.state.song_mode() && !a.unsaved());
+    end(&dir);
+}
+
+/// COPY: a click takes an effect, the next ones put it where they are, in one undo step each.
+#[test]
+fn copy_puts_an_effect_elsewhere() {
+    let (mut a, _c, dir) = app("copy", 1600, 900);
+    a.state.session.plugins.effects = crate::plugins::builtin_effects();
+    let name = a.state.session.plugins.effects[0].desc.name.clone();
+    let (n, k) = (1, 0);
+    let made = os_model::SlotPlugin { id: os_model::Id::NONE, name: name.clone(), state: vec![1, 2, 3] };
+    a.state.session.project.get_mut().mixer.iter_mut().find(|m| m.index == n).unwrap().slots[0] = Some(made);
+    a.lune_act(LHit::Modify(Modifier::Copy), false);
+    a.lune_act(LHit::On(n, MHit::SlotName(k)), false);
+    assert_eq!(a.state.lune.took, Some((n, k)));
+    for to in [n + 1, n + 2] {
+        a.lune_act(LHit::On(to, MHit::SlotName(4)), false);
+        assert_eq!(mx::slot_name(&a.state.session, to, 4).as_deref(), Some(name.as_str()), "{:?}", a.state.message);
+    }
+    a.lune_act(LHit::Modify(Modifier::Copy), false);
+    assert_eq!((a.state.lune.modifier, a.state.lune.took), (None, None));
+    end(&dir);
+}
+
+/// LUNA's typing keyboard: A is a C, Z and X turn the octave, C and V the velocity.
+#[test]
+fn the_typing_keyboard_is_lunas() {
+    use crate::keys::KeyCode;
+    let (mut a, _c, dir) = app("typing", 1600, 900);
+    a.toggle_typing();
+    assert!(a.typing_on());
+    let mut key = |a: &mut App, code: KeyCode| {
+        a.typing_key(code, true, false, false);
+        let k = a.state.piano.typed.last().map(|k| k.1);
+        a.typing_key(code, false, false, false);
+        k
+    };
+    let c5 = key(&mut a, KeyCode::KeyA).expect("a note");
+    assert_eq!((c5, key(&mut a, KeyCode::KeyW), key(&mut a, KeyCode::KeyK)), (60, Some(61), Some(72)));
+    key(&mut a, KeyCode::KeyX);
+    assert_eq!((a.state.lune.octave, key(&mut a, KeyCode::KeyA)), (1, Some(72)));
+    key(&mut a, KeyCode::KeyC);
+    key(&mut a, KeyCode::KeyC);
+    key(&mut a, KeyCode::KeyV);
+    assert_eq!(a.state.lune.velocity, 70);
+    end(&dir);
+}
+
+/// The menus of the caption row open under their titles, and the mouse goes from one to the next.
+#[test]
+fn the_menus_glide() {
+    let (mut a, mut c, dir) = app("glide", 1600, 900);
+    let title = |i: usize| Action::Lune(LHit::Menu(i));
+    click(&mut a, &mut c, &title(1));
+    let first = a.state.playlist.popup.as_ref().expect("a menu").items[0].label.to_string();
+    let r = at(&a, &title(3));
+    a.mouse_move(r.cx(), r.cy());
+    let p = a.state.playlist.popup.as_ref().expect("the next one");
+    assert!(p.x == r.x && p.items[0].label != first);
+    still(&mut a, &mut c);
+    a.mouse_down();
+    a.mouse_up();
+    assert!(a.state.playlist.popup.is_none(), "a click on its title closes it");
+    end(&dir);
+}
+
+/// Consolidate, delete tracks, folders and the per-track heights, each one undo step.
+#[test]
+fn tracks_are_joined_deleted_and_foldered() {
+    let (mut a, mut c, dir) = app("tracks", 1600, 900);
+    let start = layout(&a);
+    let (h, y) = (a.state.playlist.row_h, spot(&a, 0, 1, 0.0).1);
+    // The foot of the first header: that track alone.
+    let r = at(&a, &Action::Lune(LHit::Foot(0)));
+    drag(&mut a, &mut c, (r.cx(), r.cy()), (r.cx(), r.cy() + 40.0));
+    assert_eq!((a.state.playlist.row_h, spot(&a, 0, 1, 0.0).1), (h, y + 40.0));
+    crate::lune_edit::go_to_track(&mut a, 0);
+    crate::lune_tracks::run(&mut a, crate::lune_tracks::TCmd::Folder);
+    assert_eq!(layout(&a), [(0, 1536, 1), (1536, 1536, 2)], "{:?}", a.state.message);
+    assert_eq!(spot(&a, 0, 2, 0.0).1, y + 40.0 + h, "the height goes with its track");
+    press(&mut a, "Ctrl+z");
+    assert_eq!(layout(&a), start);
+    crate::lune_edit::go_to_track(&mut a, 0);
+    press(&mut a, "Ctrl+Shift+Del");
+    assert_eq!(layout(&a), [(1536, 1536, 0)], "{:?}", a.state.message);
+    press(&mut a, "Ctrl+z");
+    assert_eq!(layout(&a), start);
     end(&dir);
 }

@@ -52,6 +52,13 @@ impl Biquad {
         Biquad::new([(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0], [1.0 + k, -2.0 * c, 1.0 - k])
     }
 
+    /// Its gain at `w` radians per sample, dB.
+    pub(crate) fn db(&self, w: f64) -> f64 {
+        let [b0, b1, b2, a1, a2] = self.c;
+        let size = |k0: f64, k1: f64, k2: f64| (k0 + k1 * w.cos() + k2 * (2.0 * w).cos()).hypot(k1 * w.sin() + k2 * (2.0 * w).sin());
+        20.0 * (size(b0, b1, b2) / size(1.0, a1, a2)).max(1e-9).log10()
+    }
+
     #[inline]
     pub(crate) fn run(&mut self, side: usize, x: f64) -> f64 {
         let ([b0, b1, b2, a1, a2], z) = (self.c, &mut self.z[side]);

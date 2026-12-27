@@ -174,7 +174,7 @@ pub fn click(s: &mut State, rows: &[Row], i: usize, ctrl: bool, shift: bool) -> 
 
 /// A row that can be dragged out of the browser.
 pub fn draggable(item: &Item) -> bool {
-    !matches!(item, Item::None | Item::File(_) | Item::History(_))
+    !matches!(item, Item::None | Item::File(_) | Item::History(_) | Item::Track(_) | Item::Bus(_) | Item::Saved(_))
 }
 
 /// The release of a browser press: after a `Click::Keep` that was not dragged, the row is selected alone.

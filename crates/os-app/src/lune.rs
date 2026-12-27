@@ -12,6 +12,7 @@ use crate::playlist::{self as pl, Cmd, Mark, PItem, Popup};
 use crate::meters;
 use crate::settings_file as settings;
 use os_model::{ChannelKind, ClipSource};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The Theme page's three interfaces, in the buttons' order.
@@ -23,7 +24,7 @@ const KEY: &str = "interface";
 const VIEW: &str = "lune_view";
 const BROWSER: &str = "lune_browser";
 /// The loudspeakers' correction: its file, and whether it is heard.
-const CORRECTION: &str = "lune_correction";
+const CORRECTION: [&str; 2] = ["lune_correction", "lune_correction_phones"];
 const CORRECTION_ON: &str = "lune_correction_on";
 
 /// The track height each interface opens with.
@@ -57,11 +58,11 @@ impl Flow {
 pub enum Row {
     Inputs,
     Utility,
-    Sum,
     Tape,
-    Eq,
+    Console,
     Inserts,
     Sends,
+    Cues,
     Output,
     Fader,
 }
@@ -71,13 +72,43 @@ pub enum Row {
 pub enum Modifier {
     Power,
     Remove,
+    /// A click copies the effect, the next ones paste it.
+    Copy,
+}
+
+/// The lists the bars' and the headers' keys open (`crate::lune_menus::list_items`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Nudge,
+    /// What a track shows.
+    Lane(u16),
+    Heights,
+    Roll,
+    Cues,
+    Room,
+    Console,
+}
+
+/// The parts around the workspace that VIEWS shows or hides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Focus,
+    Info,
+    Monitor,
+}
+
+/// What the loudspeakers' correction is for: each its own file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ears {
+    Main,
+    Phones,
 }
 
 impl Row {
-    pub const ALL: [Row; 9] = [Row::Inputs, Row::Utility, Row::Sum, Row::Tape, Row::Eq, Row::Inserts, Row::Sends, Row::Output, Row::Fader];
+    pub const ALL: [Row; 9] = [Row::Inputs, Row::Utility, Row::Tape, Row::Console, Row::Inserts, Row::Sends, Row::Cues, Row::Output, Row::Fader];
 
     pub fn name(self) -> &'static str {
-        ["INPUTS", "UTILITY", "SUMMING", "TAPE", "EQ", "INSERTS", "SENDS", "OUTPUT", "FADER"][self as usize]
+        ["INPUTS", "UTILITY", "TAPE", "CONSOLE", "INSERTS", "SENDS", "CUES", "OUTPUT", "FADER"][self as usize]
     }
 }
 
@@ -100,8 +131,20 @@ pub struct Lune {
     pub dim: bool,
     pub mute: bool,
     /// The loudspeakers' correction, heard or not, and its file's name.
-    pub correction: Option<(os_dsp::correction::Curve, String)>,
-    pub correct: bool,
+    pub correction: [Option<(os_dsp::correction::Curve, String)>; 2],
+    pub correct: Option<Ears>,
+    /// The parts of the window put away (`Side`).
+    pub away: [bool; 3],
+    /// A solo puts the others out (X-OR), instead of joining them (LATCH); what it keeps: mixer tracks by id, rows.
+    pub xor: bool,
+    pub solos: (Vec<u32>, Vec<u16>),
+    /// The effect `Modifier::Copy` took: its track and slot.
+    pub took: Option<(u16, u8)>,
+    /// The next press in the timeline frames what to zoom on.
+    pub zooming: bool,
+    /// The computer's keyboard as notes: its octave and its velocity.
+    pub octave: i32,
+    pub velocity: u8,
     /// The bars played before and after what is recorded (0: neither), as `os_session::record::Rec::roll`.
     pub roll: u8,
     /// What the song is heard without, to compare (`os_engine::engine::BYPASS_TAPE`...). Not kept either.
@@ -117,13 +160,32 @@ pub struct Lune {
     /// The last press on the timeline, to tell a double click.
     pub pressed: Option<(std::time::Instant, f32, f32)>,
     /// Alt+drag of a clip's name moves a copy: Alt does not take it off the grid too.
-    pub copying: bool,
+    /// Where the tracks whose header is dragged would go: before this one (`crate::lune_mouse`).
+    pub drop: Option<u16>,
+    /// The tracks put out of sight in the browser's list of them.
+    pub hidden: std::collections::BTreeSet<u16>,
     /// The view before the zoom on the selection: bar width, scroll.
     pub zoomed: Option<(f32, f32, f32)>,
     /// The nudge's step, a place in `lune_edit::NUDGES`.
     pub nudge: usize,
     /// How much taller than they are the waveforms are drawn.
     pub waves: f32,
+    /// The workflow bar is away.
+    pub closed: bool,
+    /// A stop leaves the song where it is; without it, it goes back to where it started.
+    pub stop_here: bool,
+    /// A dragged clip keeps its distance to the grid; without it, it lands on the grid.
+    pub relative: bool,
+    /// What a bounce does with the tracks it is made of; those still to do, and their stretch (none: all of it).
+    pub source: Source,
+    pub bounces: (Vec<u16>, Option<(u32, u32)>),
+    /// The menu of the caption row opened last.
+    pub menu: Option<usize>,
+    /// The plugin windows put away together, to come back together.
+    pub floating: Vec<Win>,
+    /// The tracks with a height of their own, and those that show another view than their clips.
+    pub heights: BTreeMap<u16, f32>,
+    pub lanes: BTreeMap<u16, Lane>,
     /// What the playlist tracks in view play through, worked out by each paint of the arranger.
     pub heard: std::cell::RefCell<Vec<(u16, Heard)>>,
 }
@@ -142,8 +204,15 @@ impl Default for Lune {
             mono: false,
             dim: false,
             mute: false,
-            correction: None,
-            correct: true,
+            correction: [None, None],
+            correct: None,
+            away: [false; 3],
+            xor: false,
+            solos: Default::default(),
+            took: None,
+            zooming: false,
+            octave: 0,
+            velocity: 80,
             roll: 0,
             bypass: 0,
             last_loop: None,
@@ -151,11 +220,68 @@ impl Default for Lune {
             tracks: (0, 0),
             copied: None,
             pressed: None,
-            copying: false,
+            drop: None,
+            hidden: Default::default(),
             zoomed: None,
             nudge: 2,
             waves: 1.0,
+            closed: false,
+            stop_here: false,
+            relative: false,
+            source: Source::Archive,
+            bounces: Default::default(),
+            menu: None,
+            floating: Vec::new(),
+            heights: BTreeMap::new(),
+            lanes: BTreeMap::new(),
             heard: Default::default(),
+        }
+    }
+}
+
+/// What a bounce does with the tracks it is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// They stay, muted.
+    Archive,
+    Delete,
+    Keep,
+}
+
+impl Source {
+    pub const ALL: [Source; 3] = [Source::Archive, Source::Delete, Source::Keep];
+
+    pub fn name(self) -> &'static str {
+        ["Archive", "Delete", "Keep"][self as usize]
+    }
+}
+
+/// What a track of the timeline shows (VIEW in its header): its clips, or the automation of one of its mixer track's
+/// controls over them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lane {
+    #[default]
+    Clips,
+    Volume,
+    Pan,
+    Width,
+}
+
+impl Lane {
+    pub const ALL: [Lane; 4] = [Lane::Clips, Lane::Volume, Lane::Pan, Lane::Width];
+
+    pub fn name(self) -> &'static str {
+        ["CLIPS", "VOLUME", "PAN", "WIDTH"][self as usize]
+    }
+
+    /// The control of mixer track `n` it is the automation of.
+    pub fn control(self, n: u16) -> Option<Action> {
+        use crate::knobs::KnobId;
+        match self {
+            Lane::Clips => None,
+            Lane::Volume => Some(Action::Fader(n)),
+            Lane::Pan => Some(Action::Knob(KnobId::MixPan(n))),
+            Lane::Width => Some(Action::Knob(KnobId::MixSep(n))),
         }
     }
 }
@@ -235,6 +361,7 @@ pub struct Place {
     row_h: f32,
     /// The arranger's tool, and whether the computer's keyboard plays notes: Lune's letters are commands.
     tool: pl::PlTool,
+    piano: crate::piano::Tool,
     typing: bool,
     browser: bool,
     browser_w: f32,
@@ -250,6 +377,7 @@ impl Place {
             z: s.z.iter().copied().filter(|w| PLACED.contains(w)).collect(),
             row_h: s.playlist.row_h,
             tool: s.playlist.tool,
+            piano: s.piano.tool,
             typing: s.toggles.contains(&"typing"),
             browser: s.show_browser,
             browser_w: s.browser_w,
@@ -267,10 +395,11 @@ impl Place {
             z: first_windows(on),
             row_h: if row_h == from { to } else { row_h },
             tool: first_tool(on),
+            piano: first_piano(on),
             typing: !on,
             browser: !on || browser_kept(),
             browser_w: crate::browser::load_width(on),
-            browser_tab: 0,
+            browser_tab: first_tab(on),
             browser_scroll: 0.0,
             browser_search: String::new(),
         }
@@ -285,6 +414,7 @@ impl Place {
         (s.z, s.no_focus) = (z, false);
         s.playlist.row_h = self.row_h;
         s.playlist.tool = self.tool;
+        s.piano.tool = self.piano;
         s.toggles.retain(|t| *t != "typing");
         if self.typing {
             s.toggles.push("typing");
@@ -305,20 +435,34 @@ pub fn first_tool(on: bool) -> pl::PlTool {
     if on { pl::PlTool::Select } else { pl::PlTool::default() }
 }
 
+/// The piano roll's: the pointer, with Ctrl or a double click to add notes.
+pub fn first_piano(on: bool) -> crate::piano::Tool {
+    if on { crate::piano::Tool::Select } else { crate::piano::Tool::default() }
+}
+
+/// The browser's tab an interface opens with.
+pub fn first_tab(on: bool) -> usize {
+    if on { crate::views::browser::TRACK_TAB } else { 0 }
+}
+
 impl Lune {
     /// As the last session left it.
     pub fn load() -> Lune {
         let mut l = Lune { on: kept(), ..Lune::default() };
-        // "flow rows small clips", e.g. "3 111111011 0 1".
+        // "flow rows small clips roll closed stop relative source away xor", e.g. "3 111111011 0 1 2 0 1 0 0 000 0".
         let kept = settings::get(VIEW).unwrap_or_default();
+        let old = kept.split(' ').count() < 9;
         let mut parts = kept.split(' ');
         if let Some(f) = parts.next().and_then(|p| p.parse::<usize>().ok()).and_then(|i| Flow::ALL.get(i)) {
             l.flow = *f;
         }
         let mut rows = parts.next().unwrap_or_default().to_string();
-        // Version 0.2.1 had no summing and no tape row.
-        if rows.len() == Row::ALL.len() - 2 {
-            rows.insert_str(Row::Sum as usize, "11");
+        // Before 0.5.0 the rows were INPUTS UTILITY (SUMMING TAPE) EQ INSERTS SENDS OUTPUT FADER.
+        let at = |i: usize| rows.as_bytes().get(i).map_or('1', |&b| b as char);
+        if old && rows.len() == 7 {
+            rows = [at(0), at(1), '1', at(2), at(3), at(4), '1', at(5), at(6)].iter().collect();
+        } else if old && rows.len() == 9 {
+            rows = [at(0), at(1), at(3), if at(2) == '1' { '1' } else { at(4) }, at(5), at(6), '1', at(7), at(8)].iter().collect();
         }
         for (r, c) in l.rows.iter_mut().zip(rows.chars()) {
             *r = c == '1';
@@ -326,14 +470,64 @@ impl Lune {
         l.small = parts.next() == Some("1");
         l.clips = parts.next() == Some("1");
         l.roll = parts.next().and_then(|r| r.parse().ok()).filter(|r| ROLLS.contains(r)).unwrap_or(0);
-        l.correction = settings::get(CORRECTION).filter(|f| !f.is_empty()).and_then(|f| curve(std::path::Path::new(&f)).ok());
-        l.correct = settings::get(CORRECTION_ON).as_deref() != Some("0");
+        l.closed = parts.next() == Some("1");
+        l.stop_here = parts.next() == Some("1");
+        l.relative = parts.next() == Some("1");
+        l.source = parts.next().and_then(|p| p.parse::<usize>().ok()).and_then(|i| Source::ALL.get(i)).copied().unwrap_or(Source::Archive);
+        for (a, c) in l.away.iter_mut().zip(parts.next().unwrap_or_default().chars()) {
+            *a = c == '1';
+        }
+        l.xor = parts.next() == Some("1");
+        l.correction = CORRECTION.map(|k| settings::get(k).filter(|f| !f.is_empty()).and_then(|f| curve(std::path::Path::new(&f)).ok()));
+        l.correct = match settings::get(CORRECTION_ON).as_deref() {
+            Some("0") => None,
+            Some("2") => Some(Ears::Phones),
+            _ => l.correction[0].as_ref().map(|_| Ears::Main),
+        };
         l
     }
 
     pub fn keep(&self) {
         let rows: String = self.rows.iter().map(|&r| if r { '1' } else { '0' }).collect();
-        settings::write(VIEW, &format!("{} {rows} {} {} {}", self.flow as usize, u8::from(self.small), u8::from(self.clips), self.roll));
+        let on = [self.closed, self.stop_here, self.relative].map(u8::from);
+        let away: String = self.away.iter().map(|&a| if a { '1' } else { '0' }).collect();
+        settings::write(
+            VIEW,
+            &format!("{} {rows} {} {} {} {} {} {} {} {away} {}", self.flow as usize, u8::from(self.small), u8::from(self.clips), self.roll, on[0], on[1], on[2], self.source as usize, u8::from(self.xor)),
+        );
+    }
+
+    /// What track `t` shows.
+    pub fn lane(&self, t: u16) -> Lane {
+        self.lanes.get(&t).copied().unwrap_or_default()
+    }
+
+    pub fn set_lane(&mut self, t: u16, l: Lane) {
+        if l == Lane::Clips { self.lanes.remove(&t) } else { self.lanes.insert(t, l) };
+    }
+
+    /// The view `by` places on from the first of `rows`' one.
+    pub fn next_lane(&self, rows: &[u16], by: i32) -> Lane {
+        let now = rows.first().map_or(Lane::Clips, |&t| self.lane(t)) as i32;
+        Lane::ALL[(now + by).rem_euclid(Lane::ALL.len() as i32) as usize]
+    }
+
+    /// The volume of `rows`, or their clips again.
+    pub fn other_lane(&self, rows: &[u16]) -> Lane {
+        if rows.iter().any(|&t| self.lane(t) != Lane::Clips) { Lane::Clips } else { Lane::Volume }
+    }
+
+    /// `n` tracks came in at `at` (-1: that one went): the heights and views of those below stay theirs.
+    pub fn rows_moved(&mut self, at: u16, n: i32) {
+        self.remap(|t| if t < at { Some(t) } else if n < 0 && t == at { None } else { u16::try_from(i32::from(t) + n).ok() });
+    }
+
+    /// Track `t` is now `to(t)`: what is kept by track goes along.
+    pub fn remap(&mut self, to: impl Fn(u16) -> Option<u16>) {
+        self.hidden = std::mem::take(&mut self.hidden).into_iter().filter_map(&to).collect();
+        self.heights = std::mem::take(&mut self.heights).into_iter().filter_map(|(t, h)| Some((to(t)?, h))).collect();
+        self.lanes = std::mem::take(&mut self.lanes).into_iter().filter_map(|(t, l)| Some((to(t)?, l))).collect();
+        self.bounces.0 = std::mem::take(&mut self.bounces.0).into_iter().filter_map(&to).collect();
     }
 
     /// The gain the loudspeakers get.
@@ -344,7 +538,7 @@ impl Lune {
     /// Each tick: the output pair the monitor's controls act on is the master's, and the correction is heard.
     pub fn follow(&self, p: &os_model::Project) {
         os_session::device::set_listen_pair(p.mixer.first().and_then(|m| usize::try_from(m.audio_out).ok()).unwrap_or(0));
-        os_session::device::set_correction(self.correction.as_ref().filter(|_| self.on && self.correct).map(|c| c.0));
+        os_session::device::set_correction(self.correct.filter(|_| self.on).and_then(|e| self.correction[e as usize].as_ref()).map(|c| c.0));
     }
 
     fn listen(&self) {
@@ -355,6 +549,14 @@ impl Lune {
 
 /// The choices of `Lune::roll`.
 pub const ROLLS: [u8; 4] = [0, 1, 2, 4];
+
+/// What is in solo once `these` were pressed, `now` being: they join it, or leave it when all were in it; with `xor`
+/// they alone.
+fn latched<T: Copy + PartialEq>(now: &[T], these: &[T], xor: bool) -> Vec<T> {
+    let off = these.iter().all(|t| now.contains(t));
+    let others = now.iter().copied().filter(|t| !these.contains(t) && !xor);
+    others.chain(these.iter().copied().filter(|_| !off)).collect()
+}
 
 /// The correction in `file`, and its name.
 fn curve(file: &std::path::Path) -> Result<(os_dsp::correction::Curve, String), String> {
@@ -434,17 +636,42 @@ pub enum LHit {
     Dim,
     Mute,
     /// How far the nudge keys go: the next step.
-    Nudge,
+    /// The snap; right-click: relative or to the grid.
+    Snap,
+    /// X-OR (true) or LATCH.
+    Xor(bool),
+    /// VIEWS, and one of its parts shown or put away.
+    Views,
+    Side(Side),
+    /// A key that opens a list.
+    Opens(List),
+    /// A track of the arranger out of the timeline, or back.
+    Show(u16),
+    /// The next press in the timeline zooms on what it frames.
+    ZoomBox,
+    /// The computer's keyboard as notes.
+    Octave(i32),
+    Velocity(i32),
     /// Track `.0`'s console (`.1`) or tape machine: its menu.
     Analog(u16, bool),
     /// A part of every track (`os_engine::engine::BYPASS_TAPE`...) out of what is heard, or back.
     Bypass(u8),
     /// The loudspeakers' correction: on or off (right-click: its file).
-    Correct,
+    Correct(Ears),
     /// The versions of a playlist track, and its freeze: their menu.
     Version(u16),
     /// A playlist track frozen, or live again (right-click: how far).
     Freeze(u16),
+    /// A menu of the caption row (`crate::lune_menus::TITLES`).
+    Menu(usize),
+    /// A track's colour, at the left of its header.
+    Tint(u16),
+    /// The foot of a track's header: its height.
+    Foot(u16),
+    /// What the key at this place of the table does (`crate::lune_keys`).
+    Key(usize),
+    /// The workflow bar away (its ×), or back.
+    CloseBar,
 }
 
 /// Where a playlist track's clips are heard.
@@ -539,6 +766,9 @@ impl App {
             crate::app::lift_windows(s, dy);
         }
         next.apply(s);
+        if on && !s.session.transport.playing() {
+            s.set_song_mode(true);
+        }
         self.theme_of_interface();
         self.invalidate();
         format!("Interface: {name}")
@@ -558,9 +788,36 @@ impl App {
         let at = self.mouse;
         let said = match h {
             LHit::Flow(f) => {
-                self.state.lune.flow = f;
+                let l = &mut self.state.lune;
+                // The lit one's sign, again: its bar goes away.
+                l.closed = l.flow == f && !l.closed;
+                l.flow = f;
+                l.keep();
+                None
+            }
+            LHit::CloseBar => {
+                self.state.lune.closed = !self.state.lune.closed;
                 self.state.lune.keep();
                 None
+            }
+            LHit::Tint(t) => {
+                self.lune_tint(t);
+                None
+            }
+            LHit::Foot(t) => {
+                if let Some(g) = self.pl_grid() {
+                    let h0 = pl::PGeom::new(&self.state, g).rows.height(t);
+                    self.drag = Some(Drag::LuneHeight { t, y0: at.1, h0 });
+                }
+                None
+            }
+            LHit::Menu(i) => {
+                self.lune_menu(i);
+                None
+            }
+            LHit::Key(i) => {
+                crate::lune_keys::run(self, i);
+                return;
             }
             LHit::View(w) => {
                 if w == Win::PianoRoll || !self.state.in_front(w) {
@@ -601,9 +858,8 @@ impl App {
             LHit::AllSolo => {
                 let s = &mut self.state;
                 mx::unsolo(s);
-                if let Some((row, _)) = s.playlist.solo {
-                    pl::toggle_solo(s, row);
-                }
+                pl::solo_rows(s, &[]);
+                s.lune.solos = Default::default();
                 Some("Solos off".into())
             }
             LHit::AllMute => {
@@ -626,15 +882,10 @@ impl App {
             }
             LHit::Click => {
                 self.metronome_menu(at.0, at.1 + 10.0);
-                let now = self.state.lune.roll;
+                let rolls = crate::lune_menus::roll_items(&self.state);
                 if let Some(p) = &mut self.state.playlist.popup {
                     p.items.push(PItem::head("Pre-roll and post-roll of a recording"));
-                    let name = |n: u8| match n {
-                        0 => "Off".to_string(),
-                        1 => "1 bar".into(),
-                        n => format!("{n} bars"),
-                    };
-                    p.items.extend(ROLLS.map(|n| PItem::new(name(n), Cmd::Lune(TCmd::Roll(n))).mark(Mark::Radio(n == now))));
+                    p.items.extend(rolls);
                 }
                 None
             }
@@ -662,6 +913,10 @@ impl App {
             }
             LHit::Row(r) => {
                 let l = &mut self.state.lune;
+                if self.ctrl && r != Row::Fader {
+                    // Only that one over the fader.
+                    l.rows[..Row::Fader as usize].fill(false);
+                }
                 l.rows[r as usize] = !l.rows[r as usize];
                 l.keep();
                 None
@@ -675,6 +930,7 @@ impl App {
             LHit::Modify(m) => {
                 let l = &mut self.state.lune;
                 l.modifier = (l.modifier != Some(m)).then_some(m);
+                l.took = None;
                 None
             }
             LHit::Small => {
@@ -690,21 +946,25 @@ impl App {
                     return self.invalidate();
                 }
                 match (m, self.state.lune.modifier) {
+                    (MHit::SlotName(k), Some(Modifier::Copy)) => match self.state.lune.took {
+                        Some(from) => mx::slot_drag::copy_slot(self, from, vec![(n, k)]),
+                        None if mx::slot_name(&self.state.session, n, k).is_some() => {
+                            self.state.lune.took = Some((n, k));
+                            Some("Copied: click the places it goes to".into())
+                        }
+                        None => None,
+                    },
                     (MHit::SlotName(k), Some(does)) if mx::slot_name(&self.state.session, n, k).is_some() => match does {
                         Modifier::Power => mx::hit(self, MHit::SlotLed(k)),
                         Modifier::Remove => mx::run(self, MCmd::SlotDelete(k)),
+                        Modifier::Copy => None,
                     },
                     _ => mx::hit(self, m),
                 }
             }
             LHit::Listen(n) => {
-                let now = mx::track(&self.state.session, n).map_or(os_model::MONITOR_OFF, |m| m.monitor);
-                let next = match now {
-                    os_model::MONITOR_OFF => os_model::MONITOR_ARMED,
-                    os_model::MONITOR_ARMED => os_model::MONITOR_ON,
-                    _ => os_model::MONITOR_OFF,
-                };
-                mx::run(self, MCmd::Monitor(n, next))
+                self.lune_listen(n, &[n]);
+                None
             }
             LHit::Freeze(t) => {
                 self.state.playlist.track = t;
@@ -722,14 +982,59 @@ impl App {
                 crate::lune_tracks::popup(self, items);
                 None
             }
-            LHit::Solo(n) if !crate::lune_tracks::mates(&self.state, n).is_empty() => {
-                let all = crate::lune_tracks::mates(&self.state, n);
-                mx::solo_set(&mut self.state, &all, right || self.alt, true);
+            LHit::Solo(n) => {
+                let mates = crate::lune_tracks::mates(&self.state, n);
+                self.lune_solo(&if mates.is_empty() { vec![n] } else { mates }, right);
                 None
             }
-            LHit::Solo(n) => mx::run(self, if right || self.alt { MCmd::AltSolo(n) } else { MCmd::Solo(n) }),
             LHit::RowSolo(row) => {
-                pl::toggle_solo(&mut self.state, row);
+                self.lune_solo_rows(&[row]);
+                None
+            }
+            LHit::Xor(on) => {
+                self.state.lune.xor = on;
+                self.state.lune.keep();
+                None
+            }
+            LHit::Views => {
+                let items = crate::lune_menus::view_items(&self.state);
+                self.state.playlist.popup = Some(Popup { x: at.0, y: at.1 + 10.0, items, sub: None, scroll: [0; 2] });
+                None
+            }
+            LHit::Side(p) => {
+                let l = &mut self.state.lune;
+                l.away[p as usize] = !l.away[p as usize];
+                l.keep();
+                None
+            }
+            LHit::Opens(list) => {
+                let items = crate::lune_menus::list_items(&self.state, list);
+                self.state.playlist.popup = Some(Popup { x: at.0, y: at.1 + 10.0, items, sub: None, scroll: [0; 2] });
+                None
+            }
+            LHit::Snap if right => {
+                self.state.lune.relative = !self.state.lune.relative;
+                self.state.lune.keep();
+                Some(if self.state.lune.relative { "Relative grid snap: a moved clip keeps its distance to the grid" } else { "Snap to grid: a moved clip lands on the grid" }.into())
+            }
+            LHit::Snap => Some(crate::snap::toggle(&mut self.state)),
+            LHit::Show(t) => {
+                let h = &mut self.state.lune.hidden;
+                if !h.remove(&t) {
+                    h.insert(t);
+                }
+                None
+            }
+            LHit::ZoomBox => {
+                self.state.lune.zooming = !self.state.lune.zooming;
+                None
+            }
+            LHit::Octave(by) => {
+                self.state.lune.octave = (self.state.lune.octave + by).clamp(-4, 5);
+                None
+            }
+            LHit::Velocity(by) => {
+                self.state.lune.velocity = (i32::from(self.state.lune.velocity) + by).clamp(10, 127) as u8;
                 None
             }
             LHit::Spill(n) => {
@@ -753,12 +1058,8 @@ impl App {
             }
             LHit::Bypass(part) => {
                 let l = &mut self.state.lune;
-                l.bypass ^= part;
+                l.bypass = if l.bypass & part == part { l.bypass & !part } else { l.bypass | part };
                 l.listen();
-                None
-            }
-            LHit::Nudge => {
-                self.state.lune.nudge = (self.state.lune.nudge + 1) % crate::lune_edit::NUDGES.len();
                 None
             }
             LHit::Level if right || self.alt => {
@@ -769,23 +1070,23 @@ impl App {
                 self.drag = Some(Drag::LuneLevel { y0: at.1, v0: self.state.lune.level });
                 None
             }
-            LHit::Correct if right || self.state.lune.correction.is_none() => {
+            LHit::Correct(e) if right || self.state.lune.correction[e as usize].is_none() => {
                 if !right {
-                    self.lune_correction_file();
+                    self.lune_correction_file(e);
                 } else {
                     let l = &self.state.lune;
                     let c = |t| Cmd::Lune(t);
-                    let mut items = vec![PItem::head("Correction of the loudspeakers")];
-                    if let Some((_, name)) = &l.correction {
-                        items.push(PItem::new(name.clone(), c(TCmd::Correct)).mark(Mark::Check(l.correct)));
-                        items.push(PItem::new("None", c(TCmd::NoCorrection)));
+                    let mut items = vec![PItem::head(if e == Ears::Main { "Correction of the loudspeakers" } else { "Correction of the headphones" })];
+                    if let Some((_, name)) = &l.correction[e as usize] {
+                        items.push(PItem::new(name.clone(), c(TCmd::Correct(e))).mark(Mark::Check(l.correct == Some(e))));
+                        items.push(PItem::new("None", c(TCmd::NoCorrection(e))));
                     }
-                    items.push(PItem::new("Choose a file...", c(TCmd::CorrectionFile)));
+                    items.push(PItem::new("Choose a file...", c(TCmd::CorrectionFile(e))));
                     crate::lune_tracks::popup(self, items);
                 }
                 None
             }
-            LHit::Correct => crate::lune_tracks::run(self, TCmd::Correct),
+            LHit::Correct(e) => crate::lune_tracks::run(self, TCmd::Correct(e)),
             LHit::Mono | LHit::Dim | LHit::Mute => {
                 let l = &mut self.state.lune;
                 let v = match h {
@@ -804,35 +1105,108 @@ impl App {
         self.invalidate();
     }
 
-    pub fn lune_correction_file(&mut self) {
-        let dlg = crate::filedlg::FileDlg::new(crate::filedlg::Mode::Open, "Correction of the loudspeakers", "correction", crate::dialog::Then::Correction).filter("Equalizer APO filters", &["txt"]);
+    /// The input monitoring of `all`, the step after track `n`'s: when armed, always, never.
+    pub fn lune_listen(&mut self, n: u16, all: &[u16]) {
+        let now = mx::track(&self.state.session, n).map_or(os_model::MONITOR_OFF, |m| m.monitor);
+        let next = match now {
+            os_model::MONITOR_OFF => os_model::MONITOR_ARMED,
+            os_model::MONITOR_ARMED => os_model::MONITOR_ON,
+            _ => os_model::MONITOR_OFF,
+        };
+        for &n in all {
+            self.state.message = mx::run(self, MCmd::Monitor(n, next));
+        }
+    }
+
+    /// The console `by` strips along.
+    pub fn lune_scroll(&mut self, by: f32) {
+        let w = crate::views::lune::strip_w(&self.state);
+        self.scroll_set(crate::app::Scroll::MixerX, self.state.mixer_scroll + by * w);
+    }
+
+    /// The browser's next tab (`by` 1) or the one before.
+    pub fn lune_tab(&mut self, by: i32) {
+        let n = crate::views::browser::LUNE_TABS.len() as i32;
+        let now = crate::views::browser::LUNE_TABS.iter().position(|t| t.1 == self.state.browser_tab).unwrap_or(0) as i32;
+        if !self.state.show_browser {
+            self.toggle_browser();
+        }
+        self.act(Action::BrowserTab(crate::views::browser::LUNE_TABS[(now + by).rem_euclid(n) as usize].1));
+    }
+
+    /// Every plugin window away, or back.
+    pub fn lune_floating(&mut self) {
+        let open: Vec<Win> = self.state.z.iter().copied().filter(|w| matches!(w, Win::Plugin | Win::Hosted(_))).chain(self.state.session.plugins.hosted.keys().copied().filter(|&k| self.state.editor_host.window_of(k).is_some()).map(Win::Hosted)).collect();
+        if open.is_empty() {
+            for w in std::mem::take(&mut self.state.lune.floating) {
+                if !matches!(w, Win::Hosted(k) if !self.state.session.plugins.hosted.contains_key(&k)) {
+                    self.state.raise(w);
+                }
+            }
+        } else {
+            self.state.lune.floating = open;
+            self.close_windows(crate::app::CloseAll::Plugins);
+        }
+    }
+
+    /// Solo in Lune: `strips` join the ones in solo, or leave them; with X-OR they alone. `alt`: with what feeds them.
+    pub fn lune_solo(&mut self, strips: &[u16], alt: bool) {
+        let s = &mut self.state;
+        mx::track_ids(s);
+        let ids: Vec<u32> = strips.iter().filter_map(|&n| mx::id_of(s, n)).collect();
+        let on = latched(if s.mixer.solo.is_some() { &s.lune.solos.0 } else { &[] }, &ids, s.lune.xor);
+        let now: Vec<u16> = s.session.project.mixer.iter().filter(|m| on.contains(&m.id.0)).map(|m| m.index).collect();
+        if now.is_empty() {
+            mx::unsolo(s);
+        } else {
+            mx::solo_set(s, &now, alt, false);
+        }
+        s.lune.solos.0 = on;
+        self.invalidate();
+    }
+
+    /// The same for the arranger's tracks.
+    pub fn lune_solo_rows(&mut self, rows: &[u16]) {
+        let s = &mut self.state;
+        let on = latched(if s.playlist.solo.is_some() { &s.lune.solos.1 } else { &[] }, rows, s.lune.xor);
+        pl::solo_rows(s, &on);
+        s.lune.solos.1 = on;
+        self.invalidate();
+    }
+
+    pub fn lune_correction_file(&mut self, e: Ears) {
+        let title = if e == Ears::Main { "Correction of the loudspeakers" } else { "Correction of the headphones" };
+        let dlg = crate::filedlg::FileDlg::new(crate::filedlg::Mode::Open, title, "correction", crate::dialog::Then::Correction(e)).filter("Equalizer APO filters", &["txt"]);
         self.file_dialog(dlg);
     }
 
     /// The file chosen for the loudspeakers' correction, heard at once.
-    pub fn lune_correction(&mut self, file: Option<std::path::PathBuf>) {
+    pub fn lune_correction(&mut self, e: Ears, file: Option<std::path::PathBuf>) {
         let Some(file) = file else { return };
         self.state.message = Some(match curve(&file) {
             Ok(c) => {
                 let said = format!("Correction: {}", c.1);
-                settings::write(CORRECTION, &file.to_string_lossy());
-                self.state.lune.correction = Some(c);
-                self.lune_correct(true);
+                settings::write(CORRECTION[e as usize], &file.to_string_lossy());
+                self.state.lune.correction[e as usize] = Some(c);
+                self.lune_correct(Some(e));
                 said
             }
             Err(e) => e,
         });
     }
 
-    pub fn lune_correct(&mut self, on: bool) {
+    pub fn lune_correct(&mut self, on: Option<Ears>) {
         self.state.lune.correct = on;
-        settings::write(CORRECTION_ON, if on { "1" } else { "0" });
+        settings::write(CORRECTION_ON, on.map_or("0", |e| if e == Ears::Main { "1" } else { "2" }));
         self.invalidate();
     }
 
-    pub fn lune_no_correction(&mut self) {
-        settings::write(CORRECTION, "");
-        self.state.lune.correction = None;
+    pub fn lune_no_correction(&mut self, e: Ears) {
+        settings::write(CORRECTION[e as usize], "");
+        self.state.lune.correction[e as usize] = None;
+        if self.state.lune.correct == Some(e) {
+            self.lune_correct(None);
+        }
         self.invalidate();
     }
 
@@ -895,7 +1269,7 @@ pub fn analog_names(sum: bool) -> &'static [&'static str] {
 }
 
 /// The menu of track `n`'s console or tape: each kind, for it or for all of them (a console: all that others go to).
-fn analog_items(s: &State, n: u16, sum: bool) -> Vec<PItem> {
+pub fn analog_items(s: &State, n: u16, sum: bool) -> Vec<PItem> {
     let now = mx::track(&s.session, n).map(|m| if sum { m.lune.sum } else { m.lune.tape });
     let kinds = |all: bool| -> Vec<PItem> {
         std::iter::once(&"Off")
@@ -947,18 +1321,6 @@ mod tests {
         let l = Lune { flow: Flow::Mix, rows: [true, false, true, true, true, true, false, true, false], clips: true, roll: 2, ..Lune::default() };
         l.keep();
         assert_eq!(Lune::load(), l);
-    }
-
-    /// The view as version 0.2.0 kept it, with no summing and no tape: the other rows stay as they were.
-    #[test]
-    fn an_older_view_gets_the_new_rows() {
-        Lune { rows: [true, false, true, true, true, true, false, true, false], ..Lune::default() }.keep();
-        let kept = settings::get(VIEW).unwrap();
-        let mut old: Vec<&str> = kept.split(' ').collect();
-        assert_eq!(old[1], "101111010");
-        old[1] = "1011010";
-        settings::write(VIEW, &old.join(" "));
-        assert_eq!(Lune::load().rows, [true, false, true, true, true, true, false, true, false]);
     }
 
     /// The tape's menu, for a track then for all of them; the console's for the buses only; one undo step each, and a

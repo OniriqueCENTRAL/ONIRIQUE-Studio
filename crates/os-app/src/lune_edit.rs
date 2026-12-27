@@ -8,10 +8,11 @@
 //! in `lune_keys`.
 
 use crate::app::{App, Cursor, Drag, State, Win};
+use crate::control::command::{ClipIn, Command};
 use crate::edit::playlist::{self as ed, arr_mut, ARRANGER_EDIT};
 use crate::lune::Heard;
 use crate::playlist::{self as pl, arr_edit, clips, PGeom, PlDrag, PlTool, PItem, Popup, TITLE_H, TRACKS};
-use os_model::Clip;
+use os_model::{Clip, ClipSource};
 use os_ui::Rect;
 
 /// A stretch of time (ticks) on tracks `top` to `bottom`.
@@ -172,10 +173,10 @@ pub fn cursor(app: &App) -> Option<Cursor> {
 /// clip there (it moves or trims it) or on the empty timeline (it places a clip); with `true` a copy moves.
 pub fn press(app: &mut App, g: &PGeom, hit: Option<usize>, right: bool) -> Option<bool> {
     let (x, y) = app.mouse;
-    let (shift, alt) = (app.shift, app.alt);
+    let (shift, alt, free) = (app.shift, app.alt, app.ctrl);
     let s = &mut app.state;
     let zone = zone(s, g, hit, x, y);
-    let (row, tick) = (g.track_at(y), pl::snap_down(s, g, g.tick_at(x).max(0.0), alt));
+    let (row, tick) = (g.track_at(y), pl::snap_down(s, g, g.tick_at(x).max(0.0), free));
     if right {
         let lit = selection(s).is_some_and(|r| (r.top..=r.bottom).contains(&row) && r.from <= tick && tick < r.to);
         match hit {
@@ -202,7 +203,7 @@ pub fn press(app: &mut App, g: &PGeom, hit: Option<usize>, right: bool) -> Optio
             }
             return Some(alt && zone == Zone::Title);
         }
-        _ if alt => app.drag = Some(Drag::Pl(PlDrag::ZoomBox { x0: x, y0: y })),
+        _ if alt || std::mem::take(&mut s.lune.zooming) => app.drag = Some(Drag::Pl(PlDrag::ZoomBox { x0: x, y0: y })),
         // Shift: the light reaches the mouse, from its far end.
         _ if shift => {
             let (a, b) = s.lune.range.unwrap_or((s.session.song_pos, s.session.song_pos));
@@ -433,6 +434,81 @@ pub fn split(app: &mut App) -> Option<String> {
     None
 }
 
+/// The selected audio clips become one new clip on each track, as they sound without the mixer, over all of the lit
+/// stretch; the pattern clips one pattern. With `signal`, each audio clip becomes one of its own.
+pub fn consolidate(app: &mut App, signal: bool) -> Option<String> {
+    let s = &mut app.state;
+    let Some(r) = selection(s) else { return Some(NOTHING.into()) };
+    pl::clip_ids(s);
+    let (before, dirty) = (clips(&s.session).to_vec(), s.session.dirty);
+    if before.is_empty() {
+        return Some(NOTHING.into());
+    }
+    let took = cut_out(s);
+    let after = clips(&s.session).to_vec();
+    arr_mut(&mut s.session).clips = before;
+    s.session.dirty = dirty;
+    let audio = |s: &State, c: &Clip| ed::source_kind(&s.session, c.source) == ed::PickKind::Audio;
+    if signal {
+        let mine: Vec<u32> = under(s, r).into_iter().map(|i| clips(&s.session)[i]).filter(|c| audio(s, c)).map(|c| c.id.0).collect();
+        let mut said = Some("Consolidate: no audio clip there".into());
+        for id in mine {
+            if let Some(i) = clips(&s.session).iter().position(|c| c.id.0 == id) {
+                said = Some(pl::make_unique_sample(s, i));
+            }
+        }
+        return said;
+    }
+    let (mut gone, mut adds, mut places) = (Vec::new(), Vec::new(), Vec::new());
+    for t in r.top..=r.bottom {
+        let mine: Vec<usize> = took.iter().copied().filter(|&i| after[i].track == t && !after[i].muted && audio(s, &after[i])).collect();
+        let Some(ClipSource::Channel(ch)) = mine.first().map(|&i| after[i].source) else { continue };
+        let Some(row) = s.session.project.channels.iter().position(|c| c.index == ch) else { continue };
+        let (from, to) = match s.lune.range {
+            Some(r) => r,
+            None => (mine.iter().map(|&i| after[i].position).min()?, mine.iter().map(|&i| after[i].end()).max()?),
+        };
+        let parts = mine.iter().map(|&i| Clip { position: after[i].position - from, ..after[i] }).collect();
+        match pl::alone_as_sample(s, parts, to - from, row, "consolidated") {
+            Ok((_, add)) => adds.push(add),
+            Err(e) => return Some(format!("Consolidate: {e}")),
+        }
+        places.push((t, from, to));
+        gone.extend(mine);
+    }
+    let n = places.len();
+    if n > 0 {
+        let then = move |s: &State, r: &[serde_json::Value]| {
+            let p = &s.session.project;
+            let mut list: Vec<ClipIn> = after.iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, c)| ClipIn::of(c, p)).collect();
+            list.extend(places.iter().zip(r).map(|(&(t, from, to), made)| {
+                let new = Clip::new(from, to - from, t, ClipSource::Pattern(1));
+                ClipIn { id: None, pattern: None, channel: made["channel"].as_u64().map(|id| id as u32), ..ClipIn::of(&new, p) }
+            }));
+            vec![Command::SetClips { clips: list }]
+        };
+        if let Err(e) = crate::control_ui::command_then(s, "Consolidate", adds, then) {
+            return Some(format!("Consolidate: {e}"));
+        }
+    }
+    // The notes: a new pattern on each track that has two clips of them or more.
+    let mut merged = 0;
+    let notes = |s: &State, t: u16| -> Vec<usize> {
+        let all = clips(&s.session);
+        under(s, r).into_iter().filter(|&i| all[i].track == t && !all[i].muted && matches!(all[i].source, ClipSource::Pattern(_))).collect()
+    };
+    for t in r.top..=r.bottom {
+        if notes(s, t).len() > 1 {
+            arr_edit(s, ARRANGER_EDIT, |s| cut_out(s));
+            s.playlist.sel = notes(s, t).into_iter().filter(|&i| r.holds(&clips(&s.session)[i])).collect();
+            merged += usize::from(s.playlist.sel.len() > 1);
+            crate::playlist_merge::merge_selected(s, false);
+        }
+    }
+    s.playlist.sel.clear();
+    if n + merged == 0 { Some("Consolidate: nothing to join there".into()) } else { None }
+}
+
 /// The pieces of one clip that touch each other become one again.
 pub fn heal(app: &mut App) -> Option<String> {
     let s = &mut app.state;
@@ -591,6 +667,78 @@ pub fn nudge(app: &mut App, d: i64) -> Option<String> {
         set_pos(s, moved(r.from));
     }
     None
+}
+
+/// The selection moves by `d` ticks, and with it all that follows on its tracks.
+pub fn shift_nudge(app: &mut App, d: i64) -> Option<String> {
+    let s = &mut app.state;
+    let Some(r) = selection(s) else { return Some(NOTHING.into()) };
+    let d = d.max(-i64::from(r.from));
+    arr_edit(s, ARRANGER_EDIT, |s| {
+        ed::slice(&mut s.session, r.from, r.top, r.bottom);
+        ripple(s, r, r.from, d);
+    });
+    if s.lune.range.is_some() {
+        let moved = |t: u32| (i64::from(t) + d) as u32;
+        s.lune.range = Some((moved(r.from), moved(r.to)));
+        set_pos(s, moved(r.from));
+    }
+    None
+}
+
+/// The selection goes against the next clip on its tracks (`on`), or the previous one.
+pub fn nudge_to_clip(app: &mut App, on: bool) -> Option<String> {
+    let s = &app.state;
+    let Some(r) = selection(s) else { return Some(NOTHING.into()) };
+    let others = clips(&s.session).iter().filter(|c| r.on(c));
+    let d = if on { others.map(|c| c.position).filter(|&t| t >= r.to).min().map(|t| i64::from(t) - i64::from(r.to)) } else { others.map(Clip::end).filter(|&t| t <= r.from).max().map(|t| i64::from(t) - i64::from(r.from)) };
+    match d {
+        Some(d) => nudge(app, d),
+        None => Some("No other clip on that side".into()),
+    }
+}
+
+/// The tempo becomes the one that puts the nearest line of the grid (or bar) under the playhead: the project follows a
+/// recording made without a click. The notes keep their place in the bar, what is recorded its place in time.
+pub fn align(app: &mut App, bar: bool) -> Option<String> {
+    let unit = app.pl_grid().map_or(1, |g| pl::snap_unit(&app.state, PGeom::new(&app.state, g).bar_w));
+    let s = &mut app.state;
+    let p = &s.session.project;
+    let auto = |c: &Clip| matches!(c.source, ClipSource::Channel(n) if p.automation(n).is_some_and(|a| a.targets.contains(&os_model::target::TEMPO)));
+    if clips(&s.session).iter().any(auto) {
+        return Some("Align: the tempo is automated".into());
+    }
+    let at = head(s);
+    let unit = match unit {
+        _ if bar => p.bar_ticks().max(1),
+        0 | 1 => u32::from(p.ppq.max(1)),
+        u => u,
+    };
+    let start = pl::Bars::new(&s.session).floor(at);
+    let line = start + (at - start + unit / 2) / unit * unit;
+    let bpm = s.tempo() * f64::from(line) / f64::from(at.max(1));
+    if line == 0 || !(10.0..=522.0).contains(&bpm) {
+        return Some("Align: put the playhead on the beat that should be on the grid".into());
+    }
+    if line == at {
+        return Some("Align: the grid is already there".into());
+    }
+    pl::clip_ids(s);
+    let rate = |s: &State, c: &Clip| if ed::source_kind(&s.session, c.source) == ed::PickKind::Audio { ed::clip_rate(&s.session, c).0 } else { 1.0 };
+    let was: Vec<f64> = clips(&s.session).iter().map(|c| rate(s, c)).collect();
+    let then = move |s: &State, _: &[serde_json::Value]| {
+        let list = clips(&s.session).iter().zip(&was).map(|(c, was)| {
+            let k = was / rate(s, c).max(1e-9);
+            let to = |t: u32| (f64::from(t) * k).round() as u32;
+            ClipIn::of(&Clip { position: to(c.position), length: (to(c.end()) - to(c.position)).max(1), ..*c }, &s.session.project)
+        });
+        vec![Command::SetClips { clips: list.collect() }]
+    };
+    if let Err(e) = crate::control_ui::command_then(s, "Align grid", vec![Command::SetTempo { bpm }], then) {
+        return Some(format!("Align: {e}"));
+    }
+    set_place(s, line);
+    Some(format!("Tempo: {bpm:.3}"))
 }
 
 /// What plays in the selected clips moves by `d` ticks; the clips stay.
@@ -773,6 +921,19 @@ pub fn scroll_edge(app: &mut App, end: bool) {
     let t = selection(s).map_or(s.session.song_pos, |r| if end { r.to } else { r.from });
     let x = t as f32 / bar_ticks(s) * s.playlist_bar_w;
     s.playlist_scroll.0 = (x - w * if end { 0.9 } else { 0.1 }).max(0.0);
+}
+
+/// The view grows until it has the selection's start (or its end) too.
+pub fn scroll_reach(app: &mut App, end: bool) {
+    let Some(w) = app.pl_grid().map(|g| g.w) else { return };
+    let s = &app.state;
+    let Some(r) = selection(s) else { return };
+    let k = bar_ticks(s) / s.playlist_bar_w;
+    let (a, b) = ((s.playlist_scroll.0 * k) as u32, ((s.playlist_scroll.0 + w) * k) as u32);
+    let (a2, b2) = if end { (a, b.max(r.to)) } else { (a.min(r.from), b) };
+    if (a2, b2) != (a, b) {
+        fit(app, a2, b2);
+    }
 }
 
 /// Track `t` comes in view.

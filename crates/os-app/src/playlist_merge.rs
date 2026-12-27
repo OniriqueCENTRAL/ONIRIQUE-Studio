@@ -10,7 +10,7 @@
 use os_model::{AutoMode, AutoPoint, ChannelKind, Clip, ClipSource};
 
 use crate::app::State;
-use crate::control::command::{ClipIn, Command, ControlIn, LockIn, NoteIn};
+use crate::control::command::{ClipIn, Command, ControlIn, NoteIn};
 use crate::playlist::{clips, track_info, ARRANGER_EDIT};
 
 /// What a merge works out before it applies: the clips it replaces, each group's start, end and track.
@@ -435,23 +435,21 @@ pub fn clone_tracks(s: &mut State, tracks: &[u16], content: bool) -> Option<Stri
         first.push(Command::InsertPlaylistTrack { at: at + 1 });
         let mut set = crate::playlist::track_cmd(at);
         if let (
-            Command::SetPlaylistTrack { name, color, enabled, grouped, motion, press, trigger_sync, position_sync, queue, tolerant, clip_lock, .. },
+            Command::SetPlaylistTrack { name, color, enabled, grouped, motion, press, trigger_sync, position_sync, queue, tolerant, clip_lock, size, size_lock, .. },
             Some(info),
         ) = (&mut set, track_info(&s.session, t))
         {
             *name = info.name.clone();
             *color = info.color.and_then(|c| crate::control::command::color_text(Some(c)));
             *enabled = Some(info.enabled);
+            (*size, *size_lock) = (Some(info.size), info.size_lock);
             // The clone sits right below: in the original's group when the original is a member of one or leads one
             // (an ungrouped track there would take the leader's members over).
             *grouped = Some(info.grouped || track_info(&s.session, t + 1).is_some_and(|n| n.grouped));
             let p = info.perf;
             (*motion, *press, *trigger_sync, *position_sync) = (Some(p.motion), Some(p.press), Some(p.trigger_sync), Some(p.position_sync));
             (*queue, *tolerant) = (Some(p.queue), Some(p.tolerant));
-            *clip_lock = info.clip_lock.and_then(|src| match src {
-                ClipSource::Pattern(n) => Some(LockIn { pattern: Some(n), channel: None }),
-                ClipSource::Channel(i) => s.session.project.channels.iter().find(|c| c.index == i).map(|c| LockIn { pattern: None, channel: Some(c.id.0) }),
-            });
+            *clip_lock = info.clip_lock.map(|src| crate::playlist_tracks::lock_in(&s.session.project, Some(src)));
         }
         first.push(set);
         moved.push((t + k as u16, at));

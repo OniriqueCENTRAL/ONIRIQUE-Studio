@@ -967,6 +967,12 @@ pub fn load(file: &FlpFile) -> Result<Project, ProjectError> {
             }
             if let Some(loc) = l.arrangements.get(a_index) {
                 arr.tracks = loc.tracks.iter().map(|t| load_pl_track(events, t, enc)).collect();
+                // Lock to content: a flag, its source being the track's most common clip.
+                for (t, tl) in loc.tracks.iter().enumerate() {
+                    if events[tl.record].data().and_then(|r| r.get(21)).is_some_and(|&b| b != 0) {
+                        arr.tracks[t].clip_lock = arr.content(t as u16);
+                    }
+                }
                 arr.markers = decode_markers(events, &loc.markers, enc);
             }
             a_index += 1;
@@ -1907,6 +1913,8 @@ fn load_pl_track(events: &[Event], t: &PlTrackLoc, enc: TextEnc) -> PlaylistTrac
         locked: r.get(47).is_some_and(|&b| b != 0),
         clip_lock: None,
         perf: perf_settings(r),
+        size: r.get(13..17).map(|b| f32::from_le_bytes(b.try_into().unwrap())).filter(|v| (0.0..=PlaylistTrack::SIZE_MAX).contains(v)).unwrap_or(1.0),
+        size_lock: r.get(17..21).map(|b| i32::from_le_bytes(b.try_into().unwrap())).filter(|v| (1..=4096).contains(v)).map(|v| v as u16),
         link: track_link(r),
         versions: Default::default(),
     }
@@ -3422,6 +3430,15 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
             if t.grouped != old.grouped {
                 patch_bytes(&mut events[tl.record], 46, &[u8::from(t.grouped)]);
             }
+            if t.size != old.size {
+                patch_bytes(&mut events[tl.record], 13, &t.size.to_le_bytes());
+            }
+            if t.size_lock != old.size_lock {
+                patch_bytes(&mut events[tl.record], 17, &size_lock_bytes(t));
+            }
+            if t.clip_lock.is_some() != old.clip_lock.is_some() {
+                patch_bytes(&mut events[tl.record], 21, &[u8::from(t.clip_lock.is_some())]);
+            }
             if t.locked != old.locked {
                 patch_bytes(&mut events[tl.record], 47, &[u8::from(t.locked)]);
             }
@@ -4272,15 +4289,20 @@ pub fn create(project: &Project) -> Result<FlpFile, ProjectError> {
 /// Number of playlist tracks an arrangement stores (spec: flp/events/playlist.md).
 pub const PLAYLIST_TRACKS: u32 = 500;
 
+/// A track's locked height: its pixels, or what the template has on a free track.
+fn size_lock_bytes(t: &PlaylistTrack) -> [u8; 4] {
+    t.size_lock.map_or(if t.number <= 33 { -16 } else { -1 }, i32::from).to_le_bytes()
+}
+
 /// A track record (event 238) with the template's defaults (spec: flp/events/playlist.md "Event 238 layout").
 fn track_record(t: &PlaylistTrack) -> Vec<u8> {
     let mut r = vec![0u8; 70];
     r[0..4].copy_from_slice(&t.number.to_le_bytes());
     r[4..8].copy_from_slice(&t.color.map_or(0x002D_2C29, |c| bgr_from_rgb(c, 0)).to_le_bytes());
     r[12] = u8::from(t.enabled);
-    r[13..17].copy_from_slice(&1.0f32.to_le_bytes());
-    r[17] = if t.number <= 33 { 0xf0 } else { 0xff };
-    r[18..21].fill(0xff);
+    r[13..17].copy_from_slice(&t.size.to_le_bytes());
+    r[17..21].copy_from_slice(&size_lock_bytes(t));
+    r[21] = u8::from(t.clip_lock.is_some());
     r[22..46].copy_from_slice(&perf_bytes(&t.perf));
     r[46] = u8::from(t.grouped);
     r[47] = u8::from(t.locked);
@@ -5370,6 +5392,30 @@ mod tests {
         assert_eq!(links, [TrackLink::audio(3), TrackLink::instrument(1), TrackLink { kind: 3, mixer: Some(24), channel: Some(198) }, TrackLink::NONE]);
         let made = reparse(&create(&back).unwrap());
         assert_eq!(load(&made).unwrap().arrangements[0].tracks[0].link, TrackLink::audio(3), "a new file writes them too");
+    }
+
+    /// A track's height (f32 at 13, as measured on projects of FL's: 0.688 to 1.025), the pixels it is locked to (i32 at
+    /// 17: Lock to this size wrote 48 over -16) and Lock to content (byte 21, the most common clip's source).
+    #[test]
+    fn track_sizes_and_locks_round_trip() {
+        let reparse = |f: &FlpFile| FlpFile::parse(&f.to_bytes().unwrap()).unwrap();
+        let record = |f: &FlpFile, t: usize| events_of(f).unwrap().iter().filter(|e| e.id == id::PL_TRACK).nth(t).and_then(|e| e.data()).unwrap().to_vec();
+        let mut p = new_project();
+        p.arrangements.push(default_arrangement());
+        let mut file = reparse(&create(&p).unwrap());
+        assert_eq!(record(&file, 0)[13..22], [0, 0, 0x80, 0x3f, 0xf0, 0xff, 0xff, 0xff, 0]);
+        let mut q = load(&file).unwrap();
+        let (one, two) = (ClipSource::Pattern(1), ClipSource::Pattern(2));
+        q.arrangements[0].clips = vec![Clip::new(0, 96, 2, one), Clip::new(96, 96, 2, two), Clip::new(192, 96, 2, two)];
+        (q.arrangements[0].tracks[0].size, q.arrangements[0].tracks[1].size_lock, q.arrangements[0].tracks[2].clip_lock) = (0.6875, Some(48), Some(two));
+        apply(&q, &mut file).unwrap();
+        for file in [reparse(&file), reparse(&create(&q).unwrap())] {
+            assert_eq!((&record(&file, 0)[13..17], &record(&file, 1)[17..21], record(&file, 2)[21]), (&0.6875f32.to_le_bytes()[..], &[48, 0, 0, 0][..], 1));
+            let back = load(&file).unwrap();
+            let t = &back.arrangements[0].tracks;
+            assert_eq!((t[0].size, t[1].size, t[1].size_lock, t[0].size_lock), (0.6875, 1.0, Some(48), None));
+            assert_eq!((t[2].clip_lock, t[1].clip_lock), (Some(two), None));
+        }
     }
 
     /// Performance mode (event 31, after 100 and 40) and each track's Performance settings (track record u32s at 22..46;

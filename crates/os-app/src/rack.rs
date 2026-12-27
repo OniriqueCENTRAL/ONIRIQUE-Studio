@@ -368,6 +368,8 @@ pub enum SortBy {
 pub enum RBox {
     /// Rename (and colour) a channel (§13).
     Channel(usize),
+    /// Rename (and colour) a playlist track.
+    PlTrack(u16),
     /// Group selected: name of the new filter group (§21).
     GroupSel,
     /// Filter menu "Add filter group".
@@ -1267,6 +1269,7 @@ pub fn sort(app: &mut App, by: SortBy) -> Option<String> {
 pub fn box_text(s: &State, b: RBox) -> String {
     match b {
         RBox::Channel(r) => channel_name(&s.session, r),
+        RBox::PlTrack(t) => crate::edit::playlist::track_name(&s.session, t),
         RBox::GroupSel | RBox::NewGroup => format!("Group {}", groups(&s.session.project).len() + 1),
         RBox::RenameGroup(g) => groups(&s.session.project).get(g).map(|g| g.name.clone()).unwrap_or_default(),
         RBox::Transpose | RBox::ColorSel => String::new(),
@@ -1281,6 +1284,7 @@ pub fn box_text(s: &State, b: RBox) -> String {
 pub fn box_caption(s: &State, b: RBox) -> String {
     match b {
         RBox::Channel(r) => format!("Channel #{} name", s.session.project.channels.get(r).map_or(r + 1, |c| usize::from(c.index) + 1)),
+        RBox::PlTrack(t) => format!("Track {} name", t + 1),
         RBox::GroupSel | RBox::NewGroup | RBox::RenameGroup(_) => "Filter group name".into(),
         RBox::Transpose => "Semitones".into(),
         RBox::SwingMix => "Swing mix (%)".into(),
@@ -1295,6 +1299,11 @@ pub fn box_accept(s: &mut State, b: RBox, text: &str) {
         RBox::Channel(r) => {
             let name = text.to_string();
             if let Some(e) = set_rows(s, "Channel name", &[r], |s, r| set_channel!(s, r, name: name.clone())) {
+                s.message = Some(e);
+            }
+        }
+        RBox::PlTrack(t) => {
+            if let Some(e) = crate::playlist_tracks::rename(s, t, text) {
                 s.message = Some(e);
             }
         }
@@ -1333,6 +1342,7 @@ pub fn box_accept(s: &mut State, b: RBox, text: &str) {
 /// (and that box closes). One step.
 pub fn box_color(s: &mut State, b: RBox, col: Rgb) -> Option<String> {
     let rows: Vec<usize> = match b {
+        RBox::PlTrack(t) => return crate::playlist_tracks::recolor(s, t, Some(col)),
         RBox::Channel(r) => vec![r],
         RBox::ColorSel => {
             s.pat_ui.name_box = None;

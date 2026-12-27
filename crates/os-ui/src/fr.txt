@@ -3898,3 +3898,36 @@ Ctrl+Right	Ctrl+Droite
 4 or Num 4	4 ou Num 4
 5 or Num 5	5 ou Num 5
 Del or Ctrl+Del	Suppr ou Ctrl+Suppr
+Auto name	Nom automatique
+Auto name clips	Nommer les clips comme la piste
+Lock to this size	Verrouiller à cette taille
+Collapse grouped tracks	Replier les pistes groupées
+Current clip source	Source de clip en cours
+Lock to content	Verrouiller sur son contenu
+Consolidate track	Consolider la piste
+Track height	Hauteur de la piste
+Track colour	Couleur de la piste
+Track {} name	Nom de la piste {}
+Select the track	Sélectionner la piste
+Drag: this track's height, up past its top to group it with the one above (Alt+click: the usual height)	Glisser : hauteur de cette piste, vers le haut au-delà de son bord pour la grouper avec celle du dessus (Alt+clic : hauteur normale)
+Mute track (right-click / Ctrl+click: solo; with Alt: the whole group; Shift: lock it as it is)	Muter la piste (clic droit / Ctrl+clic : solo ; avec Alt : tout le groupe ; Maj : la verrouiller telle quelle)
+Gain, pitch and reverse	Volume, hauteur et lecture inversée
+Region	Région
+Sample	Sample
+Automation	Automation
+Fades	Fondus
+Reset fades	Retirer les fondus
+Fade in	Fondu d'entrée
+Fade out	Fondu de sortie
+Playback	Lecture
+Time stretching	Étirement
+Use loop points	Points de boucle
+Ping pong loop	Aller-retour
+Keep on disk	Garder sur disque
+Load regions	Lire les régions
+Load slice markers	Lire les tranches
+Precomputed effects	Effets précalculés
+Remove DC offset	Retirer le décalage
+Normalize	Normaliser
+Fade stereo	Fondu stéréo
+Swap stereo	Échanger G et D

@@ -528,6 +528,14 @@ pub enum Command {
         /// An audio track on a mixer track or an instrument track of a channel, by id; `{}` neither.
         #[serde(default)]
         link: Option<LinkIn>,
+        /// Its height beside the other tracks' (1 = theirs, 0 = the smallest), and the pixels it is locked to (0: free).
+        #[serde(default)]
+        size: Option<f32>,
+        #[serde(default)]
+        size_lock: Option<u16>,
+        /// On or off for good: its light and the other tracks' solo leave it as it is.
+        #[serde(default)]
+        locked: Option<bool>,
     },
     /// The points of the automation clip on channel `channel` (an id) become `points`, in beat order; a point named by
     /// its id keeps its values for what is not given. A clip keeps two points at least.
@@ -1606,6 +1614,9 @@ impl Command {
             tolerant: None,
             clip_lock: None,
             link: None,
+            size: None,
+            size_lock: None,
+            locked: None,
         }
     }
 
@@ -3001,7 +3012,7 @@ impl Command {
                 s.touched.clips = true;
                 none
             }
-            Command::SetPlaylistTrack { track, name, color, enabled, grouped, motion, press, trigger_sync, position_sync, queue, tolerant, clip_lock, link } => {
+            Command::SetPlaylistTrack { track, name, color, enabled, grouped, motion, press, trigger_sync, position_sync, queue, tolerant, clip_lock, link, size, size_lock, locked } => {
                 let color = color.map(|c| parse_color(&c)).transpose()?;
                 let link = match link {
                     Some(LinkIn { mixer: Some(m), channel: None }) => match track_number(&s.project, m)? {
@@ -3028,6 +3039,9 @@ impl Command {
                 };
                 if track == 0 || track > crate::edit::playlist::TRACKS {
                     return Err(format!("playlist tracks are 1..={}", crate::edit::playlist::TRACKS));
+                }
+                if size.is_some_and(|v| !(0.0..=os_model::PlaylistTrack::SIZE_MAX).contains(&v)) {
+                    return Err(format!("size must be 0..={}", os_model::PlaylistTrack::SIZE_MAX));
                 }
                 let t = &mut crate::edit::playlist::arr_mut(s).tracks[usize::from(track - 1)];
                 if let Some(n) = name {
@@ -3060,6 +3074,9 @@ impl Command {
                 if let Some(l) = link {
                     t.link = l;
                 }
+                t.size = size.unwrap_or(t.size);
+                t.size_lock = size_lock.map_or(t.size_lock, |v| Some(v).filter(|&v| v > 0));
+                t.locked = locked.unwrap_or(t.locked);
                 none
             }
             Command::SetPoints { channel, points } => {

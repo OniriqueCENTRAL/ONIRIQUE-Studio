@@ -343,6 +343,8 @@ pub enum Action {
     PlLed(u16),
     /// A group track's collapse arrow (spec: ui/playlist.md §6a).
     PlGroupArrow(u16),
+    /// The divider under a track's header (`crate::playlist_tracks`).
+    PlFoot(u16),
     /// The arrangement name in the playlist title: the arrangement menu (spec: ui/playlist.md §12).
     PlArrangement,
     /// Stretch mode switch in the playlist title (Shift+M, spec: ui/playlist.md §9b).
@@ -1014,6 +1016,8 @@ pub enum Drag {
     LuneRows { t: u16, y0: f32, copy: bool },
     /// Lune: the foot of track `t`'s header, `h0` px tall when the drag started.
     LuneHeight { t: u16, y0: f32, h0: f32 },
+    /// The divider under playlist track `t`'s header, and the track as it was.
+    TrackFoot { t: u16, y0: f32, was: Box<os_model::PlaylistTrack> },
     /// The mixer slot menu's "Save preset as..." dragged out of the menu: a copy of slot `slot` of track `track` goes
     /// where it is released (spec: ui/mixer-selection.md §2, `crate::mixer::slot_drag`).
     SlotCopy { track: u16, slot: u8 },
@@ -6412,6 +6416,7 @@ impl App {
                 Drag::LuneSong => self.lune_song(),
                 Drag::LuneRows { y0, .. } => self.lune_rows_drag(y0),
                 Drag::LuneHeight { t, y0, h0 } => self.lune_height(t, y0, h0),
+                Drag::TrackFoot { t, y0, was } => self.track_foot_drag(t, y0, &was),
                 Drag::LuneLevel { y0, v0 } => self.lune_level(v0 - (y - y0) * 0.3),
                 Drag::LimitKeys => {
                     let k = views::piano_dlg::kb_key(&self.state, x, y, false);
@@ -6879,7 +6884,7 @@ impl App {
                 _ => Cursor::NeswResize,
             };
         }
-        if matches!((&self.drag, &self.hover), (Some(Drag::PianoSplit { .. } | Drag::LuneHeight { .. }), _) | (None, Some(Action::PianoSplitter | Action::Lune(crate::lune::LHit::Foot(_))))) {
+        if matches!((&self.drag, &self.hover), (Some(Drag::PianoSplit { .. } | Drag::LuneHeight { .. } | Drag::TrackFoot { .. }), _) | (None, Some(Action::PianoSplitter | Action::PlFoot(_) | Action::Lune(crate::lune::LHit::Foot(_))))) {
             return Cursor::NsResize;
         }
         if matches!((&self.drag, &self.hover), (Some(Drag::BrowserSplit { .. }), _) | (None, Some(Action::BrowserSplitter))) {
@@ -7429,6 +7434,7 @@ impl App {
             Some(Drag::SongPos { .. } | Drag::LuneSong) => self.song_pos_release(),
             Some(Drag::Bar(d)) => self.bar_drop(d),
             Some(Drag::LuneRows { t, copy, .. }) => self.lune_rows_drop(t, copy),
+            Some(Drag::TrackFoot { t, was, .. }) => self.track_foot_drop(t, *was),
             Some(Drag::PianoSplit { .. }) => crate::piano_split::save(self.state.piano.split),
             Some(Drag::BrowserSplit { .. }) => crate::browser::save_width(&self.state),
             Some(Drag::Marker) if self.state.session.transport.playing() && !self.state.session.transport.song() => {
@@ -8291,7 +8297,7 @@ impl App {
         let zoom_from = self.zoom_from(crate::smooth::TimeZoom::Playlist);
         let pl_area = matches!(
             area,
-            Some(Action::PlaylistArea | Action::PlRuler | Action::PlMarkers | Action::PlHeader(_) | Action::PlLed(_) | Action::PlGroupArrow(_))
+            Some(Action::PlaylistArea | Action::PlRuler | Action::PlMarkers | Action::PlHeader(_) | Action::PlFoot(_) | Action::PlLed(_) | Action::PlGroupArrow(_))
         );
         let s = &mut self.state;
         let (dx, dy) = if shift { (dy, dx) } else { (dx, dy) };
@@ -8329,13 +8335,13 @@ impl App {
                 Some(Win::Playlist)
             }
             // Shift+wheel over the track headers moves the selected track (spec: ui/playlist.md §6).
-            Some(Action::PlHeader(_) | Action::PlLed(_) | Action::PlGroupArrow(_)) if shift => {
+            Some(Action::PlHeader(_) | Action::PlFoot(_) | Action::PlLed(_) | Action::PlGroupArrow(_)) if shift => {
                 let d = if dx + dy > 0.0 { -1 } else { 1 };
                 crate::edit::playlist::snapshot(&mut s.session);
                 crate::playlist::shift_tracks(s, d);
                 None
             }
-            Some(Action::PlHeader(_) | Action::PlLed(_) | Action::PlGroupArrow(_)) => {
+            Some(Action::PlHeader(_) | Action::PlFoot(_) | Action::PlLed(_) | Action::PlGroupArrow(_)) => {
                 s.playlist_scroll.1 = (s.playlist_scroll.1 - sy * row_h).max(0.0);
                 Some(Win::Playlist)
             }
@@ -9191,6 +9197,8 @@ impl App {
                 }
             }
             Action::PlLed(t) => pl::press_led(self, t, right),
+            Action::PlFoot(t) if right => pl::press_header(self, t, true, self.mouse),
+            Action::PlFoot(t) => self.track_foot(t),
             Action::PlGroupArrow(t) => {
                 pl::toggle_collapse(&mut self.state.session, t);
                 self.invalidate();
@@ -9814,6 +9822,7 @@ impl App {
             | Action::PlRuler
             | Action::PlMarkers
             | Action::PlHeader(_)
+            | Action::PlFoot(_)
             | Action::PlLed(_)
             | Action::PlGroupArrow(_)
             | Action::PlArrangement
@@ -22920,7 +22929,7 @@ mod tests {
         let audio = app.state.session.project.get_mut().channels.iter_mut().rfind(|c| c.kind == ChannelKind::AudioClip).unwrap();
         audio.sample_path = Some("shot.wav".into());
         let peaks = (0..400).map(|i| (i as f32 / 9.0).sin().abs() * (1.0 - i as f32 / 400.0)).map(|a| (-a, a)).collect();
-        let wave = pl::Wave { rate: 44100, frames: 400 * 64, per: 64, peaks };
+        let wave = pl::Wave::new(44100, 400 * 64, 64, peaks);
         app.state.session.samples.waves.borrow_mut().insert("shot.wav".into(), Some(std::rc::Rc::new(wave)));
         for design in [Design::Citrus, Design::Lemon] {
             app.set_design(design, false);

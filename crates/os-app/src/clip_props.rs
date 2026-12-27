@@ -107,6 +107,55 @@ pub fn menu_items(c: &Clip, i: usize) -> Vec<crate::playlist::PItem> {
     items
 }
 
+/// Audio clip `i`'s menu in Studio: FL's sections in FL's order, the second column from Sample on.
+pub fn menu(s: &State, i: usize, x: f32, y: f32) -> crate::playlist::Popup {
+    use crate::clip_handles::{menu as handle, HCmd};
+    use crate::playlist::{icon_items, Cmd, Handle, Mark, PItem, PickCmd, Popup};
+    let c = clips(&s.session)[i];
+    let ch = match c.source {
+        os_model::ClipSource::Channel(ch) => ch,
+        os_model::ClipSource::Pattern(_) => return crate::playlist::clip_menu(&s.session, i, x, y),
+    };
+    let pick = |label: &'static str, c: PickCmd| PItem::new(label, Cmd::Pick(c, ch));
+    let icon = s.session.project.channels.iter().position(|c| c.index == ch).map_or(PItem::not_yet("Change icon..."), |r| PItem::sub("Change icon...", icon_items(&s.session, r)));
+    let mut own = handle(s, i, Handle::Gain, x, y).items;
+    own.extend(menu_items(&c, i));
+    let mut items = vec![
+        PItem::head("Audio clip"),
+        PItem::new("Preview", Cmd::ClipPreview(i)),
+        PItem::sep(),
+        PItem::new("Muted", Cmd::ClipMute(i)).mark(Mark::Check(c.muted)),
+        PItem::sep(),
+        pick("Rename, color and icon...", PickCmd::Rename),
+        pick("Change color...", PickCmd::ChangeColor),
+        PItem::new("Random color", Cmd::ClipRandomColor(i)),
+        icon,
+        PItem::sep(),
+        pick("Channel settings", PickCmd::Settings),
+        PItem::new("Make unique", Cmd::ClipUnique(i)),
+        PItem::new("Select all similar clips", Cmd::ClipSelectSimilar(i)),
+        PItem::new("Delete", Cmd::ClipDelete(i)),
+        PItem::sep(),
+        PItem::sub("Gain, pitch and reverse", own),
+        PItem::head("Region"),
+    ];
+    items.extend(crate::clip_chop::menu_items(&s.session, i));
+    items.extend([
+        PItem::col(),
+        PItem::head("Sample"),
+        PItem::new("Make unique as sample", Cmd::ClipUniqueSample(i)),
+        pick("Edit sample...", PickCmd::EditSample),
+        crate::ara_ui::menu_item(&s.session, i),
+        PItem::head("Automation"),
+        crate::auto_targets::automate_item(i),
+        PItem::head("Fades"),
+        PItem::new("Reset fades", Cmd::Handle(i, HCmd::ResetFades)),
+        PItem::sub("Fade in", handle(s, i, Handle::FadeIn, x, y).items),
+        PItem::sub("Fade out", handle(s, i, Handle::FadeOut, x, y).items),
+    ]);
+    Popup { x, y, items, sub: None, scroll: [0; 2] }
+}
+
 /// What an audio clip's title shows after its name for its own pitch: `+3`, `-2.5` (semitones, one decimal when it
 /// has cents); nothing at 0 (spec: ui/audio-clip-pitch-reverse.md "What the owner sees").
 pub fn pitch_label(c: &Clip) -> Option<String> {
@@ -123,6 +172,25 @@ mod tests {
     use crate::app::App;
     use crate::playlist::{clip_menu, options_menu, run, Cmd, Mark};
     use os_model::{ChannelKind, ClipSource};
+
+    /// Studio's menu of an audio clip: FL's sections, two columns, and Reset fades takes both off in one step.
+    #[test]
+    fn the_studio_menu_has_fl_s_sections() {
+        let mut a = app();
+        let m = menu(&a.state, 0, 0.0, 0.0);
+        let heads: Vec<_> = m.items.iter().filter(|i| i.head || i.col).map(|i| if i.col { "|" } else { &*i.label }).collect();
+        assert_eq!(heads, ["Audio clip", "Region", "|", "Sample", "Automation", "Fades"]);
+        arr_edit(&mut a.state, "fades", |s| {
+            let c = &mut arr_mut(&mut s.session).clips[0];
+            c.set_fade_in(Some((20.0, 0.0)));
+            c.set_fade_out(Some((30.0, 0.5)));
+        });
+        run(&mut a, m.items.iter().find(|i| i.label == "Reset fades").unwrap().cmd.clone());
+        let fades = |a: &App| (clips(&a.state.session)[0].stored_fade_in().is_some(), clips(&a.state.session)[0].stored_fade_out().is_some());
+        assert_eq!(fades(&a), (false, false));
+        run(&mut a, Cmd::Undo);
+        assert_eq!(fades(&a), (true, true));
+    }
 
     /// An app with two audio clips of channel 0 on track 0 and a pattern clip on track 1, all selected.
     fn app() -> App {

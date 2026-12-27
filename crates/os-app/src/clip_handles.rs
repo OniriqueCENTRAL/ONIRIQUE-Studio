@@ -17,6 +17,8 @@ use crate::playlist::{arr_edit, arr_mut, clips, Cmd, Handle, PItem, Popup, ARRAN
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HCmd {
     Reset(Handle),
+    /// Both fades off.
+    ResetFades,
     /// Create crossfade: the fade grows over the neighbouring clip's overlap (§2).
     Crossfade(Handle),
     Copy(Handle),
@@ -162,6 +164,19 @@ pub fn run(s: &mut State, i: usize, c: HCmd) -> Option<String> {
     match c {
         HCmd::Reset(h) => {
             reset(s, i, h);
+            None
+        }
+        HCmd::ResetFades => {
+            let bare = |c: &Clip| {
+                let mut c = *c;
+                c.set_fade_in(None);
+                c.set_fade_out(None);
+                c
+            };
+            let c = *clips(&s.session).get(i)?;
+            if bare(&c) != c {
+                arr_edit(s, ARRANGER_EDIT, |s| arr_mut(&mut s.session).clips[i] = bare(&c));
+            }
             None
         }
         HCmd::Copy(h) => {

@@ -241,6 +241,16 @@ impl<'a> Frames<'a> {
         let i = j.checked_sub(self.first)? / self.step.max(1);
         Some((*self.left.get(i)?, *self.right.get(i)?))
     }
+
+    /// The lowest and highest of frames `a` to `b` (not included), `of` each one's two sides.
+    /// shortcut: reads 512 of them at most, evenly spaced; keep peaks if a lone hit in a very long sample goes missing.
+    fn span(&self, a: usize, b: usize, of: impl Fn(f32, f32) -> f32) -> Option<(f32, f32)> {
+        let step = ((b - a) / 512).max(self.step).max(1);
+        (a..b.max(a + 1)).step_by(step).map_while(|j| self.at(j)).map(|(l, r)| of(l, r)).fold(None, |m, v| {
+            let (lo, hi) = m.unwrap_or((v, v));
+            Some((v.min(lo), v.max(hi)))
+        })
+    }
 }
 
 /// The shown sample: its length and rate, and what the panel draws of it. A sample in memory draws its frames; one
@@ -487,7 +497,9 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
     let t = ui.t;
     // File panel.
     panel(ui, 11.0, 280.0, 78.0, 114.0, 0.0, "");
-    label(ui, 21.0, 96.0, "File");
+    // The name starts after the label, longer in some languages.
+    let name_x = (21.0 + label(ui, 21.0, 96.0, "File") + 5.0).max(46.0);
+    let room = 196.0 - name_x;
     let file = sv.file();
     let (stem, ext) = match file.rfind('.') {
         Some(i) if !file.is_empty() => (&file[..i], &file[i..]),
@@ -495,13 +507,13 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
     };
     let lh = ui.c.line_height(LABEL);
     let ty = (y(96.0) - lh / 2.0).round();
-    // A name longer than its 150 px ends in an ellipsis, the extension kept ("Kick_Hard_Ro….wav").
+    // A name longer than its room ends in an ellipsis, the extension kept ("Kick_Hard_Ro….wav").
     let ext_w = ui.c.text_width(LABEL, ext);
-    let (stem, ext) = if ext_w <= 50.0 { (elide(ui.c, LABEL, stem, 150.0 - ext_w), ext) } else { (elide(ui.c, LABEL, file, 150.0), "") };
-    let w = ui.c.text_width(LABEL, &stem).min(150.0);
+    let (stem, ext) = if ext_w <= 50.0 { (elide(ui.c, LABEL, stem, room - ext_w), ext) } else { (elide(ui.c, LABEL, file, room), "") };
+    let w = ui.c.text_width(LABEL, &stem).min(room);
     let (name_col, ext_col) = (brand::TEXT, Color::rgb(0x87706e));
-    ui.c.text_clip(LABEL, 46.0, ty, 150.0, name_col, &stem);
-    ui.c.text_clip(LABEL, 46.0 + w, ty, 150.0 - w, ext_col, ext);
+    ui.c.text_clip(LABEL, name_x, ty, room, name_col, &stem);
+    ui.c.text_clip(LABEL, name_x + w, ty, room - w, ext_col, ext);
     ui.hit(rr(44.0, 200.0, 85.0, 107.0), Target::FileName);
     // One rounded group with thin separators.
     lemon::field(ui.c, rr(204.0, 274.0, 84.0, 108.0), State::NORMAL);
@@ -770,8 +782,8 @@ enum Side {
     Mid,
 }
 
-/// One channel (or the mid of two) of a sample of `n` frames as a line through the visible range `v0 .. v0 + vl`: one
-/// point per half pixel when zoomed out, the samples themselves when zoomed in. With `tones` (colourful waveforms) each
+/// One channel (or the mid of two) of a sample of `n` frames as a line through the visible range `v0 .. v0 + vl`: up
+/// and down the range of the frames of each half pixel when zoomed out, the samples themselves when zoomed in. With `tones` (colourful waveforms) each
 /// device-pixel column of the line takes the colour of the frames it shows; silence keeps `col` (spec:
 /// ui/settings-choices.md "Display: Colorful waveforms (2026-10-16)").
 #[allow(clippy::too_many_arguments)]
@@ -780,12 +792,10 @@ fn wave_line(c: &mut Canvas, fr: &Frames, side: Side, n: usize, area: Rect, (v0,
         return;
     }
     let cy = area.y + (area.h / 2.0).floor() + 0.5;
-    let at = |j: usize| {
-        fr.at(j).map(|(a, b)| match side {
-            Side::Left => a,
-            Side::Right => b,
-            Side::Mid => 0.5 * (a + b),
-        })
+    let of = |a: f32, b: f32| match side {
+        Side::Left => a,
+        Side::Right => b,
+        Side::Mid => 0.5 * (a + b),
     };
     let cols = (area.w.max(1.0) * 2.0) as usize;
     let per = vl / cols as f64;
@@ -796,15 +806,17 @@ fn wave_line(c: &mut Canvas, fr: &Frames, side: Side, n: usize, area: Rect, (v0,
             if j >= n {
                 break;
             }
-            if let Some(y) = at(j) {
-                pts.push((area.x + i as f32 * 0.5, cy - y * amp));
+            // Each column starts where the one before ended: a smooth outline, filled between.
+            if let Some((lo, hi)) = fr.span(j, ((v0 + (i + 1) as f64 * per) as usize).min(n), of) {
+                let ends = if i % 2 == 0 { [lo, hi] } else { [hi, lo] };
+                pts.extend(ends.map(|v| (area.x + i as f32 * 0.5, cy - v * amp)));
             }
         }
     } else {
         let j0 = v0.floor().max(0.0) as usize;
         let j1 = ((v0 + vl).ceil() as usize + 1).min(n);
         for j in j0..j1 {
-            if let Some(y) = at(j) {
+            if let Some(y) = fr.at(j).map(|(a, b)| of(a, b)) {
                 let x = area.x + ((j as f64 - v0) / vl) as f32 * area.w;
                 pts.push((x, cy - y * amp));
             }

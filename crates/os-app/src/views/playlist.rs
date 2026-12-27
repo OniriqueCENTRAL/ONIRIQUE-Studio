@@ -316,7 +316,7 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
         for (row, k) in crate::perform_ui::track_progress(s, f.tick.max(0.0) as u32) {
             if visible.contains(&row) {
                 let y = g.y_of(row) + g.rows.height(row) - 6.0;
-                ui.c.fill_rect(Rect::new(head_x + 2.0, y, (head_w - 4.0) * k, 3.0), ui.t.playhead);
+                ui.c.fill_rect(Rect::new(head_x + 2.0, y, (head_w - if s.lune.on { 4.0 } else { SELECTOR + 4.0 }) * k, 3.0), ui.t.playhead);
             }
         }
     }
@@ -421,13 +421,17 @@ pub fn ruler_rect(s: &State, grid: Rect) -> Rect {
 /// Thickness of the overview bar (the horizontal scroll bar) and of the vertical scroll bar: 18 px, or 9 and 10 px
 /// with "Small scrollbars in editors" (FL measured 17 → 9 and about 19 → 10 px; spec: ui/settings-choices.md
 /// "Miscellaneous").
-/// The track headers: their x from the window's left, their width and the gap before the grid.
+/// The track headers: their x from the window's left, their width and the gap before the grid. Studio's end with the
+/// strip that shows the selected track.
 fn heads(s: &State) -> (f32, f32, f32) {
     match (s.lune.on, s.lune.clips) {
-        (false, _) => (162.0, 98.0, 12.0),
+        (false, _) => (162.0, 98.0 + SELECTOR, 1.0),
         (true, clips) => (if clips { 162.0 } else { 0.0 }, super::lune::head_w(s), 1.0),
     }
 }
+
+/// The strip between a track's header and the grid.
+const SELECTOR: f32 = 11.0;
 
 /// What is over the grid, the marker lane aside: the overview and the ruler, or Lune's rulers.
 fn top(s: &State) -> f32 {
@@ -555,8 +559,10 @@ fn picker(ui: &mut Ui, s: &State, p: Rect) {
         let row = Rect::new(list.x + 2.0, y, list.w - 4.0, pitch - 1.0);
         // A taller item: the name in a title strip, its contents previewed under it (FL's resized picker).
         let tall = pitch > PICK_ROW;
-        let title = if tall { Rect::new(row.x, row.y, row.w, PICK_TITLE) } else { row };
-        let body = if tall { Rect::span(row.x + 3.0, row.right() - 3.0, title.bottom(), row.bottom() - 3.0) } else { row.inset(3.0) };
+        // An audio clip up to twice the measured size: its wave darker behind its name (FL 2026).
+        let behind = tall && pitch <= 2.0 * PICK_ROW && s.playlist.picker == PickKind::Audio;
+        let title = if tall && !behind { Rect::new(row.x, row.y, row.w, PICK_TITLE) } else { row };
+        let body = if behind { row.inset(2.0) } else if tall { Rect::span(row.x + 3.0, row.right() - 3.0, title.bottom(), row.bottom() - 3.0) } else { row.inset(3.0) };
         let hov = ui.hit_in(list, row, Action::PlPick(src), "Select clip source (right-click for its menu)");
         let filled = pick_used(s, src);
         let k = if hov { 0.05 } else { 0.0 };
@@ -577,12 +583,12 @@ fn picker(ui: &mut Ui, s: &State, p: Rect) {
         let face = face.shade(k);
         if filled && lemon {
             lk::outlined(ui.c, row, lk::r_btn(ui.t), edge, face);
-            preview(ui, s, src, body, tall, face);
+            preview(ui, s, src, body, tall, face, behind);
         } else if filled {
             // Used source: a button with a faint preview of its contents (pl_asher.png).
             ui.c.fill_rect(row, edge);
             ui.c.fill_rect(row.inset(1.0), face);
-            preview(ui, s, src, body, tall, face);
+            preview(ui, s, src, body, tall, face, behind);
         } else if lemon {
             ui.c.fill_rrect(row, lk::r_btn(ui.t), face);
         } else if tint.is_some() {
@@ -592,15 +598,18 @@ fn picker(ui: &mut Ui, s: &State, p: Rect) {
             // Empty pattern: dark face (owner's FL screenshot).
             ui.c.fill_rect_gradient(row, ui.t.s(0x2a2d2e).shade(k), ui.t.s(0x232627).shade(k), 0.0);
         }
-        if src == cur && !filled {
-            ui.c.stroke_rrect(row.inset(0.5), if lemon { lk::r_btn(ui.t) } else { 0.0 }, 1.0, ui.t.a(0xa8e44a));
+        if src == cur && (behind || !filled) {
+            ui.c.stroke_rrect(row.inset(0.5), if lemon { lk::r_btn(ui.t) } else { 0.0 }, 1.0, if behind { ui.t.tx(0xffffff) } else { ui.t.a(0xa8e44a) });
         }
         let ic = Color::rgb(if filled { TITLE_TEXT } else { 0xa6aaab });
-        icons::draw(ui.c, source_icon(s, src, pl::source_kind(&s.session, src)), Rect::new(row.x + 4.0, title.cy() - 6.0, 12.0, 12.0), ic);
+        let name_x = if behind { 5.0 } else { 20.0 };
+        if !behind {
+            icons::draw(ui.c, source_icon(s, src, pl::source_kind(&s.session, src)), Rect::new(row.x + 4.0, title.cy() - 6.0, 12.0, 12.0), ic);
+        }
         let nf = Font::new(14);
         let ty = title.cy() - ui.c.cap_mid(nf);
-        lang::raw(|| ui.c.text_clip(nf, row.x + 20.0, ty, row.w - 23.0, ic, &pl::source_name(&s.session, src)));
-        if src == cur {
+        lang::raw(|| ui.c.text_clip(nf, row.x + name_x, ty, row.w - name_x - 3.0, ic, &pl::source_name(&s.session, src)));
+        if src == cur && !behind {
             let ax = list.x - 1.0;
             let mark = if lemon { ui.t.accent } else { Color::rgb(0xe64363) };
             ui.c.fill_polygon(&[(ax, row.cy() - 5.0), (ax + 6.0, row.cy()), (ax, row.cy() + 5.0)], mark);
@@ -681,8 +690,10 @@ fn pick_used(s: &State, src: ClipSource) -> bool {
 
 /// Preview of a picker item's contents in `r`: a pattern's notes, faint behind the name of an item at the measured
 /// size; a `tall` item (resized, spec: ui/scroll-bars.md §3) shows them, an audio clip's waveform or an automation
-/// clip's curve under its title strip, as a clip's body shows them (§2). `face`: the item's colour.
-fn preview(ui: &mut Ui, s: &State, src: ClipSource, r: Rect, tall: bool, face: Color) {
+/// clip's curve under its title strip, as a clip's body shows them (§2). `face`: the item's colour; `behind`: a wave
+/// under its name, a darker shade of it.
+#[allow(clippy::too_many_arguments)]
+fn preview(ui: &mut Ui, s: &State, src: ClipSource, r: Rect, tall: bool, face: Color, behind: bool) {
     if r.h < 4.0 {
         return;
     }
@@ -709,7 +720,7 @@ fn preview(ui: &mut Ui, s: &State, src: ClipSource, r: Rect, tall: bool, face: C
                 return;
             }
             // The whole sample: each pixel column spans its peaks' minimum to maximum.
-            let wave = pl::clip_tint(&s.session, src).map(rgb).map_or(cc(t, WAVE), |c| offset(c, 80));
+            let wave = if behind { face.shade(-0.16) } else { pl::clip_tint(&s.session, src).map(rgb).map_or(cc(t, WAVE), |c| offset(c, 80)) };
             let (mid, amp) = (r.cy(), r.h / 2.0 - 1.0);
             let n = r.w.floor().max(1.0) as usize;
             let per = w.peaks.len() as f32 / n as f32;
@@ -717,7 +728,7 @@ fn preview(ui: &mut Ui, s: &State, src: ClipSource, r: Rect, tall: bool, face: C
             for i in 0..n {
                 let a = (i as f32 * per) as usize;
                 let b = (((i + 1) as f32 * per) as usize).clamp(a + 1, w.peaks.len());
-                let (lo, hi) = w.peaks[a.min(w.peaks.len() - 1)..b].iter().fold((f32::MAX, f32::MIN), |(lo, hi), &(x, y)| (lo.min(x), hi.max(y)));
+                let (lo, hi) = w.span(a.min(w.peaks.len() - 1), b);
                 let x = r.x + i as f32 + 0.5;
                 top.push((x, mid - hi.clamp(-1.0, 1.0) * amp - 0.35));
                 bottom.push((x, mid - lo.clamp(-1.0, 1.0) * amp + 0.35));
@@ -1200,18 +1211,22 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
     let selected = s.playlist.sel.contains(&i);
     let track_on = pl::track_on(&s.session, c.track);
     let dim = |col: Color| if track_on { col } else { col.mix(t.grid, 0.5) };
-    // Body colour: the track's colour, else the source's (§2 "Body colour source").
-    let color = pl::track_info(&s.session, c.track).and_then(|t| t.color).or_else(|| pl::source_color(&s.session, c.source)).map(rgb);
+    // Body colour: the track's (its group track's), else the source's (§2 "Body colour source"); an audio clip's is dark
+    // without the track's, its colour on the title and the wave (FL 2026).
+    let of_track = pl::track_info(&s.session, pl::group_track(&s.session, c.track).unwrap_or(c.track)).and_then(|t| t.color);
+    let color = of_track.or_else(|| pl::source_color(&s.session, c.source).filter(|_| s.lune.on || kind != PickKind::Audio)).map(rgb);
     let darken = |c: Color| c.mix(ui.t.s(0x000000), 0.55);
     let tint = pl::clip_tint(&s.session, c.source).map(rgb);
 
     // Title strip: (edge rows, highlight row, gradient top, gradient bottom, text).
     let (edge, high, top, bottom, text, body) = if selected {
         let sel = cc(t, SEL_TITLE);
-        (sel.shade(-0.25), sel.shade(0.08), sel, sel.shade(-0.1), cc(t, SEL_TEXT), cc(t, SEL_BODY))
+        // An audio clip keeps its body, its wave takes the selection's colour.
+        let body = if kind == PickKind::Audio { color.map_or(cc(t, DEFAULT_BODY), darken) } else { cc(t, SEL_BODY) };
+        (sel.shade(-0.25), sel.shade(0.08), sel, sel.shade(-0.1), cc(t, SEL_TEXT), body)
     } else if c.muted {
         let m = cc(t, MUTED_TITLE);
-        (m.shade(-0.2), m, m, m, cc(t, MUTED_TEXT), cc(t, DEFAULT_BODY))
+        (m.shade(-0.2), m, m, m, cc(t, MUTED_TEXT), of_track.map_or(cc(t, DEFAULT_BODY), |c| darken(rgb(c))))
     } else {
         let body = color.map_or(cc(t, DEFAULT_BODY), darken);
         match (kind, tint) {
@@ -1234,7 +1249,7 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
     let outline = dim(t.s(0x03090d));
     let narrow = r.w < 8.0;
     let lemon = super::lemon(ui);
-    let rad = if s.lune.on { 0.0 } else { lk::r_btn(t) };
+    let rad: f32 = if s.lune.on { 0.0 } else { 2.0 };
     // An automation clip's body lets the clips under it show through; its title strip stays solid.
     let see = |col: Color| if kind == PickKind::Automation { col.with_alpha(AUTO_ALPHA) } else { col };
     // Rect fills with the top corners knocked out (cheaper than rounded paths for hundreds of clips).
@@ -1323,7 +1338,8 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
             (PickKind::Pattern, ClipSource::Pattern(n)) => pattern_notes(ui, s, g, c, n, over_foot, content),
             (PickKind::Audio, ClipSource::Channel(ch)) => {
                 // The channel colour lifted by 80 (§2); without one the measured default.
-                let wave = dark.or(tint.map(|c| offset(c, 80))).unwrap_or(cc(t, WAVE));
+                let own = if selected { Some(cc(t, SEL_TITLE)) } else { tint };
+                let wave = dark.or(own.map(|c| offset(c, 80))).unwrap_or(cc(t, WAVE));
                 let col = if c.muted { content } else { dim(wave) };
                 // Colorful waveforms colour a clip that plays; a muted one keeps its grey.
                 let waves = (!c.muted && dark.is_none()).then(|| crate::waves::current(t));
@@ -1350,7 +1366,7 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
         ui.c.stroke_rrect(r, 0.0, 2.0, Color::rgb(0xffffff));
     }
     ui.c.pop_clip();
-    flash(ui, s, g, c, r, if lemon { lk::r_btn(t).min(r.w / 2.0).min(r.h / 2.0) } else { 0.0 });
+    flash(ui, s, g, c, r, if lemon { rad.min(r.w / 2.0).min(r.h / 2.0) } else { 0.0 });
 }
 
 /// An audio clip whose sample is still loading (spec: ui/project-loading.md): a soft highlight sweeps across its body
@@ -1552,10 +1568,7 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
         if fa >= w.peaks.len() {
             return None;
         }
-        let fb = fb.min(w.peaks.len());
-        // Cap the work per column when zoomed far out.
-        let stride = ((fb - fa) / 32).max(1);
-        Some(w.peaks[fa..fb].iter().step_by(stride).fold((f32::MAX, f32::MIN), |(lo, hi), &(a, b)| (lo.min(a), hi.max(b))))
+        Some(w.span(fa, fb.min(w.peaks.len())))
     };
     let n = ((x1 - body.x) / px - j0).ceil().max(0.0) as usize;
     let mut top: Vec<(f32, f32)> = Vec::with_capacity(n + 2);
@@ -1845,7 +1858,8 @@ fn lune_header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
 }
 
 fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
-    let (x, w) = (heads.x, heads.w);
+    // Lune draws a collapsed group's strips with this, the whole width.
+    let (x, w) = (heads.x, heads.w - if s.lune.on { 0.0 } else { SELECTOR });
     const INDENT: f32 = 6.0;
     const RADIUS: f32 = 4.0;
     let t = ui.t;
@@ -1860,7 +1874,7 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     // A member takes its group track's colour, so the block reads as one.
     let colored = pl::track_info(&s.session, leader.unwrap_or(row)).and_then(|i| i.color).map(rgb);
     let base = colored.unwrap_or(t.track_header);
-    let base = if s.playlist.track == row { base.shade(0.1) } else { base };
+    let base = if s.playlist.track == row && s.lune.on { base.shade(0.1) } else { base };
     let base = if on { base } else { base.mix(t.grid_gap, 0.4) };
     let (bx, bw) = if member { (x + INDENT, w - INDENT) } else { (x, w) };
     let gap = if strip { 1.0 } else { 3.0 };
@@ -1891,6 +1905,15 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
         ui.c.fill_rect(Rect::new(hr.right() - 2.0, hr.y, 2.0, hr.h), accent);
     }
     ui.hit_in(heads, hr, Action::PlHeader(row), "Track (double-click: rename, right-click: menu, Shift+wheel: move)");
+    if !s.lune.on {
+        // The track selector: a strip, ringed on the selected track.
+        let sel = Rect::new(hr.right() + 2.0, y, SELECTOR - 3.0, h - gap);
+        ui.c.fill_rect(sel, t.track_header.shade(0.09));
+        if s.playlist.track == row {
+            ui.c.stroke_rrect(sel.inset(0.5), 0.0, 1.0, t.tx(0xffffff));
+        }
+        ui.hit_in(heads, sel, Action::PlHeader(row), "Select the track");
+    }
     if strip {
         return;
     }
@@ -1898,7 +1921,7 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     // rows drop the "…" and keep the name clear of the LED.
     let short = g.rows.height(row) < pl::ROW_H - 8.0;
     let led = Rect::new(hr.right() - 19.0, (h - gap - 15.0).max(1.0) + hr.y, 14.0, 14.0);
-    ui.hit_in(heads, led, Action::PlLed(row), "Mute track (right-click / Ctrl+click: solo; with Alt: the whole group)");
+    ui.hit_in(heads, led, Action::PlLed(row), if s.lune.on { "Mute track (right-click / Ctrl+click: solo; with Alt: the whole group)" } else { "Mute track (right-click / Ctrl+click: solo; with Alt: the whole group; Shift: lock it as it is)" });
     // An audio or instrument track (§6c): a light disc with "A" / "I" before its name, which is drawn bright.
     let link = crate::track_links::link(&s.session, row);
     let badge = match link.kind {
@@ -1947,8 +1970,8 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
             ui.c.fill_polygon(&[(cx - 4.5, cy + 2.5), (cx + 4.5, cy + 2.5), (cx, cy - 2.5)], col);
         }
     }
-    if lead && info.is_some_and(|i| i.locked) {
-        // FL draws a lock where the LED is on such a group (§6a).
+    if info.is_some_and(|i| i.locked) {
+        // FL draws a lock where the LED is on such a track (§6a).
         let (cx, cy) = (led.cx(), led.cy() + 1.0);
         let green = t.led(0xa0dd48);
         ui.c.fill_rrect(Rect::new(cx - 5.0, cy - 2.0, 10.0, 8.0), 1.5, green);
@@ -1959,6 +1982,11 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
         );
     } else {
         super::led(ui, led.cx(), led.cy(), on);
+    }
+    if !s.lune.on {
+        // Over the LED of the smallest rows.
+        let foot = Rect::new(hr.x, y + h - 5.0, hr.w, 6.0);
+        ui.hit_in(heads, foot, Action::PlFoot(row), "Drag: this track's height, up past its top to group it with the one above (Alt+click: the usual height)");
     }
 }
 

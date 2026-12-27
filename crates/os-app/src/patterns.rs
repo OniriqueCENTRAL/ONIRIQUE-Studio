@@ -452,7 +452,7 @@ pub fn set_color(s: &mut State, i: usize) {
                 }
             }
         }
-        Some(BoxTarget::Rack(rb @ (crate::rack::RBox::Channel(_) | crate::rack::RBox::ColorSel))) => {
+        Some(BoxTarget::Rack(rb @ (crate::rack::RBox::Channel(_) | crate::rack::RBox::PlTrack(_) | crate::rack::RBox::ColorSel))) => {
             if let Some(col) = col {
                 if let Some(e) = crate::rack::box_color(s, rb, col.for_channel()) {
                     s.message = Some(e);

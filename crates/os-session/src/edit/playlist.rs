@@ -916,7 +916,7 @@ impl Samples {
                     (lo, hi)
                 })
                 .collect();
-            Rc::new(Wave { rate: s.rate, frames: s.frames(), per, peaks })
+            Rc::new(Wave::new(s.rate, s.frames(), per, peaks))
         });
         self.waves.borrow_mut().insert(path.to_string(), w.clone());
         w
@@ -977,9 +977,34 @@ pub struct Wave {
     pub frames: usize,
     pub per: usize,
     pub peaks: Vec<(f32, f32)>,
+    /// The range of every [`Wave::BLOCK`] peaks: a column of a far zoom reads these.
+    pub blocks: Vec<(f32, f32)>,
+}
+
+/// The lowest and highest of `v`'s ranges.
+fn range_of(v: &[(f32, f32)]) -> (f32, f32) {
+    v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &(a, b)| (lo.min(a), hi.max(b)))
 }
 
 impl Wave {
+    pub const BLOCK: usize = 32;
+
+    pub fn new(rate: u32, frames: usize, per: usize, peaks: Vec<(f32, f32)>) -> Wave {
+        let blocks = peaks.chunks(Self::BLOCK).map(range_of).collect();
+        Wave { rate, frames, per, peaks, blocks }
+    }
+
+    /// The range of peaks `a` to `b` (not included), none left out: a column that skipped some would lose or gain a
+    /// hit from one zoom to the next.
+    pub fn span(&self, a: usize, b: usize) -> (f32, f32) {
+        let (ba, bb) = (a.div_ceil(Self::BLOCK), b / Self::BLOCK);
+        if ba >= bb {
+            return range_of(&self.peaks[a..b]);
+        }
+        let parts = [&self.peaks[a..ba * Self::BLOCK], &self.blocks[ba..bb], &self.peaks[bb * Self::BLOCK..b]];
+        range_of(&parts.map(range_of))
+    }
+
     pub fn secs(&self) -> f64 {
         self.frames as f64 / f64::from(self.rate.max(1))
     }

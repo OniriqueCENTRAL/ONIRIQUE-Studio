@@ -162,11 +162,13 @@ fn tracks_on(s: &State) -> Vec<bool> {
 /// The tracks on or off as `on` says, one step (the tracks whose state changes).
 fn put_tracks_on(s: &mut State, on: Vec<bool>) {
     let now = tracks_on(s);
+    // A locked light stays as it is (Shift+click), as in FL; Lune's rows have no such lock.
+    let held = |t: usize| !s.lune.on && track_info(&s.session, t as u16).is_some_and(|x| x.locked);
     // A new arrangement's tracks are on (`arr_mut`): those to change are the ones `on` switches off.
     let commands: Vec<Command> = on
         .iter()
         .enumerate()
-        .filter(|&(k, v)| now.get(k).is_some_and(|n| n != v))
+        .filter(|&(k, v)| now.get(k).is_some_and(|n| n != v) && !held(k))
         .map(|(k, &v)| {
             let mut c = track_cmd(k as u16);
             if let Command::SetPlaylistTrack { enabled, .. } = &mut c {
@@ -524,6 +526,8 @@ pub enum Cmd {
     PointMode(u16, usize, AutoMode),
     PointValue(u16, usize),
     TrackRename(u16),
+    /// The interface Studio's own lines of a track's menu.
+    Track(crate::playlist_tracks::TkCmd, u16),
     TrackMute(u16),
     TrackSolo(u16),
     /// Group the track with the one above it, or take it out of its group (§6a).
@@ -990,7 +994,8 @@ impl Default for PlaylistState {
             source: None,
             picker: PickKind::Pattern,
             pick_scroll: 0.0,
-            pick_rows: [PICK_ROW; 3],
+            // An audio clip's wave shows behind its name from the start, as in FL 2026.
+            pick_rows: [PICK_ROW, 44.0, PICK_ROW],
             sel: Vec::new(),
             track: 0,
             jump_quantize: 0,
@@ -1046,7 +1051,8 @@ impl PlaylistState {
 pub const STRIP_H: f32 = 6.0;
 
 /// Vertical layout of the tracks (§6a): every track's top in content pixels. Rows are `row_h` tall (`ROW_H` unless
-/// zoomed); members of a collapsed group are `STRIP_H` strips.
+/// zoomed), each track its own size of that (`crate::playlist_tracks::height`); members of a collapsed group are
+/// `STRIP_H` strips.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows {
     top: Vec<f32>,
@@ -1059,6 +1065,7 @@ impl Rows {
         let tracks = s.session.project.arrangement().map(|a| a.tracks.as_slice()).unwrap_or(&[]);
         // On the drawing grid, so tops and heights add up exactly (`PGeom::xs64`).
         let row_h = snap(f64::from(s.playlist.row_h.clamp(ROW_MIN, ROW_MAX)));
+        let lune = s.lune.on;
         let mut top = Vec::with_capacity(usize::from(TRACKS) + 1);
         let mut strips = Vec::with_capacity(usize::from(TRACKS));
         let (mut y, mut collapsed) = (0.0, false);
@@ -1073,8 +1080,9 @@ impl Rows {
             y += match s.lune.heights.get(&(t as u16)) {
                 _ if s.lune.on && s.lune.hidden.contains(&(t as u16)) => 0.0,
                 _ if grouped && collapsed => STRIP_H,
-                Some(&h) if s.lune.on => snap(f64::from(h)),
-                _ => row_h,
+                Some(&h) if lune => snap(f64::from(h)),
+                _ if lune => row_h,
+                _ => crate::playlist_tracks::height(tr, row_h),
             };
         }
         top.push(y);
@@ -1772,7 +1780,8 @@ pub fn solo_rows(s: &mut State, rows: &[u16]) {
 fn solo_in_effect(s: &mut State) -> bool {
     let Some((t, states)) = s.playlist.solo.clone() else { return false };
     let on = tracks_on(s);
-    on.len() == states.len() && on.iter().enumerate().all(|(k, &v)| v == (k == usize::from(t)))
+    let held = |k: usize| !s.lune.on && track_info(&s.session, k as u16).is_some_and(|x| x.locked);
+    on.len() == states.len() && on.iter().enumerate().all(|(k, &v)| held(k) || v == (k == usize::from(t)))
 }
 
 /// Unsolo: every track on, or, with "Restore previous state after solo" on, the states from before the solo (spec:
@@ -2397,6 +2406,8 @@ pub fn snap_menu(s: &State, x: f32, y: f32) -> Popup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickCmd {
     Preview,
+    /// The channel's window.
+    Settings,
     SelectInPlaylist,
     Group,
     Rename,
@@ -2422,6 +2433,7 @@ fn pick(app: &mut App, c: PickCmd, ch: u16) -> Option<String> {
             let len = fit.or_else(|| clips(&s.session).iter().find(|c| c.source == src).map(|c| c.length))?;
             app.preview_clip(&Clip::new(0, len, 0, src));
         }
+        PickCmd::Settings => app.open_channel_window(row),
         PickCmd::SelectInPlaylist => s.playlist.sel = clips(&s.session).iter().enumerate().filter(|(_, c)| c.source == src).map(|(i, _)| i).collect(),
         PickCmd::Group => crate::rack::open_box(s, crate::rack::RBox::GroupSel, at),
         PickCmd::Rename => crate::rack::open_box(s, crate::rack::RBox::Channel(row), at),
@@ -2530,6 +2542,15 @@ pub fn color_items(t: u16) -> Vec<PItem> {
 }
 
 pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
+    let fst = match crate::lune::heard(s, &[t])[0] {
+        crate::lune::Heard::On(n) => Some(PItem::new(crate::fst_ui::LABEL, Cmd::Mixer(crate::mixer::MCmd::OpenFst(n)))),
+        _ => None,
+    };
+    let version = crate::lune_tracks::in_menu(s, t).then(|| PItem::sub("Version", crate::lune_tracks::version_items(s, t).split_off(1)));
+    if !s.lune.on {
+        let own = [Some(PItem::new(crate::voice_ui::LABEL, Cmd::VoiceTrack)), version, fst].into_iter().flatten().collect();
+        return Popup { x, y, items: crate::playlist_tracks::items(s, t, own), sub: None, scroll: [0; 2] };
+    }
     let on = track_on(&s.session, t);
     let mut items = vec![
         PItem::head("Track"),
@@ -2556,15 +2577,10 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
         PItem::sep(),
         PItem::sub("Performance settings", perf_items(&s.session, t)),
     ];
-    if let crate::lune::Heard::On(n) = crate::lune::heard(s, &[t])[0] {
-        items.insert(4, PItem::new(crate::fst_ui::LABEL, Cmd::Mixer(crate::mixer::MCmd::OpenFst(n))));
+    for it in [fst, version].into_iter().flatten() {
+        items.insert(4, it);
     }
-    if crate::lune_tracks::in_menu(s, t) {
-        items.insert(4, PItem::sub("Version", crate::lune_tracks::version_items(s, t).split_off(1)));
-    }
-    if s.lune.on {
-        items = crate::lune_menus::track_items(s, t, items.split_off(1));
-    }
+    let items = crate::lune_menus::track_items(s, t, items.split_off(1));
     Popup { x, y, items, sub: None, scroll: [0; 2] }
 }
 
@@ -2942,7 +2958,9 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
         // The title strip's icon opens the clip menu (§10).
         let r = g.clip_rect(&c);
         if !right && !lune && x < r.x + 14.0 && y < r.y + TITLE_H && r.w > 20.0 {
-            s.playlist.popup = Some(clip_menu(&s.session, ci, r.x, r.y + TITLE_H));
+            let audio = source_kind(&s.session, c.source) == PickKind::Audio;
+            let menu = if audio { crate::clip_props::menu(s, ci, r.x, r.y + TITLE_H) } else { clip_menu(&s.session, ci, r.x, r.y + TITLE_H) };
+            s.playlist.popup = Some(menu);
             return;
         }
     }
@@ -3806,13 +3824,27 @@ pub fn press_header(app: &mut App, t: u16, right: bool, at: (f32, f32)) {
         crate::mixer::select(s, n, false);
     }
     if double {
-        start_edit(s, EditTarget::TrackName(t), at);
+        // An instrument track opens its instrument, as in FL.
+        let link = track_info(&s.session, t).map(|x| x.link).filter(|l| !s.lune.on && l.kind == os_model::TrackLink::INSTRUMENT);
+        let row = link.and_then(|l| l.channel).and_then(|ch| s.session.project.channels.iter().position(|c| c.index == ch));
+        match row {
+            Some(r) => app.open_channel_window(r),
+            None => start_edit(s, EditTarget::TrackName(t), at),
+        }
     }
     app.invalidate();
 }
 
-/// Track LED: click mutes, Ctrl+click or right-click solos (§6).
+/// Track LED: click mutes, Ctrl+click or right-click solos (§6), Shift+click locks it as it is (Studio).
 pub fn press_led(app: &mut App, t: u16, right: bool) {
+    if app.shift && !right && !app.state.lune.on {
+        let mut c = track_cmd(t);
+        if let Command::SetPlaylistTrack { locked, .. } = &mut c {
+            *locked = Some(!track_info(&app.state.session, t).is_some_and(|x| x.locked));
+        }
+        app.state.message = arr_apply(&mut app.state, ARRANGER_EDIT, vec![c]);
+        return app.invalidate();
+    }
     // Alt: the whole group the track is in (its group track and the tracks grouped under it).
     let group = if app.alt { group_span(&app.state, t) } else { None };
     match group {
@@ -3927,12 +3959,7 @@ pub fn commit_edit(s: &mut State) {
         }
         EditTarget::VersionName(t) => crate::lune_tracks::rename(s, t, &text),
         EditTarget::TrackName(t) => {
-            let def = format!("Track {}", t + 1);
-            let mut c = track_cmd(t);
-            if let Command::SetPlaylistTrack { name, .. } = &mut c {
-                *name = Some(if text == def { String::new() } else { text });
-            }
-            if let Some(e) = arr_apply(s, ARRANGER_EDIT, vec![c]) {
+            if let Some(e) = crate::playlist_tracks::rename(s, t, &text) {
                 s.message = Some(e);
             }
         }
@@ -4323,6 +4350,11 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             app.invalidate();
             return None;
         }
+        Cmd::Track(c, t) => {
+            let m = crate::playlist_tracks::run(app, c, t);
+            app.invalidate();
+            return m;
+        }
         Cmd::Consolidate => {
             let m = consolidate(app);
             app.invalidate();
@@ -4458,7 +4490,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             Some(format!("Snap: {}", s.playlist.snap.label()))
         }
         Cmd::DeleteSpace => (!arr_edit(s, ARRANGER_EDIT, delete_space)).then(|| "Delete space: make a time selection first (right-drag the ruler)".into()),
-        Cmd::Consolidate | Cmd::ExportTracks | Cmd::QuantizeStarts | Cmd::PointValue(..) | Cmd::ClipPreview(_) | Cmd::TypeIn(_) | Cmd::Reset(_) | Cmd::Remote(_) | Cmd::MidiExt(_) => None,
+        Cmd::Track(..) | Cmd::Consolidate | Cmd::ExportTracks | Cmd::QuantizeStarts | Cmd::PointValue(..) | Cmd::ClipPreview(_) | Cmd::TypeIn(_) | Cmd::Reset(_) | Cmd::Remote(_) | Cmd::MidiExt(_) => None,
         Cmd::StretchMode => {
             s.playlist.stretch = !s.playlist.stretch;
             Some(if s.playlist.stretch { "Stretch mode on: resizing an audio clip stretches it".into() } else { "Stretch mode off".into() })
@@ -4874,17 +4906,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             }
             said
         }
-        Cmd::TrackColor(t, c) => {
-            let mut cmd = track_cmd(t);
-            if let Command::SetPlaylistTrack { color, name, .. } = &mut cmd {
-                *color = Some(crate::control::command::color_text(c).unwrap_or_default());
-                // FL writes the default name when a track is recoloured (flp playlist.md).
-                if c.is_some() && track_info(&s.session, t).is_some_and(|x| x.name.is_none()) {
-                    *name = Some(format!("Track {}", t + 1));
-                }
-            }
-            arr_apply(s, ARRANGER_EDIT, vec![cmd])
-        }
+        Cmd::TrackColor(t, c) => crate::playlist_tracks::recolor(s, t, c),
         Cmd::TrackMuteClips(t, on) => {
             clip_ids(s);
             let commands = clips(&s.session).iter().filter(|c| c.track == t && c.muted != on).map(|c| Command::SetClip { clip: c.id.0, position: None, track: None, length: None, muted: Some(on) }).collect();
@@ -4977,11 +4999,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
                 .map(|(t, w)| {
                     let mut c = track_cmd(t as u16);
                     if let Command::SetPlaylistTrack { clip_lock, .. } = &mut c {
-                        *clip_lock = Some(match w {
-                            Some(ClipSource::Pattern(n)) => crate::control::command::LockIn { pattern: Some(*n), channel: None },
-                            Some(ClipSource::Channel(i)) => crate::control::command::LockIn { pattern: None, channel: p.channels.iter().find(|c| c.index == *i).map(|c| c.id.0) },
-                            None => crate::control::command::LockIn { pattern: None, channel: None },
-                        });
+                        *clip_lock = Some(crate::playlist_tracks::lock_in(p, *w));
                     }
                     c
                 })
@@ -5739,6 +5757,7 @@ pub fn curve_dist(s: &crate::session::Session, g: &PGeom, ci: usize, x: f32, y: 
     Some((value_y(g.body(c), v) - y).abs())
 }
 
+/// A clip's menu; an audio clip's in Studio is `crate::clip_props::menu`.
 pub fn clip_menu(s: &crate::session::Session, i: usize, x: f32, y: f32) -> Popup {
     let c = clips(s)[i];
     let head = match source_kind(s, c.source) {
@@ -5819,7 +5838,8 @@ pub fn perf_items(s: &crate::session::Session, t: u16) -> Vec<PItem> {
     use os_model::PerfSettings as P;
     let p = track_info(s, t).map(|x| x.perf).unwrap_or_default();
     let list = |head: &'static str, which: u8, labels: &[&'static str], on: u8, col: bool| {
-        let mut v = vec![PItem { col, ..PItem::head(head) }];
+        // A column break is not drawn: the head is an item of its own.
+        let mut v: Vec<PItem> = col.then(PItem::col).into_iter().chain([PItem::head(head)]).collect();
         v.extend(labels.iter().enumerate().map(|(k, l)| PItem::new(*l, Cmd::PerfSet(t, which, k as u8)).mark(Mark::Radio(on == k as u8))));
         v
     };

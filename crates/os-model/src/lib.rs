@@ -1861,6 +1861,20 @@ pub struct Arrangement {
     pub markers: Vec<TimeMarker>,
 }
 
+impl Arrangement {
+    /// The source track `t` (0-based) holds the most clips of, the first one on a tie: what Lock to content locks it to.
+    pub fn content(&self, t: u16) -> Option<ClipSource> {
+        let mut n: Vec<(ClipSource, usize)> = Vec::new();
+        for c in self.clips.iter().filter(|c| c.track == t) {
+            match n.iter_mut().find(|x| x.0 == c.source) {
+                Some(x) => x.1 += 1,
+                None => n.push((c.source, 1)),
+            }
+        }
+        n.into_iter().rev().max_by_key(|x| x.1).map(|x| x.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipSource {
     /// 1-based pattern number.
@@ -2382,6 +2396,10 @@ pub struct PlaylistTrack {
     /// The track's link to a mixer track or a channel: the original's audio and instrument tracks (event 238 bytes 49 to
     /// 60; spec: flp/events/playlist.md, ui/playlist.md §6c).
     pub link: TrackLink,
+    /// Its height beside the other tracks' (event 238's f32 at 13): 1 = theirs, 0 = the smallest row.
+    pub size: f32,
+    /// The height it is locked to, in pixels (event 238's i32 at 17, negative on a free track).
+    pub size_lock: Option<u16>,
     /// Only a `.onir` file keeps them.
     pub versions: Versions,
     /// Who it is: given by the session (`os_session::control::ids`), not saved; `==` ignores it.
@@ -2389,6 +2407,9 @@ pub struct PlaylistTrack {
 }
 
 impl PlaylistTrack {
+    /// The largest [`PlaylistTrack::size`].
+    pub const SIZE_MAX: f32 = 32.0;
+
     /// Track `number` as a new project has it: unnamed, default colour, on, not grouped, not linked.
     pub fn new(number: u32) -> Self {
         PlaylistTrack { id: Id::NONE,
@@ -2402,6 +2423,8 @@ impl PlaylistTrack {
             perf: PerfSettings::default(),
             clip_lock: None,
             link: TrackLink::NONE,
+            size: 1.0,
+            size_lock: None,
             versions: Versions::default(),
         }
     }

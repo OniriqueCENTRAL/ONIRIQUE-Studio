@@ -375,6 +375,8 @@ pub enum Overlay {
     ZoomBox(Rect),
     /// Slice line at a tick over a span of tracks.
     Slice { tick: u32, t0: u16, t1: u16 },
+    /// The stretch of a take being chosen (`crate::takes_ui`).
+    Take { track: u16, t0: u32, t1: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -594,6 +596,10 @@ pub enum Cmd {
     Rack(crate::rack::RCmd),
     /// Mixer menus (spec: ui/mixer.md §6-7).
     Mixer(crate::mixer::MCmd),
+    /// The reference track: chosen (true) or none any more.
+    Reference(bool),
+    /// ADD ▸ Voice track.
+    VoiceTrack,
     /// A slot command from the plugin window menu of mixer track `.0`'s slot (a mixer or plugin menu command): the
     /// track is the selected one for the command only.
     SlotWin(u16, Box<Cmd>),
@@ -835,6 +841,10 @@ pub struct PlaylistState {
     pub arr_first: Vec<Command>,
     /// The LEVELER button: the tracks picked while they are, and whether it is at work (`crate::leveler_ui`).
     pub leveler: Option<std::collections::BTreeSet<u16>>,
+    /// What the LEVELER did to a take, by its file: the gain of every 10 ms in dB, drawn over the clips that play it.
+    pub levelled: std::collections::HashMap<String, std::rc::Rc<[f32]>>,
+    /// The TAKES button is lit (`crate::takes_ui`).
+    pub takes: bool,
     pub leveling: bool,
     /// The edit or drag under way (`arr_begin`): its step's name and the shown arrangement's clips and markers before.
     pub arr_before: Option<(&'static str, Vec<Clip>, Vec<TimeMarker>)>,
@@ -965,6 +975,8 @@ impl Default for PlaylistState {
             auto_before: None,
             arr_first: Vec::new(),
             leveler: None,
+            levelled: Default::default(),
+            takes: false,
             leveling: false,
             arr_before: None,
             tool: PlTool::Draw,
@@ -2484,6 +2496,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
             .mark(Mark::Check(group_track(&s.session, t).or(Some(t)).and_then(|g| track_info(&s.session, g)).is_some_and(|x| x.collapsed))),
         PItem::new("Merge pattern clips", Cmd::MergeTrack(t)),
         PItem::sep(),
+        PItem::new(crate::voice_ui::LABEL, Cmd::VoiceTrack),
         PItem::new("Insert one", Cmd::TrackInsert(t)),
         PItem::new("Delete one", Cmd::TrackDelete(t)),
         PItem::new("Move up", Cmd::TrackUp(t)),
@@ -2577,6 +2590,8 @@ pub enum PlDrag {
     /// they are in `base`.
     Marquee { x0: f32, y0: f32, base: Vec<usize>, toggle: bool },
     Slice { y0: f32 },
+    /// A stretch of a take, from tick `t0` (`crate::takes_ui`).
+    Take { track: u16, t0: u32, x0: f32 },
     /// Right button held on empty grid: a horizontal drag turns into a slice (§3).
     RightPending { x0: f32, y0: f32 },
     ZoomBox { x0: f32, y0: f32 },
@@ -2724,8 +2739,11 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
     if !right && app.leveler_pick(track) {
         return;
     }
-    let s = &mut app.state;
     let tick = g.tick_at(x).max(0.0);
+    if !right && app.takes_grid(track, tick) {
+        return;
+    }
+    let s = &mut app.state;
     let hit = clip_at(&s.session, &g, x, y);
     let tool = s.playlist.tool;
     let alt = app.alt;
@@ -3257,6 +3275,10 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             let (a, b) = (g.track_at(y0.min(y)), g.track_at(y0.max(y)));
             s.playlist.overlay = Some(Overlay::Slice { tick: t, t0: a, t1: b });
         }
+        PlDrag::Take { track, t0, .. } => {
+            let t = g.tick_at(x).max(0.0) as u32;
+            s.playlist.overlay = Some(Overlay::Take { track, t0: t0.min(t), t1: t0.max(t) });
+        }
         PlDrag::RightPending { x0, y0 } => {
             if (x - x0).abs() > 4.0 || (y - y0).abs() > 4.0 {
                 // From now on it is a slice line that follows the mouse.
@@ -3436,6 +3458,13 @@ pub fn drag_end(app: &mut App, d: PlDrag, grid: Rect) {
         PlDrag::Perform => {
             let now = app.state.session.transport.playing().then(|| app.state.session.transport.tick().max(0.0) as u32);
             crate::perform_ui::release(&mut app.state, now);
+        }
+        PlDrag::Take { track, t0, x0 } => {
+            let range = match overlay {
+                Some(Overlay::Take { t0, t1, .. }) if (app.mouse.0 - x0).abs() >= 4.0 && t1 > t0 => Some((t0, t1)),
+                _ => None,
+            };
+            crate::takes_ui::choose(s, track, range, t0);
         }
         PlDrag::Slice { .. } => {
             // Nothing sliced: no step.
@@ -3960,6 +3989,15 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::Rack(c) => return crate::rack::run(app, c),
         Cmd::Tempo(c) => return crate::tempo_menu::run(app, c),
         Cmd::Mixer(c) => return crate::mixer::run(app, c),
+        Cmd::VoiceTrack => return Some(app.new_voice_track()),
+        Cmd::Reference(true) => {
+            app.reference_choose();
+            return None;
+        }
+        Cmd::Reference(false) => {
+            app.reference_file(None);
+            return None;
+        }
         Cmd::TrackMode(t, crate::track_links::Mode::NewInstrument(i)) => return crate::track_links_ui::new_instrument(app, t, i),
         Cmd::SlotWin(t, c) => {
             let was = std::mem::replace(&mut app.state.selected_mixer, t);
@@ -4263,7 +4301,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
     let grid_w = grid.map_or(1400.0, |g| g.w);
     let grid_wh = grid.map_or((1400.0, 800.0), |g| (g.w, g.h));
     let msg = match cmd {
-        Cmd::Nothing | Cmd::LuneKey(_) | Cmd::LuneTrack(_) | Cmd::Lune(_) | Cmd::Pick(..) | Cmd::Browser(_) | Cmd::Plugin(_) | Cmd::Project(_) | Cmd::Rack(_) | Cmd::Tempo(_) | Cmd::Mixer(_) | Cmd::SlotWin(..) | Cmd::Param(_) | Cmd::EditEvents(..) | Cmd::EditEventsWindow(..) | Cmd::Events(_) | Cmd::Preset(_) | Cmd::Misc(..) | Cmd::PluginMenu(..) | Cmd::PluginDetach(..) | Cmd::Detach(..) | Cmd::PluginCpu(..) | Cmd::ChannelState(_) | Cmd::SetIcon(..) | Cmd::Piano(_) | Cmd::Audio(_) | Cmd::Cpu(_) | Cmd::MetronomeSound(_) | Cmd::MetronomeVolume(_) | Cmd::Record(_) | Cmd::RecPrecountBars(_) | Cmd::OneClick(..) | Cmd::OneClickEditor | Cmd::Rec(_) | Cmd::ContinuousScrolling | Cmd::Pattern(_) | Cmd::ClockMode(_) | Cmd::ClockBeat(_) | Cmd::Toolbar(_) | Cmd::ToolbarPreset(_) | Cmd::ToolbarSave | Cmd::ToolbarDelete | Cmd::Arrange(_) | Cmd::Wallpaper | Cmd::BackColor(_) | Cmd::TimeSig(..) | Cmd::AddSignature | Cmd::MarkerSigAt(_) | Cmd::MarkerEveryMenu | Cmd::Bar(..) | Cmd::PanningLaw(_) | Cmd::TimeMode(_) | Cmd::Timebase(_) | Cmd::KeyMarkerMenu | Cmd::KeyRoot(_) | Cmd::PerfPrepare | Cmd::PerfMarkerPick(..) => None,
+        Cmd::Nothing | Cmd::Reference(_) | Cmd::VoiceTrack | Cmd::LuneKey(_) | Cmd::LuneTrack(_) | Cmd::Lune(_) | Cmd::Pick(..) | Cmd::Browser(_) | Cmd::Plugin(_) | Cmd::Project(_) | Cmd::Rack(_) | Cmd::Tempo(_) | Cmd::Mixer(_) | Cmd::SlotWin(..) | Cmd::Param(_) | Cmd::EditEvents(..) | Cmd::EditEventsWindow(..) | Cmd::Events(_) | Cmd::Preset(_) | Cmd::Misc(..) | Cmd::PluginMenu(..) | Cmd::PluginDetach(..) | Cmd::Detach(..) | Cmd::PluginCpu(..) | Cmd::ChannelState(_) | Cmd::SetIcon(..) | Cmd::Piano(_) | Cmd::Audio(_) | Cmd::Cpu(_) | Cmd::MetronomeSound(_) | Cmd::MetronomeVolume(_) | Cmd::Record(_) | Cmd::RecPrecountBars(_) | Cmd::OneClick(..) | Cmd::OneClickEditor | Cmd::Rec(_) | Cmd::ContinuousScrolling | Cmd::Pattern(_) | Cmd::ClockMode(_) | Cmd::ClockBeat(_) | Cmd::Toolbar(_) | Cmd::ToolbarPreset(_) | Cmd::ToolbarSave | Cmd::ToolbarDelete | Cmd::Arrange(_) | Cmd::Wallpaper | Cmd::BackColor(_) | Cmd::TimeSig(..) | Cmd::AddSignature | Cmd::MarkerSigAt(_) | Cmd::MarkerEveryMenu | Cmd::Bar(..) | Cmd::PanningLaw(_) | Cmd::TimeMode(_) | Cmd::Timebase(_) | Cmd::KeyMarkerMenu | Cmd::KeyRoot(_) | Cmd::PerfPrepare | Cmd::PerfMarkerPick(..) => None,
         Cmd::NotYet(name) => Some(format!("{name}: not available yet")),
         Cmd::Tool(t) => {
             s.playlist.tool = t;
@@ -5038,13 +5076,20 @@ fn next_track(app: &mut App) -> String {
     let Some(part) = todo.pop() else {
         let what = if dir.to_string_lossy().ends_with(" clips") { "clip" } else { "track" };
         let m = format!("Exported {written} {what}{} to {}", if *written == 1 { "" } else { "s" }, dir.display());
+        let files = *written;
         app.playlist_render = None;
+        if let Some(r) = app.release.take() {
+            return app.release_done(r, files);
+        }
         return m;
     };
     let (dir, mine): (PathBuf, Vec<Clip>) = (dir.clone(), audible.iter().filter(|c| part.tracks.contains(&c.track)).copied().collect());
     let s = &app.state;
     let t = part.tracks[0];
-    let job = render_job(s, &dir, &part.name, part.end, part.ring);
+    let mut job = render_job(s, &dir, &part.name, part.end, part.ring);
+    if app.release.is_some() {
+        (job.options.wav_depth, job.options.rate) = (crate::release_ui::DEPTH, crate::release_ui::RATE);
+    }
     let mut p = crate::rack::play_project(s);
     if let Some(arr) = p.arrangement_mut() {
         arr.clips = mine;
@@ -5199,7 +5244,10 @@ impl App {
             }
             (Render::Freeze { rows, mixer, file, to: 0 }, Ok(_)) => crate::lune_tracks::bounce_place(&mut self.state, &rows, mixer, &file),
             (Render::Freeze { rows, mixer, file, to }, Ok(_)) => crate::lune_tracks::freeze_place(&mut self.state, &rows, mixer, &file, to),
-            (Render::Tracks { .. }, Err(e)) => format!("Export tracks: {e}"),
+            (Render::Tracks { .. }, Err(e)) => {
+                self.release = None;
+                format!("Export tracks: {e}")
+            }
             (Render::Armed { .. }, Err(e)) => format!("Render armed tracks: {e}"),
             (Render::Armed { at }, Ok((_, files))) => crate::disk_rec_menu::place(&mut self.state, at, &files),
             (Render::Consolidate { a, b, used, track, file }, Ok((_, files))) => match files.first() {

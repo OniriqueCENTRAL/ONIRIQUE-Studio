@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 use os_ui::kit::lemon as lk;
 use os_ui::kit::{self, Dir};
-use os_ui::{Color, Font, Rect};
+use os_ui::{lang, Color, Font, Rect};
 
 use crate::app::{Action, State, Ui};
 use crate::plugin_db::{self as db, Col, Prefer};
@@ -358,7 +358,7 @@ fn import_page(s: &State) -> Vec<Group> {
             rows.push(txt(format!("{} was found. Its files and settings stay as they are: they are copied, not moved.", f.version)));
             rows.push(Row::Gap(6.0));
             let counts = [(f.templates.len(), "Templates"), (f.mixer.len(), "Mixer presets, with their plugins and settings"), (f.themes.len(), "Themes"), (f.folders.len(), "Browser folders"), (f.recent.len(), "Recent projects")];
-            rows.extend(counts.iter().map(|(n, what)| txt(format!("{n:>4}   {what}"))));
+            rows.extend(counts.iter().map(|(n, what)| txt(format!("{n:>4}   {}", os_ui::lang::tr(what)))));
             if f.away > 0 {
                 rows.push(Row::Text(format!("{} more browser folders are on a drive that is not connected: import again once it is.", f.away), true));
             }
@@ -823,10 +823,9 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                 combo("Off", 146.0, "Colorful waveforms"),
             ]),
             gf("Language", false, vec![
-                combo("English (US) (en)", 176.0, "Language"),
+                combo("Automatic", 176.0, "Language"),
                 combo("English", 176.0, "Note names"),
                 combo("Sharps - #", 96.0, "Black notes"),
-                Buttons(vec![("Update languages", 138.0)]),
             ]),
             gf("Input", false, vec![
                 combo("Multi-button mouse", 136.0, "Optimize for"),
@@ -1035,7 +1034,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                 format!("PPQ {}, tempo {:.3}", s.session.project.ppq, s.tempo()),
                 format!("Channels {}, patterns {}, mixer tracks {}", s.session.project.channels.len(), s.session.project.patterns.len(), s.session.project.mixer.len()),
                 format!("Output device: {}", st.device),
-                format!("Device rate: {:?}", st.rate),
+                format!("Device rate: {}", st.rate.map_or("closed".into(), |r| format!("{r} Hz"))),
                 format!("Instruments listed: {}, effects listed: {}", s.plugdb.lists.gens.len(), s.plugdb.lists.fx.len()),
             ];
             lines.extend(s.plugdb.lists.gens.iter().map(|e| format!("  {} ({})", e.label, db::format_label(e.format))));
@@ -1076,11 +1075,11 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
             .flatten()
             .collect()),
             g("Licence", vec![
-                Big("ONIRIQUE Studio needs no account.".into()),
+                Big("ONIRIQUE Studio asks for a free ONIRIQUE account.".into()),
                 txt("It is free software: you can redistribute it and/or modify it under the terms"),
                 txt("of the GNU General Public License, version 3 or (at your option) any later version."),
                 txt("It comes with ABSOLUTELY NO WARRANTY. Licence: https://www.gnu.org/licenses/"),
-                txt("No registration and no usage data. Release builds ask GitHub for updates"),
+                txt("A build from its source code asks for none. No usage data. It asks onirique.store for updates"),
                 txt("(Settings > General > Updates); a build from source never goes online."),
             ]),
         ],
@@ -1634,6 +1633,8 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
         Row::Buttons(bs) => {
             let mut x = x0;
             for &(label, w) in bs {
+                // As wide as its words ask, in any language.
+                let w = w.max(ui.c.text_width(Font::new(13), label) + 16.0);
                 let b = Rect::new(x, y + 4.0, w, 28.0);
                 // Show ASIO panel works while an ASIO driver is open.
                 let waits = label == SHOW_ASIO_PANEL && !s.settings.asio_open;
@@ -1846,14 +1847,16 @@ fn paint_row_at(ui: &mut Ui, s: &State, group: &'static str, row: &Row, g: Rect,
         // Four lines of small grey text at the bottom left, beside the Reset working time button (spec:
         // ui/settings-choices.md "Info"), which sits at the bottom right and is drawn as a `Row::Buttons` there.
         Row::InfoFooter(lines) => {
-            let bx = g.right() - 8.0 - 150.0;
+            // As wide as `Row::Buttons` makes it.
+            let w = (ui.c.text_width(Font::new(13), RESET_WORK_TIME) + 16.0).max(150.0);
+            let bx = g.right() - 8.0 - w;
             let by = y + h - 36.0;
             for (i, line) in lines.iter().enumerate() {
                 let ly = y + 4.0 + i as f32 * FOOTER_LINE_H;
                 let right = if ly + FOOTER_LINE_H > by + 4.0 { bx - 12.0 } else { g.right() - 8.0 };
                 ui.c.text_clip(Font::new(13), x0, ly, right - x0, t.text_dim, line);
             }
-            paint_row_at(ui, s, group, &Row::Buttons(vec![(RESET_WORK_TIME, 150.0)]), g, by, 36.0, bx - g.x - 12.0);
+            paint_row_at(ui, s, group, &Row::Buttons(vec![(RESET_WORK_TIME, w)]), g, by, 36.0, bx - g.x - 12.0);
         }
         Row::DataFolder => super::data_folder::paint_row(ui, s, row, g, x0, y, h),
         Row::FactoryFolder => super::factory_folder::paint_row(ui, g, x0, y, h),
@@ -1972,7 +1975,7 @@ pub fn wrap(ui: &mut Ui, f: Font, text: &str, w: f32) -> Vec<(usize, usize)> {
         loop {
             let (mut x, mut end, mut space) = (0.0, start, None);
             while end < chars.len() {
-                let cw = ui.c.text_width(f, chars[end].encode_utf8(&mut [0; 4]));
+                let cw = lang::raw(|| ui.c.text_width(f, chars[end].encode_utf8(&mut [0; 4])));
                 if x + cw > w && end > start {
                     break;
                 }

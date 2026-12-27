@@ -61,10 +61,11 @@ pub struct Part {
     pub gain: f64,
 }
 
-/// A take levelled: its channels, and the largest cut and boost a word got (dB).
+/// A take levelled: its channels, the gain of every 10 ms, and the largest cut and boost a word got (dB).
 #[derive(Debug, Clone)]
 pub struct Levelled {
     pub channels: Vec<Vec<f32>>,
+    pub gains: Vec<f32>,
     pub cut: f64,
     pub boost: f64,
 }
@@ -192,7 +193,7 @@ impl Take {
             out.iter_mut().flatten().for_each(|x| *x *= 0.989 / peak);
         }
         let spoken = || self.words.iter().zip(&gain).filter(|(w, _)| w.voice).map(|(_, g)| *g);
-        Some(Levelled { channels: out, cut: spoken().fold(0.0, f64::min), boost: spoken().fold(0.0, f64::max) })
+        Some(Levelled { channels: out, gains: smoothed.iter().map(|g| *g as f32).collect(), cut: spoken().fold(0.0, f64::min), boost: spoken().fold(0.0, f64::max) })
     }
 
     /// The gain of every frame: each word's, reaching into the gaps around it, and the gaps at the lower of the two

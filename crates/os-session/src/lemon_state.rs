@@ -134,6 +134,10 @@ pub fn events_in(s: &crate::session::Session, plugins: &Plugins, looks: &Looks) 
     v.push(note_locks(looks));
     v.push(lune_strips(s));
     v.push(versions(s));
+    v.extend(lyrics(&s.project.lyrics));
+    if !s.project.reference.is_empty() {
+        v.push(Event::new(lemon::REFERENCE, Value::var([&[LAYOUT], s.project.reference.as_bytes()].concat())));
+    }
     v.push(features(s));
     v.push(object_ids(s));
     v
@@ -225,6 +229,14 @@ pub fn apply_session(s: &mut crate::session::Session, file: &FlpFile) {
                 tr.versions = os_model::Versions { now, kept };
             }
         }
+    }
+    if let Some(d) = read(lemon::LYRICS) {
+        let mut r = Reader(&d[1..]);
+        let starts = (0..r.u32().unwrap_or(0)).map_while(|_| Some((r.u32()?, r.u32()?))).collect();
+        s.project.get_mut().lyrics = os_model::lyrics::Lyrics { starts, text: String::from_utf8_lossy(r.0).into_owned() };
+    }
+    if let Some(d) = read(lemon::REFERENCE) {
+        s.project.get_mut().reference = String::from_utf8_lossy(&d[1..]).into_owned();
     }
     if let Some(d) = read(lemon::ICONS) {
         read_icons(s, &d[1..]);
@@ -435,6 +447,14 @@ fn track_locks(s: &crate::session::Session) -> Event {
         b.extend_from_slice(&n.to_le_bytes());
     }
     Event::new(lemon::TRACK_LOCKS, Value::var(b))
+}
+
+/// [`lemon::LYRICS`]: a u32 count, for each line placed its number and song tick (u32), then the text. None without any.
+fn lyrics(l: &os_model::lyrics::Lyrics) -> Option<Event> {
+    let mut b = start(l.starts.len());
+    l.starts.iter().flat_map(|p| [p.0, p.1]).for_each(|n| b.extend_from_slice(&n.to_le_bytes()));
+    b.extend_from_slice(l.text.as_bytes());
+    (*l != Default::default()).then(|| Event::new(lemon::LYRICS, Value::var(b)))
 }
 
 /// [`lemon::VERSIONS`]: a u32 count, then per playlist track that has several its arrangement and track (u16, 0-based),

@@ -1229,6 +1229,8 @@ pub struct Settings {
     pub pdc_off: bool,
     pub performance: Option<bool>,
     pub data_folder: Option<os_model::DataFolder>,
+    pub lyrics: os_model::lyrics::Lyrics,
+    pub reference: String,
 }
 
 impl Settings {
@@ -1247,6 +1249,8 @@ impl Settings {
             pdc_off: p.pdc_off,
             performance: p.performance,
             data_folder: p.data_folder.clone(),
+            lyrics: p.lyrics.clone(),
+            reference: p.reference.clone(),
         }
     }
 
@@ -1257,6 +1261,7 @@ impl Settings {
             (self.swing, self.main_volume, self.main_pitch, self.bar, self.bar_as_signature, self.info);
         (p.panning_law, p.play_truncated, p.pdc_off) = (self.panning_law, self.play_truncated, self.pdc_off);
         (p.performance, p.data_folder) = (self.performance, self.data_folder);
+        (p.lyrics, p.reference) = (self.lyrics, self.reference);
     }
 }
 

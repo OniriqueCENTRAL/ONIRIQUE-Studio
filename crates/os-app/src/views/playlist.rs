@@ -8,7 +8,7 @@
 use os_model::{AutoMode, Clip, ClipSource, TimeMarker};
 use os_ui::kit::lemon as lk;
 use os_theme::waves::Waves;
-use os_ui::{Color, Font, Rect};
+use os_ui::{lang, Color, Font, Rect};
 
 use super::{resize_zones, rgb, window_body, FrameInfo};
 use crate::app::{Action, Seg, State, Ui, Win};
@@ -129,7 +129,8 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     if s.lune.on {
         super::lune::rulers_head(ui, s, head_x, head_w + 1.0, &rulers(s, cover));
     } else {
-        leveler_key(ui, s, Rect::new(head_x, client.y + 1.0, 108.0, 38.0));
+        leveler_key(ui, s, Rect::new(head_x, client.y + 1.0, 108.0, 21.0));
+        takes_key(ui, s, Rect::new(head_x, client.y + 23.0, 108.0, 16.0));
     }
 
     // Arrangement geometry.
@@ -272,6 +273,11 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
             let (y0, y1) = (g.y_of(t0.min(t1)), g.y_of(t0.max(t1)) + g.rows.height(t0.max(t1)) - 3.0);
             ui.c.fill_rect(Rect::new(x - 0.5, y0, 1.5, y1 - y0), Color::rgb(0xff7a5a));
         }
+        Some(Overlay::Take { track, t0, t1 }) => {
+            let r = Rect::span(g.x_of(t0 as f32), g.x_of(t1 as f32), g.y_of(track), g.y_of(track) + g.rows.height(track) - 3.0);
+            ui.c.fill_rect(r, t.tx(0xffffff).with_alpha(60));
+            ui.c.stroke_rrect(r, 2.0, 1.5, t.pill);
+        }
         None => {}
     }
     // Playhead; Lune shows it standing too.
@@ -312,7 +318,7 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
 fn leveler_key(ui: &mut Ui, s: &State, strip: Rect) {
     let t = ui.t;
     let (label, lit) = crate::leveler_ui::label(s);
-    let hov = ui.hit(strip, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word");
+    let hov = ui.hit(strip, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word (right-click: hides the curves)");
     let accent = t.h(0xf3b234);
     let face = if lit { t.track_header.mix(accent, 0.3) } else if hov { t.track_header.shade(0.08) } else { t.track_header };
     ui.c.fill_rrect(strip, if super::lemon(ui) { lk::r_btn(t) } else { 3.0 }, face);
@@ -326,6 +332,16 @@ fn leveler_key(ui: &mut Ui, s: &State, strip: Rect) {
     } else {
         ui.c.text_center(Font::new(13).bold(), strip, ink, &label);
     }
+}
+
+/// The TAKES key under it (`crate::takes_ui`).
+fn takes_key(ui: &mut Ui, s: &State, r: Rect) {
+    let t = ui.t;
+    let hov = ui.hit(r, Action::PlTakes, crate::takes_ui::HINT);
+    let on = s.playlist.takes;
+    let face = if on { t.track_header.mix(t.pill, 0.45) } else if hov { t.track_header.shade(0.08) } else { t.track_header };
+    ui.c.fill_rrect(r, if super::lemon(ui) { lk::r_btn(t).min(r.h / 2.0) } else { 3.0 }, face);
+    ui.c.text_center(Font::new(12).bold(), r, if on || hov { t.tx(0xffffff) } else { t.text }, "TAKES");
 }
 
 /// The nine tools and the stretch mode's button, the window's left edge at `x`.
@@ -573,7 +589,7 @@ fn picker(ui: &mut Ui, s: &State, p: Rect) {
         icons::draw(ui.c, source_icon(s, src, pl::source_kind(&s.session, src)), Rect::new(row.x + 4.0, title.cy() - 6.0, 12.0, 12.0), ic);
         let nf = Font::new(14);
         let ty = title.cy() - ui.c.cap_mid(nf);
-        ui.c.text_clip(nf, row.x + 20.0, ty, row.w - 23.0, ic, &pl::source_name(&s.session, src));
+        lang::raw(|| ui.c.text_clip(nf, row.x + 20.0, ty, row.w - 23.0, ic, &pl::source_name(&s.session, src)));
         if src == cur {
             let ax = list.x - 1.0;
             let mark = if lemon { ui.t.accent } else { Color::rgb(0xe64363) };
@@ -899,7 +915,7 @@ fn markers_paint(ui: &mut Ui, s: &State, g: &PGeom, lane: Rect) {
         marker_glyph(ui, m.kind, x, top + 8.0);
         let tx = x + 3.0 + pl::marker_icon(m.kind).0;
         let label = crate::perform_ui::pad_name(s, m).unwrap_or_else(|| marker_label(m));
-        ui.c.text_clip(Font::new(12), tx, lane.y + 1.0, right - tx, t.text, &label);
+        lang::raw(|| ui.c.text_clip(Font::new(12), tx, lane.y + 1.0, right - tx, t.text, &label));
     }
     ui.c.pop_clip();
 }
@@ -935,7 +951,7 @@ fn lune_lane(ui: &mut Ui, s: &State, g: &PGeom, l: &super::lune::Rulers, f: &Fra
             let tx = x + 5.0 + pl::marker_icon(m.kind).0;
             let f = Font::new(13).bold();
             let y = b.cy() - ui.c.cap_mid(f);
-            ui.c.text_clip(f, tx, y, (b.right() - tx - 2.0).max(0.0), Color::rgb(0xd5dadc), &label);
+            lang::raw(|| ui.c.text_clip(f, tx, y, (b.right() - tx - 2.0).max(0.0), Color::rgb(0xd5dadc), &label));
         }
     }
     let x = g.x_of(if f.playing && f.song { f.tick as f32 } else { s.session.song_pos as f32 });
@@ -1283,7 +1299,7 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
         if let Some(p) = crate::clip_props::pitch_label(c).filter(|_| kind == PickKind::Audio) {
             name = format!("{name} {p}");
         }
-        ui.c.text_clip(nf, inner.x + 14.0, ty, inner.w - 16.0, ic, &name);
+        lang::raw(|| ui.c.text_clip(nf, inner.x + 14.0, ty, inner.w - 16.0, ic, &name));
     }
     if own.is_some() && ui.c.visible(body_r) {
         beat_lines(ui, g, &body_at);
@@ -1302,6 +1318,7 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
                 // Colorful waveforms colour a clip that plays; a muted one keeps its grey.
                 let waves = (!c.muted && dark.is_none()).then(|| crate::waves::current(t));
                 waveform(ui, s, g, c, ch, over_foot, col, waves.as_ref().map(|w| (w, &dim as &dyn Fn(Color) -> Color)));
+                level_curve(ui, s, g, c, ch, over_foot, dark.unwrap_or(Color::rgb(0xffffff)));
                 if !c.muted {
                     fades(ui, s, g, i, c, body_at, dim(wave));
                 }
@@ -1409,22 +1426,65 @@ fn pattern_notes(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, n: u16, body: Body
 /// the clip's fades and gain, filled as one anti-aliased shape (§2, §9a). With `colours` (the colourful waveforms
 /// setting, and how the clip dims its colours) each column takes the colour of the frames behind it.
 #[allow(clippy::too_many_arguments)]
+/// Milliseconds of its sample a clip runs through in a tick.
+fn src_per_tick(s: &State, c: &Clip) -> f64 {
+    pl::to_src(&s.session, c.source, 1.0) * pl::clip_pitch_speed(&s.session, c)
+}
+
+/// The sample's millisecond `d` px into a clip's body, or `None` past its window. A reversed clip is drawn from its
+/// window's end backwards, and a pitch that changes the speed runs through the sample that much faster, stopping at the
+/// window's end: the drawing shows what plays (spec: ui/audio-clip-pitch-reverse.md "What the owner sees").
+fn src_at(s: &State, g: &PGeom, c: &Clip) -> impl Fn(f64) -> Option<f64> {
+    let (w0, w1) = pl::window(&s.session, c);
+    let (rev, k) = (c.reversed(), src_per_tick(s, c) / g.ppt64());
+    move |d| {
+        let ms = d * k;
+        (ms <= w1 - w0 + 1e-9).then_some(if rev { w1 - ms } else { w0 + ms })
+    }
+}
+
+/// What the LEVELER did to a clip's take, word by word: up from the middle where it raised it, down where it lowered
+/// it, 12 dB being the whole half. A voice recorded low moves by a pixel or two: its wave alone doesn't show it.
+fn level_curve(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, col: Color) {
+    if s.playlist.levelled.is_empty() {
+        return;
+    }
+    let path = s.session.project.channel(ch).and_then(|chan| chan.sample_path.as_deref());
+    let Some(gains) = path.and_then(|p| s.playlist.levelled.get(p)) else { return };
+    let Some(area) = ui.c.paint_bounds() else { return };
+    let (at, px) = (src_at(s, g, c), 1.0 / f64::from(ui.c.scale.max(1.0)));
+    let mid = f64::from(body.r.y) + f64::from(body.r.h) / 2.0;
+    let half = f64::from(body.r.h) / 2.0 - 2.0;
+    // Columns counted from the body's left edge, as the wave's.
+    let j0 = ((f64::from(area.x) - body.x) / px - 3.0).floor().max(0.0) as usize;
+    let j1 = ((f64::from(area.right()).min(body.x + body.w) - body.x) / px + 3.0).ceil().max(0.0) as usize;
+    let mut before = None;
+    for j in j0..j1 {
+        let d = j as f64 * px;
+        let (Some(a), x) = (at(d), pl::snap(body.x + d)) else { break };
+        let b = at(d + px).unwrap_or(a);
+        let (a, b) = ((a.min(b) / 10.0).max(0.0) as usize, (a.max(b) / 10.0).max(0.0) as usize);
+        let Some(seen) = gains.get(a..=b.min(gains.len().saturating_sub(1))).filter(|v| !v.is_empty()) else { break };
+        let gain = seen.iter().fold(0f32, |m, v| if v.abs() > m.abs() { *v } else { m });
+        let y = mid - f64::from(gain.clamp(-12.0, 12.0)) / 12.0 * half;
+        let w = px as f32;
+        ui.c.fill_rect(Rect::new(x, y.min(mid) as f32, w, (y - mid).abs() as f32), col.with_alpha(60));
+        // The line joins the column before it.
+        let from = before.unwrap_or(y);
+        ui.c.fill_rect(Rect::new(x, (y.min(from) - 0.6) as f32, w, ((y - from).abs() + 1.2) as f32), col);
+        before = Some(y);
+    }
+}
+
 fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, col: Color, colours: Option<(&Waves, &dyn Fn(Color) -> Color)>) {
     let Some(path) = s.session.project.channel(ch).and_then(|chan| chan.sample_path.clone()) else { return };
     let Some(w) = s.session.samples.wave(&s.session.settings, &path) else { return };
     let Some(area) = ui.c.paint_bounds() else { return };
-    // A reversed clip is drawn from its window's end backwards, and a pitch that changes the speed runs through the
-    // sample that much faster, stopping at the window's end: the drawing shows what plays (spec:
-    // ui/audio-clip-pitch-reverse.md "What the owner sees").
     let (w0, w1) = pl::window(&s.session, c);
     let rev = c.reversed();
     let ppt = g.ppt64();
-    let ms_per_tick = pl::to_src(&s.session, c.source, 1.0) * pl::clip_pitch_speed(&s.session, c);
-    // The sample's millisecond `d` px into the body, or `None` past the window.
-    let at = move |d: f64| -> Option<f64> {
-        let ms = d / ppt * ms_per_tick;
-        (ms <= w1 - w0 + 1e-9).then_some(if rev { w1 - ms } else { w0 + ms })
-    };
+    let ms_per_tick = src_per_tick(s, c);
+    let at = src_at(s, g, c);
     let frames_per_ms = f64::from(w.rate) / 1000.0;
     let br = body.r;
     let mid = f64::from(br.y) + f64::from(br.h) / 2.0;
@@ -1847,7 +1907,8 @@ fn header(ui: &mut Ui, s: &State, g: &PGeom, row: u16, heads: Rect) {
     }
     if !editing {
         let name_w = if short { hr.w - 26.0 } else { hr.w - 4.0 } - (name_x - hr.x - 2.0);
-        ui.c.text_clip(Font::new(16), name_x, hr.y + 1.0, name_w, text, &pl::track_name(&s.session, row));
+        let name = pl::track_name(&s.session, row);
+        lang::own(&name, || ui.c.text_clip(Font::new(16), name_x, hr.y + 1.0, name_w, text, &name));
     }
     if !short {
         ui.c.text(Font::new(14), hr.x + 14.0, led.y - 6.0, text.shade(-0.2), "...");

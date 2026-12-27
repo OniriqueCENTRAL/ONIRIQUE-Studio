@@ -9,7 +9,7 @@
 
 use os_theme::design::lemon as brand;
 use os_ui::kit::{self, lemon as lk};
-use os_ui::{tabler, Color, Font, Rect};
+use os_ui::{lang, tabler, Color, Font, Rect};
 
 use super::lemon;
 use crate::app::{Action, State, Ui};
@@ -112,8 +112,9 @@ fn msg_box(ui: &mut Ui, s: &State, m: &Modal, msg: &Msg) {
     let t = ui.t;
     let lemon = lemon(ui);
     let font = Font::new(14);
-    let lines = wrap(ui, font, &msg.text, MAX_W - TEXT_X - TEXT_R);
-    let text_w = lines.iter().map(|l| line_width(ui, font, l)).fold(0.0, f32::max);
+    let text: Vec<(String, bool)> = msg.text.iter().map(|(s, hi)| (lang::tr(s).into_owned(), *hi)).collect();
+    let lines = lang::raw(|| wrap(ui, font, &text, MAX_W - TEXT_X - TEXT_R));
+    let text_w = lang::raw(|| lines.iter().map(|l| line_width(ui, font, l)).fold(0.0, f32::max));
     let bf = Font::new(13);
     let widths: Vec<f32> = (0..msg.buttons.len()).map(|i| (ui.c.text_width(bf, msg.label(i)) + 28.0).max(BTN_W).round()).collect();
     let buttons_w = widths.iter().sum::<f32>() + 6.0 * widths.len().saturating_sub(1) as f32;
@@ -135,7 +136,7 @@ fn msg_box(ui: &mut Ui, s: &State, m: &Modal, msg: &Msg) {
                 (true, false) => t.h(0xff9e00),
                 _ => t.text,
             };
-            x += ui.c.text(font, x, y, col, run);
+            x += lang::raw(|| ui.c.text(font, x, y, col, run));
         }
     }
     let by = body.bottom() + 20.0;
@@ -575,6 +576,10 @@ fn well(ui: &mut Ui, r: Rect, line: Option<Color>) {
 
 /// A one-line text field: the text (scrolled so the caret shows), the selection or the caret while focused.
 pub(super) fn field(ui: &mut Ui, r: Rect, fl: &Field, focused: bool, h: DHit, hint: &'static str) {
+    lang::raw(|| field_raw(ui, r, fl, focused, h, hint));
+}
+
+fn field_raw(ui: &mut Ui, r: Rect, fl: &Field, focused: bool, h: DHit, hint: &'static str) {
     let t = ui.t;
     let lemon = lemon(ui);
     hit(ui, r, h, hint);

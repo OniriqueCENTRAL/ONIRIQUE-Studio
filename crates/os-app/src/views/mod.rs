@@ -37,6 +37,8 @@ pub mod touch;
 pub mod events;
 pub mod theme_preview;
 pub mod lune;
+pub mod lyrics;
+pub mod release;
 pub mod toolbar;
 pub mod typein;
 
@@ -250,6 +252,8 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
             Win::Events => ui.part(Seg::Win(win), a, |ui| events::paint(ui, s, f)),
             Win::Container => ui.part(Seg::Win(win), a, |ui| container::paint(ui, s, f)),
             Win::PluginPalette => ui.part(Seg::Win(win), a, |ui| plugin_palette::paint(ui, s, f)),
+            Win::Release => ui.part(Seg::Win(win), a, |ui| release::paint(ui, s)),
+            Win::Lyrics => ui.part(Seg::Win(win), a, |ui| lyrics::paint(ui, s, f)),
             _ => {}
         }
         browser::paint_drop_glows(ui, s, win);

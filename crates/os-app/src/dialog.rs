@@ -128,6 +128,10 @@ pub enum Then {
     RecordTo(u16),
     /// The loudspeakers' correction (`crate::lune`).
     Correction,
+    /// The release's folder (`crate::release_ui`).
+    Release,
+    /// The reference track's file (`crate::reference_ui`).
+    Reference,
     /// FILE ▸ Export all playlist track groups...: the rendering folder (`crate::group_export`).
     GroupExport,
     /// "Confirm save as" over the Export form: Yes renders over the files there (`App::export_replace`).
@@ -155,6 +159,12 @@ pub enum Then {
     PerfMarkers(u8, u8),
     /// The update offered (`crate::update`): Install (Yes), Skip this version (No) or Later (Cancel).
     Update(crate::update::Found),
+    /// A dropped song's tempo (its bits), key and clip, for the project (`crate::song_ui`).
+    Song(u64, Option<(u8, bool)>, u32),
+    /// The account's box (`crate::account`).
+    Account,
+    /// An export sent to ONIRIQUE CLOUD: its address.
+    Cloud(String),
     /// Merge automation clips' links question for these clips (`crate::playlist_merge::links_chosen`): Keep the first
     /// clip's links (Yes), Merge all links (No), Delete all links (Ok) or Cancel.
     MergeAutomation(Vec<usize>),

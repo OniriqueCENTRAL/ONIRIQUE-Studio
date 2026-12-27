@@ -41,6 +41,7 @@
 //! `preview` plays one note once on the previews' stream, whose engines host no plugins: previews of plugin channels
 //! play as timed live notes.
 
+use os_dsp::loudness::{Loudness, Reading};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -143,6 +144,11 @@ pub struct Shared {
     pace: Mutex<Option<Pace>>,
     /// Peaks per mixer track (L, R) since the mixer meters last read them (`TrackPeaks`).
     tracks: Mutex<TrackPeaks>,
+    /// Loudness of the playback since it started, and of the last export.
+    loud: Mutex<Option<Loudness>>,
+    export_loud: Mutex<Option<Reading>>,
+    /// The reference track, heard in place of the mix (`crate::reference`).
+    reference: Mutex<crate::reference::Choice>,
     /// Device blocks the queue could not fill since the program started.
     underruns: AtomicU64,
     /// Those of them that cut into sound: the block before the gap, or the one rendered with it, was not silent
@@ -735,6 +741,23 @@ impl Transport {
         if self.shared.exporting.load(Ordering::Acquire) {
             self.shared.export_abort.store(true, Ordering::Release);
         }
+    }
+
+    /// Loudness of the playback since it started (none yet: silence).
+    pub fn loudness(&self) -> Reading {
+        self.shared.loud.lock().ok().and_then(|l| l.as_ref().map(Loudness::reading)).unwrap_or_default()
+    }
+
+    /// The reference track, and whether it is heard in place of the mix.
+    pub fn set_reference(&self, c: crate::reference::Choice) {
+        if let Ok(mut r) = self.shared.reference.lock() {
+            *r = c;
+        }
+    }
+
+    /// The last export's loudness, once.
+    pub fn take_export_loudness(&self) -> Option<Reading> {
+        self.shared.export_loud.lock().ok().and_then(|mut l| l.take())
     }
 
     /// The running export's progress, or its outcome once (then `Idle` again).
@@ -1357,6 +1380,7 @@ struct Feeder {
     epoch: u64,
     epoch_at: u64,
     fade_in: bool,
+    swap: crate::reference::Swap,
 }
 
 /// Frames a stream keeps queued beyond a device block of `block` frames (see `MARGIN_MIN`).
@@ -1372,7 +1396,7 @@ impl Feeder {
             v.retain(|w| w.strong_count() > 0);
             v.push(Arc::downgrade(&voices));
         }
-        Feeder { slot, queue, shared, ctl, hosts, meters: true, rate, busy: Duration::ZERO, rendered: 0, voices, epoch: 0, epoch_at: 0, fade_in: false }
+        Feeder { slot, queue, shared, ctl, hosts, meters: true, rate, busy: Duration::ZERO, rendered: 0, voices, epoch: 0, epoch_at: 0, fade_in: false, swap: Default::default() }
     }
 
     /// Renders whole ticks until the queue holds one device block (`block` frames before the device has asked) and
@@ -1390,6 +1414,11 @@ impl Feeder {
                 reset_some(&self.hosts, bits);
             }
             (self.epoch, self.epoch_at, self.fade_in) = (slot.epoch, self.queue.written.load(Ordering::Relaxed), slot.fade_in);
+            if self.meters && self.ctl.report.load(Ordering::Relaxed) {
+                if let Ok(mut l) = self.shared.loud.lock() {
+                    *l = Some(Loudness::new(self.rate));
+                }
+            }
         }
         match slot.engine.as_mut() {
             Some(e) => self.render(e, block, t0),
@@ -1434,9 +1463,21 @@ impl Feeder {
                     frames += s.len() as u64 / w;
                     peak = s.iter().fold(peak, |m, x| m.max(x.abs()));
                     let at = self.queue.written.load(Ordering::Relaxed) / w;
-                    self.queue.push(s, tick, frame, held, tick_frames);
                     // The playback's meters wait for the device to play this tick.
-                    if self.meters && self.ctl.report.load(Ordering::Relaxed) {
+                    let ours = self.meters && self.ctl.report.load(Ordering::Relaxed);
+                    let mut heard = s;
+                    if ours {
+                        let mut mix = os_dsp::loudness::SILENT;
+                        if let Some(l) = self.shared.loud.lock().ok().as_mut().and_then(|l| l.as_mut()) {
+                            l.push(s, w as usize);
+                            mix = l.reading().integrated;
+                        }
+                        if let Ok(c) = self.shared.reference.lock() {
+                            heard = self.swap.run(s, w as usize, frame, held, mix, self.rate, &c).unwrap_or(s);
+                        }
+                    }
+                    self.queue.push(heard, tick, frame, held, tick_frames);
+                    if ours {
                         if let Ok(mut t) = self.shared.tracks.lock() {
                             t.tick(at, e);
                         }
@@ -1690,6 +1731,11 @@ fn export(project: &Project, mode: PlayMode, rate: u32, job: &crate::export::Job
     }
     // The file's length: the song, plus the tail when it rings out.
     let frames = if o.tail == crate::export::Tail::Ring { audio.len() as u64 / 2 } else { len };
+    if job.tracks.is_empty() {
+        if let Ok(mut l) = shared.export_loud.lock() {
+            *l = Some(os_dsp::loudness::measure(&audio, rate));
+        }
+    }
     let files = crate::export::write(job, rate, audio, tracks, len)?;
     Ok((frames as f64 / f64::from(rate), files))
 }

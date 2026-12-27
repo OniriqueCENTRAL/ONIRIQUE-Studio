@@ -29,7 +29,9 @@ pub struct Placed {
 }
 
 /// The windows placed by position: the channel rack, the channel window and the tool windows.
-pub const PLACED: [Placed; 12] = [
+pub const PLACED: [Placed; 14] = [
+    Placed { win: Win::Release, rect: views::release::rect, paint: views::release::bounds, bounds: views::release::bounds, pos: |s| s.release.pos, set_pos: |s, p| s.release.pos = p },
+    Placed { win: Win::Lyrics, rect: views::lyrics::rect, paint: views::lyrics::bounds, bounds: views::lyrics::bounds, pos: |s| s.lyrics.pos, set_pos: |s, p| s.lyrics.pos = p },
     Placed {
         win: Win::ChannelRack,
         rect: views::rack::rect,

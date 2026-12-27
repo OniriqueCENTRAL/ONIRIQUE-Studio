@@ -60,6 +60,10 @@ pub enum Win {
     /// The plugin palette: the searchable list of the installed plugins a pick adds from (Lemon Studio's design: spec
     /// ui/plugin-menu.md §6).
     PluginPalette,
+    /// The lyrics (`crate::lyrics_ui`).
+    Lyrics,
+    /// Export for release (`crate::release_ui`).
+    Release,
     /// A docked hosted-plugin window (a native child window; rack row), stacked with the drawn windows.
     Hosted(usize),
 }
@@ -185,6 +189,8 @@ pub enum Action {
     Perf(crate::perf::PerfAct),
     /// The Tempo tapper's pad and Apply tempo switch (spec: ui/tempo-tapper.md).
     Tapper(crate::tapper::TapAct),
+    Lyrics(crate::lyrics_ui::LyAct),
+    Release(crate::release_ui::RelAct),
     /// The Touch controller's controls (spec: ui/touch-controller.md).
     Touch(crate::touch::TouchAct),
     /// The Strum dialog's switches and buttons (spec: ui/piano-strum.md).
@@ -342,6 +348,10 @@ pub enum Action {
     /// Stretch mode switch in the playlist title (Shift+M, spec: ui/playlist.md §9b).
     PlStretch,
     PlLeveler,
+    /// The TAKES button (`crate::takes_ui`).
+    PlTakes,
+    /// The reference track in place of the mix (`crate::reference_ui`).
+    Reference,
     PlPickTab(crate::playlist::PickKind),
     PlPick(os_model::ClipSource),
     /// Picker list background / footer "+".
@@ -1090,6 +1100,11 @@ pub enum Drag {
 }
 
 impl State {
+    /// The face the labels are drawn in: FL Studio's in Studio, a plain one like LUNA's in Lune.
+    pub fn ui_face(&self) -> os_ui::UiFace {
+        if self.lune.on { os_ui::UiFace::Arial } else { os_ui::UiFace::Segoe }
+    }
+
     // The session's views, for the interface's many readers (`crate::session::Session`).
     pub fn song_mode(&self) -> bool {
         self.session.song_mode()
@@ -1142,6 +1157,9 @@ pub struct State {
     pub perf: crate::perf::Perf,
     /// The Tempo tapper: where it is, the count of taps, the pad's flash.
     pub tapper: crate::tapper::TapperUi,
+    pub lyrics: crate::lyrics_ui::LyricsUi,
+    pub release: crate::release_ui::ReleaseUi,
+    pub reference: crate::reference_ui::RefUi,
     /// The container's window: where it is, which container it shows, the levels its chain plays.
     pub container: crate::container::ContainerUi,
     /// The plugin palette: where it is, what it adds, its search (spec: ui/plugin-menu.md §6).
@@ -1463,7 +1481,7 @@ pub struct App {
     /// Live regions from the last paint.
     live: Vec<(Live, Rect)>,
     /// Playback state the frame shows (see `Shown`).
-    shown: Shown,
+    pub(crate) shown: Shown,
     /// Rects of last frame's overlays (menus, popups...): docked plugin windows are clipped under them.
     overlays: Vec<Rect>,
     /// Each detached window's own hits, mouse and hover while another surface is active (`on_surface`).
@@ -1602,8 +1620,14 @@ pub struct App {
     pub pattern_render: Option<crate::pattern_render::Pending>,
     /// The playlist's Consolidate or Export all playlist tracks, running as an export (`playlist::Render`).
     pub playlist_render: Option<crate::playlist::Render>,
+    /// The release those files are (`crate::release_ui`).
+    pub release: Option<crate::release_ui::Release>,
     /// The LEVELER at work (`crate::leveler_ui`).
     pub leveling: Option<crate::leveler_ui::Run>,
+    /// The ONIRIQUE account (`crate::account`).
+    pub account: crate::account::Account,
+    /// A song just dropped (`crate::song_ui`).
+    pub song: Option<crate::song_ui::Heard>,
     /// What it did, on its panel for a moment.
     pub leveled: Option<(std::time::Instant, String)>,
     /// ONIRIQUE Session, while it is open (`crate::session_app`).
@@ -1734,6 +1758,9 @@ impl App {
                 cpu: crate::cpu::Cpu::saved(),
                 perf: crate::perf::Perf::default(),
                 tapper: Default::default(),
+                lyrics: Default::default(),
+                release: Default::default(),
+                reference: Default::default(),
                 container: Default::default(),
                 palette: Default::default(),
                 touch: Default::default(),
@@ -1851,7 +1878,10 @@ impl App {
             export_reveal: false,
             pattern_render: None,
             playlist_render: None,
+            release: None,
             leveling: None,
+            account: Default::default(),
+            song: None,
             leveled: None,
             session_app: None,
             device_opens: 0,
@@ -2048,6 +2078,7 @@ impl App {
                 if let Some(p) = self.playlist_render.take() {
                     return self.playlist_render_done(p, r);
                 }
+                let loud = self.state.session.transport.take_export_loudness().map(|r| crate::export_form::loud_text(&r).0);
                 self.state.message = Some(match r {
                     Ok((secs, files)) => {
                         if self.export_reveal {
@@ -2056,7 +2087,8 @@ impl App {
                             }
                         }
                         let more = if files.len() > 1 { format!(" + {} more", files.len() - 1) } else { String::new() };
-                        format!("Exported {}:{:02} to {name}{more}", (secs / 60.0) as u32, (secs % 60.0) as u32)
+                        let loud = loud.map_or(String::new(), |l| format!(": {l}"));
+                        format!("Exported {}:{:02} to {name}{more}{loud}", (secs / 60.0) as u32, (secs % 60.0) as u32)
                     }
                     // spec: audio/export.md §1d
                     Err(e) if e.starts_with(crate::export::ABORTED) => e,
@@ -2094,6 +2126,7 @@ impl App {
         // A file saved over is kept as an "overwritten on" backup (spec: ui/settings-choices.md "Backup files").
         crate::backup::keep_overwritten(target, crate::data_folder::backup_folder(&self.state.session, Some(target)));
         crate::project_io::store_samplers(&mut self.state.session);
+        crate::lyrics_ui::commit(&mut self.state);
         // What the save writes into the project from the interface (below) reaches playback like any edit: the engine
         // holds the project as it is.
         let before = self.state.session.project.clone();
@@ -2156,6 +2189,7 @@ impl App {
     /// Plugin performance monitor, the piano roll's tool dialogs; as with their ×). Otherwise the app closes, once
     /// unsaved changes are answered. While a dialog is open the window stays (the dialog is answered first).
     pub fn close_requested(&mut self) {
+        crate::lyrics_ui::commit(&mut self.state);
         if self.modal_open() {
             return;
         }
@@ -2425,6 +2459,25 @@ impl App {
                     self.open_marker_settings();
                 }
             }
+            Then::Song(bpm, key, clip) => {
+                if reply == Reply::Button(Answer::Yes) {
+                    let key = key.map(|(root, minor)| os_dsp::music::Key { root, minor });
+                    self.song_take(Some(f64::from_bits(bpm)), key, clip);
+                }
+            }
+            Then::Account => {
+                if let Reply::Button(a) = reply {
+                    self.account_answer(a);
+                }
+            }
+            Then::Cloud(link) => match reply {
+                Reply::Button(Answer::Yes) => {
+                    crate::text_clipboard::set(&link);
+                    self.state.message = Some("Link copied".into());
+                }
+                Reply::Button(Answer::No) => crate::help_links::open(&link),
+                _ => {}
+            },
             Then::Update(found) => {
                 if let Reply::Button(a) = reply {
                     self.update_answer(found, a);
@@ -2470,6 +2523,13 @@ impl App {
                 }
             }
             Then::Correction => self.lune_correction(file),
+            Then::Release => {
+                if let Some(dir) = file {
+                    self.release_export(dir);
+                }
+            }
+            Then::Reference if file.is_some() => self.reference_file(file),
+            Then::Reference => {}
             Then::MidiFont => self.midi_font_chosen(file),
         }
         self.invalidate();
@@ -2653,6 +2713,10 @@ impl App {
         self.loading_tick();
         self.export_tick();
         self.leveler_tick();
+        self.account_tick();
+        self.song_tick();
+        self.lyrics_tick();
+        self.reference_tick();
         self.session_app_tick();
         crate::missing_ui::tick(self);
         crate::zipped_ui::tick(self);
@@ -4267,6 +4331,13 @@ impl App {
             if self.state.monitor.update(std::time::Instant::now(), rate, || tp.take_peaks(), |b| tp.tap(b)) {
                 self.damage_band(MONITOR_RECT);
             }
+            if self.state.lune.on || self.state.monitor.mode == crate::monitor::Mode::Loudness {
+                let r = self.state.session.transport.loudness();
+                if r != self.state.monitor.loud {
+                    self.state.monitor.loud = r;
+                    self.damage_band(MONITOR_RECT);
+                }
+            }
         }
         if let Some(e) = self.state.session.transport.take_error() {
             self.state.message = Some(format!("Audio: {e}"));
@@ -4584,7 +4655,7 @@ impl App {
 
     /// Paints detached window `w` whole into `canvas` (its native window's), with the popups and boxes opened from it.
     pub fn paint_detached(&mut self, w: Win, canvas: &mut Canvas) {
-        os_ui::set_sans(self.state.lune.on);
+        os_ui::set_ui_face(self.state.ui_face());
         self.state.note_closed_menus();
         let dragging = self.drag.is_some();
         self.state.motion.get_mut().before_paint(canvas, Some(w), dragging);
@@ -4631,7 +4702,7 @@ impl App {
     }
 
     pub fn paint_region(&mut self, canvas: &mut Canvas, damage: Option<&[Rect]>) {
-        os_ui::set_sans(self.state.lune.on);
+        os_ui::set_ui_face(self.state.ui_face());
         self.state.note_closed_menus();
         let dragging = self.drag.is_some();
         self.state.motion.get_mut().before_paint(canvas, None, dragging);
@@ -4726,7 +4797,7 @@ impl App {
         if let Some(z) = &self.state.session.zipping {
             crate::zipped_ui::paint(canvas, &self.theme.colors, z);
         }
-        if let Some((title, status, p)) = self.leveler_panel() {
+        if let Some((title, status, p)) = self.leveler_panel().or_else(|| self.cloud_panel()) {
             crate::loading_ui::panel(canvas, &self.theme.colors, title, &status, p);
         }
         if let Some((name, p)) = &self.state.session.export {
@@ -4889,10 +4960,14 @@ impl App {
         let track = g.track_at(y);
         let tick = crate::playlist::snap_place(s, &g, g.tick_at(x), self.alt);
         let name = path.to_string_lossy().into_owned();
-        s.message = Some(match crate::playlist::add_audio_clip(s, &name, track, tick) {
+        let clip = crate::playlist::add_audio_clip(s, &name, track, tick);
+        s.message = Some(match clip {
             Some(_) => format!("Added audio clip {}", path.display()),
             None => format!("Could not read {} as audio", path.display()),
         });
+        if let Some(i) = clip {
+            self.song_dropped(&name, i);
+        }
         self.invalidate();
     }
 
@@ -6529,6 +6604,7 @@ impl App {
                     | Action::Clock
                     | Action::GlobalSnapToggle
                     | Action::Monitor
+                    | Action::Reference
                     | Action::MonReset
                     | Action::MonSave
                     | Action::MonClose
@@ -6558,7 +6634,7 @@ impl App {
                     | Action::PlTool(_)
                     | Action::PlLed(_)
                     | Action::PlGroupArrow(_)
-                    | Action::PlStretch | Action::PlLeveler
+                    | Action::PlStretch | Action::PlLeveler | Action::PlTakes
                     | Action::PlPickTab(_)
                     | Action::PlPickAdd
                     | Action::PlPopup(_)
@@ -7048,6 +7124,7 @@ impl App {
                 self.autoscroll_menu(x, y);
                 return self.invalidate();
             }
+            Some(Action::Reference) => return self.reference_press(true),
             Some(Action::SongPos) => return self.song_pos_jump(),
             Some(Action::Clock) => {
                 self.state.playlist.popup = Some(views::menus::clock_popup(&self.state, x, y));
@@ -7705,6 +7782,9 @@ impl App {
         if self.right_down && self.tool_wheel(dy + dx) {
             return;
         }
+        if self.lyrics_wheel(dy) || self.release_wheel(dy) {
+            return;
+        }
         // Scrolling or zooming one window repaints just that window; scrolling the playlist moves its pixels.
         let before = self.damage.clone();
         let s = &self.state;
@@ -8222,7 +8302,7 @@ impl App {
             return;
         }
         // So does the plugin palette's search while the palette is in front (spec: ui/plugin-menu.md §6.1).
-        if self.palette_key(key, ctrl, alt) {
+        if self.palette_key(key, ctrl, alt) || self.lyrics_key(key, ctrl, alt) {
             return;
         }
         use crate::keys::{Key, NamedKey};
@@ -8589,7 +8669,7 @@ impl App {
             return false;
         }
         // So does a box of the settings window's Info page, and a browser folder cell.
-        if pressed && (self.info_editing() || self.folder_cell_editing() || self.name_editing()) {
+        if pressed && (self.lyrics_writing() || self.info_editing() || self.folder_cell_editing() || self.name_editing()) {
             return false;
         }
         if !pressed {
@@ -9025,6 +9105,7 @@ impl App {
                 self.state.playlist.popup = Some(pl::options_menu(&self.state, x - 6.0, y + 10.0));
             }
             Action::PlLeveler => self.leveler_press(right),
+            Action::PlTakes => self.takes_press(),
             Action::PlStretch => {
                 self.state.message = pl::run(self, pl::Cmd::StretchMode);
             }
@@ -9181,6 +9262,8 @@ impl App {
             }
             Action::Perf(p) => self.perf_act(p),
             Action::Tapper(a) => self.tapper_act(a),
+            Action::Lyrics(a) => self.lyrics_act(a),
+            Action::Release(a) => self.release_act(a),
             Action::Touch(a) => self.touch_act(a),
             Action::Strum(a) => self.strum_act(a),
             Action::NoteProps(a) => self.note_props_act(a),
@@ -9190,6 +9273,7 @@ impl App {
             Action::PianoDlg(a) => self.piano_dlg_act(a),
             Action::Events(a) => self.events_act(a),
             Action::Placeholder(name) => s.message = Some(off_text(name)),
+            Action::Reference => self.reference_press(false),
             Action::Monitor => {
                 s.monitor.toggle();
                 self.damage_band(MONITOR_RECT);
@@ -9622,7 +9706,7 @@ impl App {
             | Action::PlLed(_)
             | Action::PlGroupArrow(_)
             | Action::PlArrangement
-            | Action::PlStretch | Action::PlLeveler
+            | Action::PlStretch | Action::PlLeveler | Action::PlTakes
             | Action::PlPickTab(_)
             | Action::PlPick(_)
             | Action::PlPopup(_)
@@ -10009,6 +10093,7 @@ impl App {
             MenuCmd::SaveAudioClip => self.save_audio_clipboard(),
             MenuCmd::Diagnostics => self.save_diagnostics(),
             MenuCmd::CheckUpdates => self.check_updates_now(),
+            MenuCmd::Account => self.account_menu(),
             MenuCmd::NewPattern => {
                 let at = crate::patterns::box_at_mouse(self.mouse);
                 if let Some(m) = crate::patterns::run(&mut self.state, crate::patterns::Cmd::FindFirst, at) {
@@ -10077,6 +10162,10 @@ impl App {
             MenuCmd::Typing => self.toggle_typing(),
             MenuCmd::Metronome => self.toggle_metronome(),
             MenuCmd::AudioLog => self.toggle_audio_log(),
+            MenuCmd::Reference => self.reference_press(false),
+            MenuCmd::Release(cloud) => self.release_open(cloud),
+            MenuCmd::ChooseReference => self.reference_choose(),
+            MenuCmd::VoiceTrack => self.state.message = Some(self.new_voice_track()),
             MenuCmd::DumpAudioLog => {
                 let m = self.dump_audio_log();
                 self.state.message = Some(m);

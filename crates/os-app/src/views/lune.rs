@@ -16,7 +16,7 @@ use crate::mixer::{self as mx, MCmd, MHit};
 use crate::toolbar::{At, Panel};
 use crate::views::menus;
 use os_theme::Color;
-use os_ui::{Font, Rect};
+use os_ui::{lang, Font, Rect};
 
 /// The monitor strip's and the focus strip's width, the status bar's height.
 pub const RIGHT_W: f32 = 86.0;
@@ -179,11 +179,11 @@ fn meter_panel(s: &State) -> Rect {
 
 fn meter_rect(s: &State) -> Rect {
     let p = meter_panel(s);
-    Rect::new(p.x + 13.0, p.y + 40.0, p.w - 26.0, (p.h - 66.0).max(4.0))
+    Rect::new(p.x + 13.0, p.y + 82.0, p.w - 26.0, (p.h - 108.0).max(4.0))
 }
 
 /// The monitor strip under its meter: SHOW, OUTPUT, the knob.
-const LOWER_H: f32 = 350.0;
+const LOWER_H: f32 = 380.0;
 
 /// Where the toolbar panels Lune reuses, or whose menus open under them, are: from their home places.
 pub fn panel_at(_s: &State, p: Panel) -> Option<At> {
@@ -198,7 +198,7 @@ pub fn menu_at(c: &mut os_ui::Canvas, i: usize) -> (f32, f32) {
 /// The parts of the window that show what the toolbar shows in `r`, given in its panels' home px (`super::band_rects`).
 pub fn band_rects(s: &State, r: Rect) -> Vec<Rect> {
     use crate::app::{CPU_RECT, HINT_RECT, MONITOR_RECT};
-    let known = [(HINT_RECT, hint_rect(s)), (CPU_RECT, cpu_rect(s)), (MONITOR_RECT, meter_rect(s).outset(4.0))];
+    let known = [(HINT_RECT, hint_rect(s)), (CPU_RECT, cpu_rect(s)), (MONITOR_RECT, meter_panel(s))];
     let v: Vec<Rect> = known.iter().filter(|(home, _)| *home == r).map(|(_, at)| *at).collect();
     if v.is_empty() { vec![Rect::new(0.0, 0.0, s.screen.0, super::band_h(s))] } else { v }
 }
@@ -241,7 +241,7 @@ fn screen(ui: &mut Ui, r: Rect, radius: f32) {
 }
 
 /// A light plastic key with black letters, `\n` between its two lines; `on` lights it in its colour.
-fn plate(ui: &mut Ui, r: Rect, text: &str, on: Option<Color>, action: Action, hint: &'static str) {
+fn plate(ui: &mut Ui, r: Rect, text: &str, on: Option<Color>, action: Action, hint: impl Into<std::borrow::Cow<'static, str>>) {
     let down = ui.down(r, &action);
     let hov = ui.hit(r, action, hint);
     ui.c.fill_rrect(r, 3.0, ui.t.tone(EDGE));
@@ -256,6 +256,7 @@ fn plate(ui: &mut Ui, r: Rect, text: &str, on: Option<Color>, action: Action, hi
         ui.c.fill_circle(r.cx(), r.cy(), 3.6, if on.is_some() { WHITE } else { Color::rgb(0x6d1524) });
         return;
     }
+    let text = lang::tr(text);
     let lines: Vec<&str> = text.split('\n').collect();
     for (k, l) in lines.iter().enumerate() {
         let mut f = bold(if r.h > 24.0 { 12 } else { 13 });
@@ -928,7 +929,8 @@ fn flow_bar(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     let ground = ui.t.tone(Color::rgb(if hov { 0x2b363c } else { 0x1d2429 }));
     ui.c.fill_rrect(b, 2.0, ground);
     flow_icon(ui, flow, b.x + 13.0, b.cy(), tint, ground);
-    mid(ui, bold(14), b.x + 27.0, b.cy(), 40.0, tint, flow.name());
+    let size = if ui.c.text_width(bold(14), flow.name()) > 36.0 { 11 } else { 14 };
+    mid(ui, bold(size), b.x + 27.0, b.cy(), 40.0, tint, flow.name());
     corner(ui, b, 6.0, tint);
 
     // What plays, and the pattern: whatever the workflow.
@@ -1056,7 +1058,7 @@ fn pattern(ui: &mut Ui, s: &State, x: f32) -> f32 {
     if let Some(c) = s.session.project.pattern(n).and_then(|p| p.color).map(super::rgb) {
         ui.c.fill_rect(Rect::new(b.x + 1.0, b.y + 1.0, 3.0, b.h - 2.0), c);
     }
-    mid(ui, bold(12), b.x + 8.0, b.cy(), b.w - 12.0, WHITE, &name);
+    lang::raw(|| mid(ui, bold(12), b.x + 8.0, b.cy(), b.w - 12.0, WHITE, &name));
     let b = Rect::new(r.x + 124.0, r.y, 18.0, r.h);
     let c = cell(ui, b, Action::PatternAdd, "New pattern (find first / next empty)".into());
     center(ui, bold(15), b, c, "+");
@@ -1146,6 +1148,14 @@ fn monitor(ui: &mut Ui, s: &State, r: Rect) {
     screen(ui, p, 4.0);
     icons::logo(ui.c, p.cx(), p.y + 18.0, 10.0, ui.t.tone(Color::rgb(0x8d9396)));
     let m = meter_rect(s);
+    // The whole playback's loudness, its true peak under it.
+    let l = &s.monitor.loud;
+    let line = |y: f32| Rect::new(p.x, p.y + y, p.w, 14.0);
+    let v = super::toolbar::lufs_text;
+    center(ui, bold(16), line(33.0), WHITE, &v(l.integrated));
+    center(ui, Font::new(10), line(46.0), LABEL, "LUFS");
+    center(ui, Font::new(12), line(60.0), if l.peak > 0.0 { RED } else { GLYPH }, &format!("pk {}", v(l.peak)));
+    ui.hit(Rect::new(p.x, p.y + 30.0, p.w, 46.0), Action::Swallow, "Loudness since playback started (LUFS), and its true peak");
     for i in 0..2 {
         let b = Rect::new(if i == 0 { m.x } else { m.right() - 14.0 }, m.y, 14.0, m.h);
         ui.c.fill_rrect(b.outset(1.5), 1.5, BLACK);
@@ -1189,6 +1199,8 @@ fn monitor(ui: &mut Ui, s: &State, r: Rect) {
     ] {
         plate(ui, r, t, on, Action::Lune(h), hint);
     }
+    let (on, hint) = crate::reference_ui::button(s);
+    plate(ui, Rect::new(low.x + 5.0, y + 79.0, low.w - 10.0, 26.0), "REFERENCE", on.then_some(YELLOW), Action::Reference, hint);
 
     let k = Rect::span(p.x, p.right(), r.bottom() - 93.0, r.bottom() - 5.0);
     screen(ui, k, 4.0);
@@ -1676,7 +1688,7 @@ fn inserts(ui: &mut Ui, s: &State, n: u16, b: Rect, seen: usize, wide: bool) {
         ui.c.fill_circle(led.cx(), led.cy(), 2.6, BLACK);
         ui.c.fill_circle(led.cx(), led.cy(), 1.9, if on { Color::rgb(0x7dff3a) } else { Color::rgb(0x2a4a1a) });
         let room = if wide { 16.0 } else { 0.0 };
-        mid(ui, bold(12), r.x + 12.0, r.cy(), r.w - 13.0 - room, if on { ink_on(face) } else { LABEL }, &name);
+        lang::raw(|| mid(ui, bold(12), r.x + 12.0, r.cy(), r.w - 13.0 - room, if on { ink_on(face) } else { LABEL }, &name));
         if wide {
             knob(ui, r.right() - 9.0, r.cy(), 6.5, KnobId::SlotMix(n, slot), s, false);
         }
@@ -1857,9 +1869,14 @@ pub fn rulers_head(ui: &mut Ui, s: &State, x: f32, w: f32, l: &Rulers) {
     corner(ui, b, 4.0, WHITE);
     let (label, lit) = crate::leveler_ui::label(s);
     let b = Rect::new(t.right() - 122.0, t.y + 1.0, 88.0, t.h - 2.0);
-    let hov = ui.hit(b, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word");
+    let hov = ui.hit(b, Action::PlLeveler, "Leveler: evens out the voices of the tracks you pick, word by word (right-click: hides the curves)");
     ui.c.fill_rrect(b, 2.0, if lit { YELLOW } else { ui.t.tone(Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 })) });
     center(ui, bold(12), b, if lit { BLACK } else { WHITE }, &label);
+    let b = Rect::new(t.right() - 176.0, t.y + 1.0, 52.0, t.h - 2.0);
+    let hov = ui.hit(b, Action::PlTakes, crate::takes_ui::HINT);
+    let lit = s.playlist.takes;
+    ui.c.fill_rrect(b, 2.0, if lit { YELLOW } else { ui.t.tone(Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 })) });
+    center(ui, bold(12), b, if lit { BLACK } else { WHITE }, "TAKES");
     let b = Rect::new(t.right() - 30.0, t.y + 1.0, 26.0, t.h - 2.0);
     let hov = ui.hit(b, Action::Mix(MHit::Add), "One more mixer track");
     ui.c.fill_rrect(b, 2.0, ui.t.tone(Color::rgb(if hov { 0x3a4145 } else { 0x2d3337 })));
@@ -1939,7 +1956,7 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
     let bx = keys_x(r);
     let bw = r.right() - 20.0 - bx;
     if !editing {
-        mid(ui, bold(15), r.x + 35.0, ky + kh / 2.0, bx - r.x - 40.0 - marks, if on { WHITE } else { GLYPH }, &name);
+        lang::own(&name, || mid(ui, bold(15), r.x + 35.0, ky + kh / 2.0, bx - r.x - 40.0 - marks, if on { WHITE } else { GLYPH }, &name));
     }
     let solo = s.playlist.solo.as_ref().is_some_and(|(t, _)| *t == row);
     let mut keys = vec![

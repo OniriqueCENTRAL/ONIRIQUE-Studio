@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use os_ui::{Color, Rect};
+use os_ui::{lang, Color, Rect};
 
 use crate::app::{Action, State, Ui};
 use crate::icons::{self, Icon};
@@ -834,9 +834,12 @@ pub fn size_text(n: u64) -> String {
     }
 }
 
-/// Local `M/D/YYYY h:mm:ss AM` (spec §6).
+/// Local `M/D/YYYY h:mm:ss AM` (spec §6); in French `DD/MM/YYYY HH:mm:ss`.
 pub fn date_text(t: std::time::SystemTime) -> String {
     let Some((y, mo, d, h, mi, se)) = local_time(t) else { return String::new() };
+    if os_ui::lang::french() {
+        return format!("{d:02}/{mo:02}/{y} {h:02}:{mi:02}:{se:02}");
+    }
     let (h12, ap) = match h {
         0 => (12, "AM"),
         1..=11 => (h, "AM"),
@@ -1210,13 +1213,13 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect) {
             let off = marquee_offset(now.duration_since(since).as_secs_f32(), over);
             let lr = Rect::new(x + 25.0, y, w, ROW_H);
             ui.c.push_clip(lr);
-            ui.c.text(f, lr.x - off, ty, c, &row.label);
+            shown(row.path.is_some(), || ui.c.text(f, lr.x - off, ty, c, &row.label));
             ui.c.pop_clip();
             marquee = Some(Marquee { key: row.key.clone(), since, rect: lr, over, off });
             continue;
         }
         let label = if row.path.is_some() { middle_cut(ui, f, &row.label, w) } else { row.label.clone() };
-        ui.c.text_clip(f, x + 25.0, ty, w, c, &label);
+        shown(row.path.is_some(), || ui.c.text_clip(f, x + 25.0, ty, w, c, &label));
     }
     *s.browser_marquee.borrow_mut() = marquee;
     if rows.is_empty() && (s.browser_tab == FAV_TAB || !s.browser_search.is_empty()) {
@@ -1375,6 +1378,11 @@ fn paint_tag(ui: &mut Ui, label: &str, x: f32, y: f32, angle: f32, alpha: f32) {
     if let Some(tag) = ui.c.take_layer(layer) {
         ui.c.sprite(&tag, px, py, angle, 1.0, 0.0, 0.0, alpha);
     }
+}
+
+/// A row of a file keeps its name; the program's own rows are translated.
+fn shown<T>(file: bool, draw: impl FnOnce() -> T) -> T {
+    if file { lang::raw(draw) } else { draw() }
 }
 
 #[cfg(test)]

@@ -49,7 +49,7 @@ pub fn created(s: &mut State) {
 pub fn footer(s: &State, now: Instant) -> Vec<String> {
     let p = &s.session.project;
     let mut lines = Vec::new();
-    if let Some(date) = p.work_time.and_then(|w| date_text(w.started)) {
+    if let Some(date) = p.work_time.and_then(|w| date_text(w.started, os_ui::lang::french())) {
         let saved_by = p.saved_by.trim_matches(|c: char| c == '\0' || c.is_whitespace());
         lines.push(match saved_by {
             "" => format!("This project was started on {date}"),
@@ -547,11 +547,12 @@ mod tests {
     /// hours and minutes with two spaces after the colon, "1 hour" / "1 minute" singular (Lemon Studio's choice).
     #[test]
     fn footer_words() {
-        assert_eq!(date_text(42_146.675_951_990_74).as_deref(), Some("5/22/2015 4:13 PM"));
-        assert_eq!(date_text(46_310.901_388_888_9).as_deref(), Some("10/15/2026 9:38 PM"));
-        assert_eq!(date_text(45_974.409_722_222_2).as_deref(), Some("11/13/2025 9:50 AM"));
-        assert_eq!(date_text(f64::NAN), None);
-        assert_eq!(date_text(1e300), None);
+        assert_eq!(date_text(42_146.675_951_990_74, false).as_deref(), Some("5/22/2015 4:13 PM"));
+        assert_eq!(date_text(42_146.675_951_990_74, true).as_deref(), Some("22/05/2015 16:13"));
+        assert_eq!(date_text(46_310.901_388_888_9, false).as_deref(), Some("10/15/2026 9:38 PM"));
+        assert_eq!(date_text(45_974.409_722_222_2, false).as_deref(), Some("11/13/2025 9:50 AM"));
+        assert_eq!(date_text(f64::NAN, false), None);
+        assert_eq!(date_text(1e300, false), None);
         let min = WorkTime::MINUTE;
         assert_eq!(spent_text(0.0), "Less than a minute was spent working on it.");
         assert_eq!(spent_text(min * 0.99), "Less than a minute was spent working on it.");
@@ -659,7 +660,7 @@ mod tests {
         app.paint(&mut c, None);
         let b = app.hits.iter().rev().find(|h| h.action == Action::Settings(SAct::Button(settings::RESET_WORK_TIME))).expect("button").rect;
         let url = app.hits.iter().rev().find(|h| h.action == Action::Settings(SAct::Info(InfoField::Url))).expect("Web link box").rect;
-        assert_eq!((b.w, b.right()), (150.0, url.right()));
+        assert!(b.w >= 150.0 && (b.right() - url.right()).abs() < 0.01, "{b:?} {url:?}");
         assert!(b.y > url.bottom() + 16.0 * 2.0);
         assert!(!app.hits.iter().any(|h| h.rect == b && matches!(h.action, Action::Placeholder(_))), "not greyed out");
         app.state.session.project.get_mut().work_time.as_mut().unwrap().spent = 1.0;

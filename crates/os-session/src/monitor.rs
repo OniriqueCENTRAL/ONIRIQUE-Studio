@@ -126,10 +126,14 @@ impl Settings {
 pub enum Mode {
     Scope,
     Spectrum,
+    /// Loudness of what plays, in numbers.
+    Loudness,
 }
 
 pub struct Monitor {
     pub mode: Mode,
+    /// Loudness since the playback started (`Transport::loudness`).
+    pub loud: os_dsp::loudness::Reading,
     pub cfg: Settings,
     /// The F12 debug panel is open.
     pub debug: bool,
@@ -165,6 +169,7 @@ impl Default for Monitor {
     fn default() -> Self {
         Monitor {
             mode: Mode::Spectrum,
+            loud: Default::default(),
             cfg: Settings::default(),
             debug: false,
             wave: [(0.0, 0.0); COLS],
@@ -197,7 +202,11 @@ impl Monitor {
     }
 
     pub fn toggle(&mut self) {
-        self.mode = if self.mode == Mode::Scope { Mode::Spectrum } else { Mode::Scope };
+        self.mode = match self.mode {
+            Mode::Spectrum => Mode::Scope,
+            Mode::Scope => Mode::Loudness,
+            Mode::Loudness => Mode::Spectrum,
+        };
         self.last_step = None;
     }
 
@@ -244,7 +253,8 @@ impl Monitor {
                     format!("{fs}  {:.0} dB  (click: oscilloscope)", self.bars_db[c])
                 }
             }
-            Mode::Scope => "Oscilloscope (click: spectrum analyzer)".into(),
+            Mode::Scope => "Oscilloscope (click: loudness)".into(),
+            Mode::Loudness => "Loudness since playback started: whole (LUFS), last 3 seconds, true peak (click: spectrum analyzer)".into(),
         }
     }
 
@@ -286,6 +296,7 @@ impl Monitor {
         match self.mode {
             Mode::Scope => self.scope(live),
             Mode::Spectrum => self.spectrum(live, dt),
+            Mode::Loudness => {}
         }
         before != (self.wave, self.bars_db, self.meter_db, self.hold)
     }

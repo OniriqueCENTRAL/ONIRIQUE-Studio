@@ -43,19 +43,47 @@ pub enum Face {
 }
 
 thread_local! {
-    /// The UI face is the system's plain sans serif instead of Cuprum (`set_sans`).
-    static SANS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the UI labels are drawn in (`set_ui_face`).
+    static UI_FACE: std::cell::Cell<UiFace> = const { std::cell::Cell::new(UiFace::Cuprum) };
 }
 
-/// The UI labels in Windows' plain sans serif (Arial), a little smaller so that they take the room Cuprum's do, or
-/// back in Cuprum; on this thread, from the next drawing on. Elsewhere than on Windows nothing changes.
-pub fn set_sans(on: bool) {
-    SANS.with(|s| s.set(on));
+/// What the UI labels are drawn in: the bundled Cuprum, or a face of Windows' own, a little smaller so that they take
+/// the room Cuprum's do. Every view keeps placing its text by Cuprum's measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiFace {
+    Cuprum,
+    Arial,
+    /// FL Studio's: Segoe UI, narrow where Cuprum was asked narrow.
+    Segoe,
 }
 
-/// Arial's size for Cuprum's.
 #[cfg(windows)]
-const SANS_SIZE: f32 = 0.86;
+impl UiFace {
+    /// Its size for Cuprum's.
+    fn size(self) -> f32 {
+        match self {
+            UiFace::Cuprum => 1.0,
+            UiFace::Arial => 0.86,
+            UiFace::Segoe => 0.87,
+        }
+    }
+
+    /// From its cell's top to the middle of its capitals, in em; Segoe UI's is 0.729, taken lower so that a label is
+    /// never a pixel above the icon beside it.
+    fn mid(self) -> f32 {
+        if self == UiFace::Segoe { 0.67 } else { 0.555 }
+    }
+
+    /// The average width GDI is asked for, for Cuprum's (0.425 em, Segoe UI's 0.539).
+    fn width(self) -> f32 {
+        if self == UiFace::Segoe { 1.1 } else { 1.0 }
+    }
+}
+
+/// The UI labels in `face`, on this thread, from the next drawing on. Elsewhere than on Windows nothing changes.
+pub fn set_ui_face(face: UiFace) {
+    UI_FACE.with(|s| s.set(face));
+}
 
 impl Face {
     #[cfg(windows)]
@@ -195,7 +223,7 @@ mod gdi {
     use windows_sys::Win32::Foundation::SIZE;
     use windows_sys::Win32::Graphics::Gdi::*;
 
-    use super::{ClipPx, Face, Font, CUPRUM};
+    use super::{ClipPx, Face, Font, UiFace, CUPRUM};
     use crate::cache::{Fx, Id, Lru};
     use os_theme::Color;
     use tiny_skia::Pixmap;
@@ -245,7 +273,7 @@ mod gdi {
     /// Characters past the Basic Multilingual Plane (emoji, rare CJK) can't be looked up glyph by glyph here: the emoji
     /// face draws them.
     const ASTRAL: &str = "Segoe UI Emoji";
-    /// The UI face while `set_sans` is on, last in `Gdi::names`.
+    /// `UiFace::Arial`, last in `Gdi::names`.
     const SANS_NAME: &str = "Arial";
 
     /// Which face draws a character: 0 the requested face, `1 + i` the fallback face `i` (`FALLBACK`, then `ASTRAL`).
@@ -270,8 +298,8 @@ mod gdi {
         drawn: Lru<Drawn>,
         /// Background pixels of the region being drawn (reused buffer).
         bg: Vec<u8>,
-        /// The UI face the caches hold (`set_sans`).
-        sans: bool,
+        /// The UI face the caches hold (`set_ui_face`).
+        ui: UiFace,
     }
 
     impl Gdi {
@@ -307,7 +335,7 @@ mod gdi {
                 extents: HashMap::default(),
                 drawn: Lru::new(32 << 20),
                 bg: Vec::new(),
-                sans: false,
+                ui: UiFace::Cuprum,
             };
             g.ensure(256, 64)?;
             Ok(g)
@@ -352,11 +380,11 @@ mod gdi {
 
         /// Forgets what was measured and drawn when the UI face changed.
         fn sync(&mut self) {
-            let on = super::SANS.with(std::cell::Cell::get);
-            if on == self.sans {
+            let ui = super::UI_FACE.with(std::cell::Cell::get);
+            if ui == self.ui {
                 return;
             }
-            self.sans = on;
+            self.ui = ui;
             for (_, h) in self.fonts.drain() {
                 // SAFETY: made by `font_in`; a font still selected in `dc` stays until the next one is.
                 unsafe { DeleteObject(h) };
@@ -368,15 +396,14 @@ mod gdi {
             self.drawn = Lru::new(32 << 20);
         }
 
-        /// How far down the sans face goes for its capitals to sit where Cuprum's do: `metrics` stays Cuprum's, which
+        /// How far down the UI face goes for its capitals to sit where Cuprum's do: `metrics` stays Cuprum's, which
         /// every view places its text by.
         fn drop(&mut self, f: Font, scale: f32) -> i32 {
-            if !self.sans || f.face != Face::Ui {
+            if self.ui == UiFace::Cuprum || f.face != Face::Ui {
                 return 0;
             }
-            // Both have capitals about 0.71 em tall; Cuprum's ascent is 0.91 em, Arial's 0.905.
             let em = f32::from(f.size) * scale;
-            ((1.0 - super::SANS_SIZE) * (0.91 - 0.355) * em).round() as i32
+            ((UiFace::Cuprum.mid() - self.ui.mid() * self.ui.size()) * em).round() as i32
         }
 
         fn font(&mut self, f: Font, scale: f32, vertical: bool) -> HFONT {
@@ -389,19 +416,25 @@ mod gdi {
             if let Some(h) = self.fonts.get(&key) {
                 return *h;
             }
-            let px = |v: u16| (f32::from(v) * scale).round() as i32;
+            let ui = if f.face == Face::Ui { self.ui } else { UiFace::Cuprum };
+            let px = |v: u16, k: f32| (f32::from(v) * scale * k).round() as i32;
             // A condensed request condenses a fallback face by the same factor: GDI's width is an average character
             // width, which differs from face to face.
             let width = if fb != 0 && f.width != 0 {
                 let natural = Font { width: 0, ..f };
                 let (own, theirs) = (self.avg_width(0, natural, scale), self.avg_width(fb, natural, scale));
-                if own > 0 { (px(f.width) * theirs + own / 2) / own } else { px(f.width) }
+                if own > 0 { (px(f.width, ui.width()) * theirs + own / 2) / own } else { px(f.width, ui.width()) }
             } else {
-                px(f.width)
+                px(f.width, ui.width())
             };
-            let sans = fb == 0 && self.sans && f.face == Face::Ui;
-            let name = if sans { self.names.len() - 1 } else if fb == 0 { f.face as usize } else { 1 + usize::from(fb) };
-            let em = if self.sans && f.face == Face::Ui { (f32::from(f.size) * scale * super::SANS_SIZE).round() as i32 } else { px(f.size) };
+            let name = match (fb, ui) {
+                (0, UiFace::Cuprum) => f.face as usize,
+                (0, UiFace::Arial) => self.names.len() - 1,
+                // The first of `FALLBACK`.
+                (0, UiFace::Segoe) => 2,
+                _ => 1 + usize::from(fb),
+            };
+            let em = px(f.size, ui.size());
             let esc = if vertical { 900 } else { 0 };
             let quality = if f.natural { CLEARTYPE_NATURAL_QUALITY } else { u32::from(CLEARTYPE_QUALITY) };
             // SAFETY: the face name is NUL-terminated UTF-16.
@@ -522,11 +555,12 @@ mod gdi {
                 return *m;
             }
             // Cuprum's, whatever the UI face (`drop`): made apart from the fonts kept.
-            let sans = std::mem::replace(&mut self.sans, false);
-            let kept = if sans { self.fonts.remove(&(f, scale.to_bits(), false, 0)) } else { None };
+            let ui = std::mem::replace(&mut self.ui, UiFace::Cuprum);
+            let other = ui != UiFace::Cuprum;
+            let kept = if other { self.fonts.remove(&(f, scale.to_bits(), false, 0)) } else { None };
             let font = self.font_in(0, f, scale, false);
-            self.sans = sans;
-            if sans {
+            self.ui = ui;
+            if other {
                 self.fonts.remove(&(f, scale.to_bits(), false, 0));
                 self.fonts.extend(kept.map(|h| ((f, scale.to_bits(), false, 0), h)));
             }
@@ -536,7 +570,7 @@ mod gdi {
                 SelectObject(self.dc, font);
                 GetTextMetricsW(self.dc, &mut tm);
             }
-            if sans {
+            if other {
                 // SAFETY: just made, and no longer in the map; the stock font takes its place in `dc`.
                 unsafe {
                     SelectObject(self.dc, GetStockObject(SYSTEM_FONT));

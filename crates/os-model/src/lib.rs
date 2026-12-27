@@ -12,6 +12,7 @@
 pub mod clip_lfo;
 pub mod crossfade;
 pub mod curve;
+pub mod lyrics;
 
 /// A stable identity for a channel, pattern, mixer track, arrangement, playlist clip or mixer slot's plugin: it stays
 /// with the thing through moves, renumbering and the deletion of others, so commands can name it (the control plane,
@@ -113,6 +114,10 @@ pub struct Project {
     /// The piano roll's scale highlighting (event 243; spec: ui/piano-scale-highlighting.md §5). `None` = not in the
     /// file (Black notes).
     pub scale_highlight: Option<ScaleHighlight>,
+    /// The lyrics. Only a `.onir` file keeps them.
+    pub lyrics: lyrics::Lyrics,
+    /// The reference track's file (empty: none). Only a `.onir` file keeps it.
+    pub reference: String,
     /// Main volume 0..=16000, 12800 = unity (mixer record id 0 at place 0x4000; spec: audio/mixer.md "Main volume").
     /// `None` = not in the file (12800).
     pub main_volume: Option<u16>,

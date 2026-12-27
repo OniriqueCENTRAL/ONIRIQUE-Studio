@@ -53,8 +53,8 @@ pub struct Run {
     at: Arc<AtomicU64>,
 }
 
-/// A job's file with its largest cut and boost; `None` when there was no voice in it.
-type Outcome = Result<Option<(PathBuf, f64, f64)>, String>;
+/// A job's file with its largest cut and boost, and the gain of every 10 ms; `None` when there was no voice in it.
+type Outcome = Result<Option<(PathBuf, f64, f64, Vec<f32>)>, String>;
 
 /// What the button says, and whether it is lit.
 pub fn label(s: &State) -> (String, bool) {
@@ -123,7 +123,7 @@ fn work(jobs: &[Job], at: &AtomicU64) -> Vec<Outcome> {
             let mut w = std::io::BufWriter::new(std::fs::File::create(file).map_err(|e| e.to_string())?);
             let sound: Vec<f32> = l.channels[0].iter().zip(&l.channels[1]).flat_map(|(l, r)| [*l, *r]).collect();
             os_engine::wav::write_f32_stereo(&mut w, s.rate, &sound).and_then(|()| std::io::Write::flush(&mut w)).map_err(|e| e.to_string())?;
-            Ok(Some((file.clone(), l.cut, l.boost)))
+            Ok(Some((file.clone(), l.cut, l.boost, l.gains)))
         })();
         // A take without voice, or one that failed, leaves no empty file.
         if let (Ok(None) | Err(_), Ok(file)) = (&result, file) {
@@ -165,7 +165,8 @@ fn claim(j: &Job) -> Result<PathBuf, String> {
 }
 
 impl App {
-    /// The LEVELER button: picks tracks, then levels the ones picked; a right click (or Esc) leaves it.
+    /// The LEVELER button: picks tracks, then levels the ones picked; a right click (or Esc) leaves it, and one more
+    /// hides the curves.
     pub fn leveler_press(&mut self, right: bool) {
         if self.state.playlist.leveling {
             return;
@@ -173,7 +174,13 @@ impl App {
         self.leveled = None;
         let picked = self.state.playlist.leveler.take();
         self.state.message = match picked {
-            _ if right => None,
+            // Out of it first, then the curves of the takes levelled.
+            _ if right => {
+                if picked.is_none() {
+                    self.state.playlist.levelled.clear();
+                }
+                None
+            }
             None => {
                 self.state.playlist.leveler = Some(BTreeSet::new());
                 Some("Leveler: click the tracks to level, then the button again (Esc leaves it)".into())
@@ -252,8 +259,9 @@ fn place(s: &mut State, run: Run, results: Vec<Outcome>) -> String {
     for (j, r) in run.jobs.into_iter().zip(results) {
         match r {
             // A channel deleted meanwhile keeps nothing.
-            Ok(Some((file, c, b))) if s.session.project.channels.iter().any(|c| c.id.0 == j.channel) => {
+            Ok(Some((file, c, b, gains))) if s.session.project.channels.iter().any(|c| c.id.0 == j.channel) => {
                 (cut, boost) = (cut.min(c), boost.max(b));
+                s.playlist.levelled.insert(file.to_string_lossy().into_owned(), gains.into());
                 made.push((j, file));
             }
             Ok(_) => quiet += 1,
@@ -433,6 +441,16 @@ mod tests {
         crate::control_ui::command(&mut a.state, "Add", None, vec![add]).unwrap();
         let before = played(&mut a, 6);
         assert!(level_of(before.iter().copied()) > 0.0, "it plays");
+        // The clip as drawn, without the panel that says what was done.
+        let drawn = |a: &mut App| {
+            a.leveled = None;
+            let mut c = os_ui::Canvas::new(1600, 900, 1.0).unwrap();
+            a.paint(&mut c, None);
+            let g = crate::views::playlist::grid_of(&a.state).expect("the arranger");
+            let (x0, y0) = (g.x as usize, g.y as usize);
+            (y0 + 14..y0 + 40).flat_map(|y| c.pixmap.pixels()[y * 1600 + x0..y * 1600 + x0 + 60].to_vec()).collect::<Vec<_>>()
+        };
+        let was = drawn(&mut a);
 
         a.act(Action::PlLeveler);
         // On the clip itself, not its track's header.
@@ -448,12 +466,19 @@ mod tests {
         assert!(wait(&mut a).contains("1 take levelled"));
         assert_eq!(at.load(Ordering::Relaxed), std::fs::metadata(&path).unwrap().len() * STEPS, "the bar went to its end");
         assert!(a.leveler_panel().is_some_and(|(_, said, p)| said.contains("1 take levelled") && p == 1.0), "what it did stays a moment");
+        let curve = drawn(&mut a);
+        assert!(curve != was, "the curve is on the clip");
+        a.leveler_press(true);
+        let wave = drawn(&mut a);
+        assert!(wave != curve && wave != was, "hidden, the wave is the levelled one");
         let after = played(&mut a, 6);
         // The second word, the quiet one, comes up by the most a word can.
         let word = |v: &[f32]| level_of(v[2 * 46000..2 * 74000].iter().copied());
         assert!(word(&after) - word(&before) > 7.0, "{:.1} dB, {:.1} dB", word(&before), word(&after));
         a.undo_key(false);
+        let back = drawn(&mut a);
         let again = played(&mut a, 6);
+        assert!(back == was, "undone, the first wave");
         assert!(again.len() == before.len() && again.iter().zip(&before).all(|(a, b)| (a - b).abs() < 1e-4), "undone");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -477,6 +502,13 @@ mod tests {
         let tracks: BTreeSet<u16> = clips(&a.state.session).iter().map(|c| c.track).collect();
         let mut list = jobs(&a.state, &tracks);
         list.iter_mut().for_each(|j| j.dir = PathBuf::from(&out));
+        let shot = |a: &mut App, name: &str| {
+            let mut c = os_ui::Canvas::new(1920, 1080, 1.0).unwrap();
+            a.paint(&mut c, None);
+            c.pixmap.save_png(PathBuf::from(&out).join(name)).unwrap();
+        };
+        a.key(&crate::keys::Key::Named(crate::keys::NamedKey::Escape), false, false);
+        shot(&mut a, "avant.png");
         let before = played(&mut a, secs);
         let t = std::time::Instant::now();
         let at = Arc::new(AtomicU64::new(0));
@@ -484,13 +516,14 @@ mod tests {
         eprintln!("{} takes of {} tracks in {:.1} s", list.len(), tracks.len(), t.elapsed().as_secs_f32());
         for (j, r) in list.iter().zip(&results) {
             eprintln!("  track {:>3} {}: {}", j.track, j.path.file_name().unwrap_or_default().to_string_lossy(), match r {
-                Ok(Some((_, cut, boost))) => format!("{cut:.1} to +{boost:.1} dB"),
+                Ok(Some((_, cut, boost, _))) => format!("{cut:.1} to +{boost:.1} dB"),
                 Ok(None) => "no voice".into(),
                 Err(e) => format!("ERROR {e}"),
             });
         }
         let run = Run { jobs: list, tracks: tracks.len(), done: mpsc::channel().1, at };
         eprintln!("{}", place(&mut a.state, run, results));
+        shot(&mut a, "apres.png");
         let after = played(&mut a, secs);
         let moved = level_of(before.iter().zip(&after).map(|(x, y)| x - y));
         eprintln!("what plays: {:.1} dB, moved by {moved:.1} dB", level_of(before.iter().copied()));

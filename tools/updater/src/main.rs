@@ -20,6 +20,8 @@
 //!   (`{"ok": bool, "version": "...", "message": "..."}`) for the next start to report, and starts Lemon Studio again
 //!   if asked to (the old one, should the update have failed).
 //!
+//! - `licence`, `link`, `logout`, `upload`: the ONIRIQUE account (`account`).
+//!
 //! `--base <url>` replaces the releases URL (for testing against another server). Every manifest must carry a valid
 //! minisign signature by the release key, whose public half is built in (`LEMON_UPDATE_KEY` at build time): without
 //! it, this program checks nothing.
@@ -27,6 +29,7 @@
 // No console window when Lemon Studio starts it; its answers go through the pipes Lemon Studio gives it.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod account;
 mod manifest;
 mod net;
 mod swap;
@@ -64,11 +67,15 @@ fn run(args: &[String]) -> Result<(), String> {
         "check" => check(&opts, None),
         "download" => check(&opts, Some(PathBuf::from(opts.need("--to")?))),
         "apply" => apply(&opts),
+        "licence" => account::licence(&opts),
+        "link" => account::link(&opts),
+        "logout" => account::logout(&opts),
+        "upload" => account::upload(&opts),
         "--version" => {
             println!("lemonstudio-updater {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => Err(format!("usage: lemonstudio-updater check|download|apply ... (got {cmd:?})")),
+        _ => Err(format!("usage: lemonstudio-updater check|download|apply|licence|link|logout|upload ... (got {cmd:?})")),
     }
 }
 

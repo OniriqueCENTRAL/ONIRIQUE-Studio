@@ -20,6 +20,7 @@
 //! Nothing here blocks: the updater runs on a thread of its own, and its answers are picked up by `App::update_tick`.
 //! `OPENSTUDIO_NO_UPDATE_CHECK=1` turns the check at start off; `OPENSTUDIO_UPDATE_BASE` checks another releases URL.
 
+use std::ffi::OsString;
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -190,6 +191,36 @@ pub struct Updates {
     pub install: Option<Install>,
 }
 
+/// Runs the updater with `args` on a thread of its own: `each` gets every line it answers, then how it ended (`Err`);
+/// false from it stops the listening.
+pub(crate) fn run(args: Vec<OsString>, name: &str, mut each: impl FnMut(Result<&str, String>) -> bool + Send + 'static) -> Result<(), String> {
+    let mut cmd = Command::new(updater()?);
+    cmd.args(args);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("The updater could not start: {e}"))?;
+    let out = child.stdout.take().expect("piped");
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if !each(Ok(&line)) {
+                    break;
+                }
+                crate::wake_ui();
+            }
+            each(Err(child.wait().map_or_else(|e| e.to_string(), |s| s.to_string())));
+            crate::wake_ui();
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 impl Updates {
     /// Whether the updater is running.
     pub fn busy(&self) -> bool {
@@ -199,48 +230,28 @@ impl Updates {
     /// Starts the updater on a thread of its own: a check, and the download of a newer build when `download`.
     pub fn start(&mut self, download: bool) -> Result<(), String> {
         let (Some(channel), true) = (CHANNEL, enabled()) else { return Err("This build doesn't update itself.".into()) };
-        let exe = updater()?;
-        let mut cmd = Command::new(exe);
-        cmd.args([if download { "download" } else { "check" }, "--channel", channel, "--current", VERSION]);
+        let mut args: Vec<OsString> = [if download { "download" } else { "check" }, "--channel", channel, "--current", VERSION].map(OsString::from).into();
         if download {
-            cmd.arg("--to").arg(folder().ok_or("no user folder")?.join("download"));
+            args.extend(["--to".into(), folder().ok_or("no user folder")?.join("download").into_os_string()]);
         }
         if let Some(base) = std::env::var_os(BASE).filter(|b| !b.is_empty()) {
-            cmd.arg("--base").arg(base);
+            args.extend(["--base".into(), base]);
         }
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = cmd.spawn().map_err(|e| format!("The updater could not start: {e}"))?;
-        let out = child.stdout.take().expect("piped");
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
-        std::thread::Builder::new()
-            .name("update".into())
-            .spawn(move || {
-                let mut answered = false;
-                for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-                    if let Some(e) = parse(&line) {
-                        answered |= !matches!(e, Event::Progress(..));
-                        if tx.send(e).is_err() {
-                            break;
-                        }
-                        crate::wake_ui();
-                    }
-                }
-                let status = child.wait();
-                if !answered {
-                    let why = status.map_or_else(|e| e.to_string(), |s| s.to_string());
-                    let _ = tx.send(Event::Failed(format!("the updater ended without an answer ({why})")));
-                    crate::wake_ui();
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        let mut answered = false;
+        run(args, "update", move |line| {
+            let e = match line {
+                Ok(l) => match parse(l) {
+                    Some(e) => e,
+                    None => return true,
+                },
+                Err(_) if answered => return false,
+                Err(why) => Event::Failed(format!("the updater ended without an answer ({why})")),
+            };
+            answered |= !matches!(e, Event::Progress(..));
+            tx.send(e).is_ok()
+        })
     }
 
     /// The updater's answers since the last call. Its last one ends the run.

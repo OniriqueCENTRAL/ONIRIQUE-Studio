@@ -40,7 +40,7 @@ pub fn key(app: &mut App, key: &Key, ctrl: bool, alt: bool) -> bool {
     if s.menu_open.is_some() || s.settings.open || s.playlist.edit.is_some() || s.playlist.popup.is_some() || s.rack.fill.is_some() || s.browser_search_focus || s.piano.overlay.is_some() {
         return false;
     }
-    if *key == Key::Named(NamedKey::Escape) && app.state.playlist.leveler.take().is_some() {
+    if *key == Key::Named(NamedKey::Escape) && (app.state.playlist.leveler.take().is_some() | std::mem::take(&mut app.state.playlist.takes)) {
         app.invalidate();
         return true;
     }

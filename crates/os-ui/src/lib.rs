@@ -10,6 +10,7 @@
 
 mod cache;
 mod glyph;
+pub mod lang;
 pub mod kit;
 pub mod tabler;
 mod text;
@@ -20,7 +21,7 @@ use std::rc::Rc;
 use cache::{Fx, Lru};
 pub use os_theme::Color;
 pub use glyph::{path_data, Glyph};
-pub use text::{font_count, set_sans, Face, Font};
+pub use text::{font_count, set_ui_face, Face, Font, UiFace};
 use tiny_skia::{FillRule, LineCap, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Stroke, Transform};
 
 /// An axis-aligned rectangle in logical pixels.
@@ -854,7 +855,7 @@ impl Canvas {
 
     /// Width of `s` in logical pixels.
     pub fn text_width(&mut self, f: Font, s: &str) -> f32 {
-        self.text.extent(f, self.scale, s).0 as f32 / self.scale
+        self.text.extent(f, self.scale, &lang::tr(s)).0 as f32 / self.scale
     }
 
     /// Cell height (ascent + descent) of `f` in logical pixels.
@@ -869,6 +870,7 @@ impl Canvas {
 
     /// Draw `s` with its text cell's top-left at (x, y). Returns the advance width.
     pub fn text(&mut self, f: Font, x: f32, y: f32, c: Color, s: &str) -> f32 {
+        let s = &*lang::tr(s);
         let k = self.scale;
         let (xi, yi) = ((x * k).round() as i32, (y * k).round() as i32);
         let (w, h) = self.text.extent(f, k, s);
@@ -941,6 +943,7 @@ impl Canvas {
     /// Text rotated 90° counter-clockwise (reads bottom to top), starting at (x, y_bottom),
     /// with the glyph tops facing left at `x`. Returns the advance (upward extent).
     pub fn text_vertical(&mut self, f: Font, x: f32, y_bottom: f32, c: Color, s: &str) -> f32 {
+        let s = &*lang::tr(s);
         let k = self.scale;
         let (xi, yi) = ((x * k).round() as i32, (y_bottom * k).round() as i32);
         let (w, h) = self.text.extent(f, k, s);

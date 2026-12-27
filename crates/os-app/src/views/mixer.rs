@@ -8,7 +8,7 @@
 use std::f32::consts::PI;
 
 use os_ui::kit::lemon as lk;
-use os_ui::{Color, Font, Glyph, Rect};
+use os_ui::{lang, Color, Font, Glyph, Rect};
 
 use super::{led, resize_zones, window_body, window_buttons, FrameInfo};
 use crate::knobs::KnobId;
@@ -689,7 +689,7 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
             icons::draw(ui.c, ic, Rect::new(x, row.y + (row.h - 12.0) / 2.0, 12.0, 12.0), name_c);
             x += 14.0;
         }
-        ui.c.text_mid(Font::new(13), x, row.y + row.h / 2.0, name_c, &name);
+        lang::raw(|| ui.c.text_mid(Font::new(13), x, row.y + row.h / 2.0, name_c, &name));
         ui.c.pop_clip();
     } else {
         if let Some(ic) = icon {
@@ -702,7 +702,7 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
         if mx::view_opts::names_top() {
             y0 = y0.min(ly.y(PANEL_Y0) + 4.0 + ui.c.text_width(Font::new(15), &name));
         }
-        ui.c.text_vertical(Font::new(15), sx - 7.0, y0, name_c, &name);
+        lang::raw(|| ui.c.text_vertical(Font::new(15), sx - 7.0, y0, name_c, &name));
         ui.c.pop_clip();
     }
 

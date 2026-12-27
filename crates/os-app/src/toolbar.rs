@@ -80,6 +80,11 @@ pub const PANELS: [Panel; 19] = [
     Panel::Flex,
 ];
 
+/// How much wider the menu bar is in French, whose words are longer: what follows it in its row moves along.
+pub fn menu_more() -> f32 {
+    if os_ui::lang::french() { 66.0 } else { 0.0 }
+}
+
 impl Panel {
     /// Its name in files.
     pub fn key(self) -> &'static str {
@@ -169,7 +174,7 @@ impl Panel {
     /// Its width when it does not grow.
     pub fn width(self) -> f32 {
         let (_, x0, x1) = self.home();
-        x1 - x0
+        x1 - x0 + if self == Panel::Menu { menu_more() } else { 0.0 }
     }
 
     /// Where (home x) its first part ends: the panel, or its first button, shows when that fits (`views::toolbar::room`).
@@ -183,7 +188,7 @@ impl Panel {
             Panel::Monitor => 1045.0,
             Panel::Cpu => 1202.0,
             Panel::Utilities => 1239.0,
-            Panel::Menu => 296.0,
+            Panel::Menu => 296.0 + menu_more(),
             Panel::Volume => 337.0,
             Panel::Pitch => 376.0,
             Panel::SongPos => 575.0,

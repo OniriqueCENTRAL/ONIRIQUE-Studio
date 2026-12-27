@@ -36,6 +36,13 @@ pub enum MenuCmd {
     /// Nothing yet (greyed out), a heading or separator, or an entry dispatched by its place (FILE's first entries,
     /// About: `FILE_NEW`, ...).
     None,
+    /// Export for release, or to ONIRIQUE CLOUD (`crate::release_ui`).
+    Release(bool),
+    /// ADD ▸ Voice track (`crate::voice_ui`).
+    VoiceTrack,
+    /// The reference track in place of the mix, and its file (`crate::reference_ui`).
+    Reference,
+    ChooseReference,
     SaveToNewFolder,
     SaveAsTemplate,
     DeleteUnused,
@@ -77,6 +84,8 @@ pub enum MenuCmd {
     Diagnostics,
     /// HELP > Check for updates (`crate::update`).
     CheckUpdates,
+    /// HELP > ONIRIQUE account (`crate::account`).
+    Account,
     /// HELP's entries that open a page in the web browser (`crate::help_links`).
     Web(&'static str),
     /// The menu bar's ways into the browser.
@@ -197,7 +206,7 @@ pub const FILE_EXPORT_MP3: usize = 14;
 pub const FILE_EXPORT_MIDI: usize = 15;
 /// FILE > Export zipped project...: the project and its samples in one .zip (`crate::zipped`).
 pub const EXPORT_ZIP_LABEL: &str = "Export zipped project...";
-pub const FILE_EXIT: usize = 22;
+pub const FILE_EXIT: usize = 24;
 /// OPTIONS > Theme settings (flat index: header counts).
 #[cfg(test)]
 pub const OPT_THEME: usize = 5;
@@ -230,7 +239,7 @@ pub const OPTIONS_MENU: usize = 5;
 pub const OPT_INFO: usize = 11;
 /// HELP > About (the toolbar logo, the Help button's right click, the macOS application menu).
 pub const HELP_MENU: usize = 7;
-pub const HELP_ABOUT: usize = 11;
+pub const HELP_ABOUT: usize = 12;
 /// Index of the ADD and TOOLS menus.
 pub const ADD_MENU: usize = 2;
 pub const TOOLS_MENU: usize = 6;
@@ -261,6 +270,8 @@ const FILE: &[Item] = &[
     it("Export audio...", "Ctrl+R").on(),
     it("Export MP3...", "Shift+Ctrl+R").on(),
     it("Export MIDI...", "Shift+Ctrl+M").on(),
+    it(crate::release_ui::LABEL, "").on().cmd(MenuCmd::Release(false)),
+    it("Send to ONIRIQUE CLOUD...", "").on().cmd(MenuCmd::Release(true)),
     it("Export all playlist track groups...", "").on().cmd(MenuCmd::ExportGroups),
     it(EXPORT_ZIP_LABEL, "").on().cmd(MenuCmd::ExportZip),
     it(crate::flp_export::LABEL, "").on().cmd(MenuCmd::ExportFlp),
@@ -285,6 +296,7 @@ const ADD_PLUGINS: &[Item] = &[
     it("Audio clip", "").on().cmd(MenuCmd::AudioClip),
     it("Automation clip", "").on().cmd(MenuCmd::AutomationClip),
     it("Layer", "").on().cmd(MenuCmd::Layer),
+    it(crate::voice_ui::LABEL, "").on().cmd(MenuCmd::VoiceTrack),
     SEP,
     // The plugin menus' display mode (spec: ui/plugin-menu.md §2-3; `mark_of` puts the dot).
     it("Categories", "").radio(true).on().cmd(MenuCmd::View(crate::plugin_db::MenuView::Categories)),
@@ -345,6 +357,7 @@ const VIEW_ITEMS: &[Item] = &[
     it("Browser", "Alt+F8").on().tick().cmd(MenuCmd::Window(Win::Browser)),
     it("Clip palette", "Ctrl+F8").on().cmd(MenuCmd::ClipPalette),
     it("Plugin palette", "F8").on().cmd(MenuCmd::PluginPalette),
+    it(crate::lyrics_ui::LABEL, "").on().tick().cmd(MenuCmd::Window(Win::Lyrics)),
     it("Tap tempo", "Ctrl+F5").tick().cmd(MenuCmd::Window(Win::Tapper)),
     it("Touch controller", "Alt+F7").tick().cmd(MenuCmd::Window(Win::Touch)),
     it("Script output", ""),
@@ -403,6 +416,8 @@ const TOOLS_A: &[Item] = &[
     it("Browser find...", "Ctrl+F").cmd(MenuCmd::Jump(crate::browser::Jump::Find)),
     it(ONE_CLICK_LABEL, "").sub().cmd(MenuCmd::Sub(Sub::OneClick)),
     it("Chord progression tool...", "").on().cmd(MenuCmd::Chords),
+    it(crate::reference_ui::LABEL, "").on().tick().cmd(MenuCmd::Reference),
+    it(crate::reference_ui::CHOOSE, "").on().cmd(MenuCmd::ChooseReference),
     it("Control builder", ""),
     head("Clipboard"),
     it(SAVE_AUDIO_CLIP_LABEL, "").on().cmd(MenuCmd::SaveAudioClip),
@@ -450,6 +465,7 @@ const HELP: &[Item] = &[
     it("Diagnostics", "").on().cmd(MenuCmd::Diagnostics),
     it("What's new", "").on().cmd(MenuCmd::Web(crate::help_links::WHATS_NEW_URL)),
     it("Check for updates", "").on().cmd(MenuCmd::CheckUpdates),
+    it("ONIRIQUE account...", "").on().cmd(MenuCmd::Account),
     SEP,
     it("ONIRIQUE Studio website", "").on().cmd(MenuCmd::Web(crate::help_links::WEBSITE_URL)),
     it("About...", "").cmd(MenuCmd::Settings(crate::views::settings::ABOUT)),
@@ -471,8 +487,8 @@ pub fn item_at(menu: usize, i: usize) -> Option<&'static Item> {
     MENUS.get(menu)?.cols.iter().flat_map(|(_, items)| items.iter()).nth(i)
 }
 
-/// Menu bar font: Cuprum 18 px condensed (spec §3).
-pub const BAR_FONT: Font = Font::condensed(18, 6);
+/// Menu bar font, condensed (spec §3).
+pub const BAR_FONT: Font = Font::condensed(20, 5);
 
 /// Menu bar item layout: (x0, x1, average character width of the font). Left edges are the measured word
 /// starts. The words are as wide as the font makes them; where a text engine sets them wider than the slots
@@ -480,8 +496,26 @@ pub const BAR_FONT: Font = Font::condensed(18, 6);
 pub fn bar_layout(c: &mut os_ui::Canvas) -> [(f32, f32, f32); 8] {
     const X: [f32; 8] = [8.0, 35.0, 61.0, 88.0, 143.0, 176.0, 226.0, 266.0];
     const END: f32 = 300.0;
-    let mut out = [(0.0, 0.0, 6.0); 8];
-    for width in [BAR_FONT.width, 5, 4] {
+    let end = END + crate::toolbar::menu_more();
+    let mut out = [(0.0, 0.0, 5.0); 8];
+    if os_ui::lang::french() {
+        // Its words have other widths: the same room between each, in the same place.
+        for width in [BAR_FONT.width, 4] {
+            let f = Font::condensed(BAR_FONT.size, width);
+            let w: Vec<f32> = MENUS.iter().map(|m| c.text_width(f, m.title)).collect();
+            let gap = (end - 12.0 - X[0] - w.iter().sum::<f32>()) / 7.0;
+            let mut x = X[0];
+            for (o, w) in out.iter_mut().zip(w) {
+                *o = (x, x + w, f32::from(width));
+                x += w + gap;
+            }
+            if gap >= 6.0 {
+                break;
+            }
+        }
+        return out;
+    }
+    for width in [BAR_FONT.width, 4] {
         let f = Font::condensed(BAR_FONT.size, width);
         let mut fits = true;
         for (i, m) in MENUS.iter().enumerate() {
@@ -704,6 +738,7 @@ fn mark_of(s: &State, _menu: usize, item: &Item) -> Mark {
             MenuCmd::Multilink => s.multilink.on,
             MenuCmd::Midi(sw) => sw.on(&s.session.settings),
             MenuCmd::AudioLog => crate::audio_log::enabled(&s.session.settings),
+            MenuCmd::Reference => crate::reference_ui::button(s).0,
             _ => false,
         },
         (mk, _) => return mk,

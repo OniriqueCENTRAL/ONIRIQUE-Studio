@@ -536,7 +536,7 @@ pub fn key(app: &mut App, key: &Key, ctrl: bool, alt: bool) -> bool {
             return false;
         }
         let s = &mut app.state;
-        (s.lune.range, s.lune.zoomed, s.playlist.leveler) = (None, None, None);
+        (s.lune.range, s.lune.zoomed, s.playlist.leveler, s.playlist.takes) = (None, None, None, false);
         s.playlist.sel.clear();
         s.piano.clear_selection();
         return true;

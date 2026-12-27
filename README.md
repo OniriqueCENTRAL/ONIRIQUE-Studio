@@ -26,22 +26,28 @@ merci à eux. L'historique complet de leur travail est conservé dans ce dépôt
 
 - L'interface « Nuit & Braise » et quatre thèmes : Minuit, Rêve lucide, Éclipse et Aube.
 - Une deuxième interface, Lune : une piste par ligne avec ses commandes, la tranche de la piste choisie à gauche, et une
-  console complète. On en change dans OPTIONS ▸ Themes, sans toucher au projet ni au son.
+  console complète. On en change dans OPTIONS ▸ Réglages du thème, sans toucher au projet ni au son.
 - Les projets s'enregistrent en `.onir`. Les `.lemon` et les `.flp` s'ouvrent toujours, et l'original n'est jamais modifié.
 - Projets FL Studio : retard des plugins compensé même quand il est annoncé tard, projets aux canaux incomplets, sortie
   invalide d'un plugin coupée au lieu de tout faire taire.
-- LEVELER : égalise les voix des pistes choisies, mot par mot.
+- LEVELER : égalise les voix des pistes choisies, mot par mot, et montre sur le clip ce qu'il a changé.
 - Chaque interface a ses thèmes, son navigateur, ses réglages et ses raccourcis : ceux de FL Studio dans Studio, ceux de
-  LUNA dans Lune (la liste est dans HELP > Keyboard shortcuts).
+  LUNA dans Lune (la liste est dans AIDE ▸ Raccourcis clavier).
 - Dans Lune : une bande par piste et une console de sommation par bus, versions de piste, gel, groupes de tranches, retours
   casque, silences retirés, export clip par clip, pré-roll, correction des enceintes depuis un fichier de filtres.
 - Dans Studio, raccourcis clavier de FL Studio, valeur affichée quand on tourne un potard, souris plus réactive.
 - Jusqu'à 64 effets par piste de mixeur.
-- ARA 2 pour les plugins VST3 (Melodyne, VocAlign...) : menu d'un clip audio, « Edit with ARA ».
+- ARA 2 pour les plugins VST3 (Melodyne, VocAlign...) : menu d'un clip audio, « Modifier avec ARA ».
 - Playlist de Studio : zoom jusqu'à l'échantillon, Ctrl + clic gauche pour la zone à boucler, aimantation de FL Studio.
 - Import depuis FL Studio : modèles, préréglages de mixeur, thèmes, dossiers et projets récents, et n'importe quel `.fst` (tranche
   de mixeur, effet, instrument). Export d'un projet en `.flp` pour FL Studio.
 - Sessions de LUNA, exportées en AAF par LUNA.
+- Interface en français ou en anglais (Réglages ▸ Général ▸ Langue).
+- Pour la voix : piste prête en un clic, assemblage des prises d'un enregistrement en boucle, paroles qui défilent.
+- Mesure LUFS, morceau de référence au même volume, tempo et tonalité d'une prod glissée, export d'une sortie (master,
+  instru, a cappella, pistes) en une fois.
+- La version de onirique.store demande un compte ONIRIQUE gratuit et peut envoyer un master dans ONIRIQUE CLOUD. Une
+  version compilée depuis ce code n'en demande pas.
 - Une page « Stream » pour garder [ONIRIQUE STREAM](https://onirique.store/boutique) actif dans tous les projets.
 - Un installeur et des mises à jour signées, publiés sur onirique.store.
 

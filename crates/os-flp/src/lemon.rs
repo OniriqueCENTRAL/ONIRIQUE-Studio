@@ -51,6 +51,10 @@ pub const CLIP_PROPS: u8 = 205;
 pub const LUNE_STRIPS: u8 = 206;
 /// `LMex` event: the playlist tracks' versions (`os_model::Versions`).
 pub const VERSIONS: u8 = 207;
+/// `LMex` event: the lyrics (`os_model::lyrics`).
+pub const LYRICS: u8 = 208;
+/// `LMex` event: the reference track's file.
+pub const REFERENCE: u8 = 209;
 
 /// Whether `file` is a `.onir` file (its first chunk is `LMhd`).
 pub fn is_lemon(file: &FlpFile) -> bool {

@@ -41,7 +41,7 @@ impl App {
         // A tall control (a fader's column) has it at the cursor's height.
         let c = control.filter(|r| r.h <= 60.0).unwrap_or(control.map_or(Rect::new(x - 6.0, y, 12.0, 0.0), |r| Rect::new(r.x, y, r.w, 0.0)));
         let (sw, sh) = self.state.surface.and_then(|w| self.state.detached_size(w)).unwrap_or(self.state.screen);
-        let w = 24.0 + 9.0 * self.hint.chars().count() as f32;
+        let w = 24.0 + 9.0 * os_ui::lang::tr(&self.hint).chars().count() as f32;
         let left = c.right() + GAP + w > sw;
         let top = (c.cy() - H / 2.0).clamp(1.0, (sh - H - 1.0).max(1.0));
         let room = Rect::new(if left { c.x - GAP - w } else { c.right() + GAP }, top, w, H);

@@ -45,6 +45,28 @@ impl Net {
         }
     }
 
+    /// Sends `body` to `url` (with the account's `token`): the answer's status and its JSON, whatever the status.
+    pub fn json(&self, method: &str, url: &str, token: Option<&str>, body: &serde_json::Value) -> Result<(u16, serde_json::Value), String> {
+        let mut r = ureq::http::Request::builder().method(method).uri(url).header("content-type", "application/json");
+        if let Some(t) = token {
+            r = r.header("x-studio-token", t);
+        }
+        self.answer(url, r.body(body.to_string()))
+    }
+
+    /// Sends `size` bytes of `body` to `url`: as `json`.
+    pub fn send(&self, url: &str, token: &str, size: u64, body: impl Read + 'static) -> Result<(u16, serde_json::Value), String> {
+        let r = ureq::http::Request::builder().method("POST").uri(url).header("content-type", "application/octet-stream");
+        self.answer(url, r.header("content-length", size).header("x-studio-token", token).body(ureq::SendBody::from_owned_reader(body)))
+    }
+
+    fn answer(&self, url: &str, r: Result<ureq::http::Request<impl ureq::AsSendBody>, ureq::http::Error>) -> Result<(u16, serde_json::Value), String> {
+        let r = self.agent.configure_request(r.map_err(|e| format!("{url}: {e}"))?).http_status_as_error(false).build();
+        let mut a = self.agent.run(r).map_err(|_| "ONIRIQUE could not be reached: check the Internet connection.".to_string())?;
+        let body = a.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
+        Ok((a.status().as_u16(), serde_json::from_slice(&body).unwrap_or_default()))
+    }
+
     /// Downloads `url` to `to`, which must then be `size` bytes with this SHA-256 (lowercase hex); `progress` hears
     /// (bytes so far, size) now and then. A file that does not match is deleted.
     pub fn download(&self, url: &str, to: &Path, size: u64, sha256: &str, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {

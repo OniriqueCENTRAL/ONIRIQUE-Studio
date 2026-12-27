@@ -78,15 +78,15 @@ pub struct Credits {
 }
 
 /// A day count since 1899-12-30 00:00 (local time) as the Info page shows it: "5/22/2015 4:13 PM" (the spec's
-/// examples of the system's short date and time; Lemon Studio always uses this form). `None` for a value no date has.
-pub fn date_text(days: f64) -> Option<String> {
+/// examples of the system's short date and time; Lemon Studio always uses this form), or in French "22/05/2015 16:13". `None` for a value no date has.
+pub fn date_text(days: f64, french: bool) -> Option<String> {
     let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
     let secs = (days * 86_400.0).round();
     if !secs.is_finite() || secs.abs() > 1e12 {
         return None;
     }
     let t = epoch.checked_add_signed(chrono::TimeDelta::try_seconds(secs as i64)?)?;
-    Some(t.format("%-m/%-d/%Y %-I:%M %p").to_string())
+    Some(t.format(if french { "%d/%m/%Y %H:%M" } else { "%-m/%-d/%Y %-I:%M %p" }).to_string())
 }
 
 /// The time spent as the Info page words it (spec: ui/settings-choices.md "Info", footer line 2). One hour and one

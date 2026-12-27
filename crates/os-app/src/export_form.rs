@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::dialog::{spans, Answer, Body, Field, Kind, Reply, Then};
 use crate::export::{self as ex, Options, Tail};
 use crate::project_forms::{FHit, Form};
+use os_dsp::loudness::{Reading, SILENT};
 
 pub const TITLE: &str = "Export audio";
 /// The form's title for the mixer track menu's File ▸ Render to wave file....
@@ -70,6 +71,25 @@ pub const COMBO_HINTS: [&str; 8] = [
     "Interpolation for sampler channels and sample rate conversion (wider: cleaner, slower)",
 ];
 
+/// A loudness in words, and whether it is too much: peaks over 0 dB clip, and streaming services play everything at
+/// -14 LUFS, so what is much louder only comes back crushed.
+pub fn loud_text(r: &Reading) -> (String, bool) {
+    if r.integrated <= SILENT {
+        return ("silence".into(), false);
+    }
+    let said = format!("{:.1} LUFS, peaks {:+.1} dB", r.integrated, r.peak);
+    if r.peak > 0.0 {
+        (format!("{said}: it clips, turn the master down {:.1} dB", (r.peak * 10.0).ceil() / 10.0), true)
+    } else if r.integrated > VERY_LOUD {
+        (format!("{said}: streaming turns it down {:.0} dB", r.integrated + 14.0), true)
+    } else {
+        (said, false)
+    }
+}
+
+/// Over this a master is told to be very loud, LUFS.
+const VERY_LOUD: f64 = -7.0;
+
 /// The Export form.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportForm {
@@ -106,6 +126,8 @@ pub struct ExportForm {
     /// The mixer track menu's File ▸ Render to wave file...: these tracks' outputs are the files (`ex::Job::tracks`),
     /// Split mixer tracks does not apply and the choices are not kept for the next export. Empty: an export.
     pub tracks: Vec<u16>,
+    /// The last playback's loudness (`loud_text`), told before the export.
+    pub loud: Option<(String, bool)>,
 }
 
 impl ExportForm {
@@ -326,6 +348,7 @@ impl App {
             armed: false,
             stems: Vec::new(),
             tracks: Vec::new(),
+            loud: Some(self.state.session.transport.loudness()).filter(|r| r.integrated > SILENT).map(|r| loud_text(&r)),
         };
         self.show_form(Body::Project(Form::Export(Box::new(f))));
     }

@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use os_ui::{Font, Rect};
+use os_ui::{lang, Font, Rect};
 
 use super::{menus, sunken, tool_button, FrameInfo};
 use crate::app::{Action, Live, State, Ui, Util, Win};
@@ -129,14 +129,15 @@ pub fn paint_hint_bar(ui: &mut Ui, s: &State, f: &FrameInfo) {
         ui.c.text_right(font, r.right() - 40.0, r.y + 5.0, t.accent, c);
     }
     let (w, lh) = (r.w - 50.0 - cw, ui.c.line_height(font));
+    let hint = lang::tr(hint);
     let chars: Vec<char> = hint.chars().collect();
     let mut y = r.y + 5.0;
-    for (start, n) in super::settings::wrap(ui, font, hint, w) {
+    for (start, n) in super::settings::wrap(ui, font, &hint, w) {
         if y + lh > r.bottom() - 4.0 {
             break;
         }
         let line: String = chars[start..start + n].iter().collect();
-        ui.c.text_clip(font, r.x + 7.0, y, w, t.text, line.trim_end());
+        lang::raw(|| ui.c.text_clip(font, r.x + 7.0, y, w, t.text, line.trim_end()));
         y += lh;
     }
     let (cx, cy) = (r.right() - 22.0, r.cy());
@@ -550,10 +551,15 @@ fn time(ui: &mut Ui, c: &Ctx) {
     }
     ui.c.pop_clip();
     let label = s.clock.label();
-    ui.c.text_right(Font::condensed(7, 3).bold(), a.x(871.0), a.y(5.0), if lemon { t.text_dim } else { t.glyph.shade(-0.1) }, label);
+    ui.c.text_right(Font::condensed(9, 4).bold(), a.x(871.0), a.y(4.0), if lemon { t.text_dim } else { t.glyph.shade(-0.1) }, label);
 }
 
 /// The output monitor (spec ui/monitor.md): a scope / analyzer panel at x 882..968 and two peak bars at x 970..1047.
+/// A level in short: "-9.2", or a dash in silence.
+pub(super) fn lufs_text(v: f64) -> String {
+    if v <= os_dsp::loudness::SILENT { "-".into() } else { format!("{v:.1}") }
+}
+
 fn monitor(ui: &mut Ui, c: &Ctx) {
     use crate::monitor::{Mode, COLS};
     let (a, s) = (c.a, c.s);
@@ -594,8 +600,23 @@ fn monitor(ui: &mut Ui, c: &Ctx) {
                 ui.c.fill_cell(Rect::new(x0 + col as f32, top, 1.0, (bottom - top).max(1.0)), ink);
             }
         }
+        Mode::Loudness => {
+            let small = Font::new(12);
+            ui.c.text_right(Font::new(17).bold(), a.x(936.0), a.y(4.0), ink, &lufs_text(m.loud.integrated));
+            ui.c.text(small, a.x(939.0), a.y(8.0), ink, "LUFS");
+            ui.c.text(small, a.x(884.0), a.y(22.0), ink, &format!("3s {}", lufs_text(m.loud.short)));
+            let over = m.loud.peak > 0.0;
+            ui.c.text_right(small, a.x(963.0), a.y(22.0), if over { ui.t.meter_clip } else { ink }, &format!("pk {}", lufs_text(m.loud.peak)));
+        }
     }
-    ui.hit(scope, Action::Monitor, "Oscilloscope / spectrum analyzer (click to switch)");
+    ui.hit(scope, Action::Monitor, "Oscilloscope / loudness / spectrum analyzer (click to switch)");
+    if m.mode == Mode::Loudness || crate::reference_ui::chosen(s) {
+        let (on, hint) = crate::reference_ui::button(s);
+        let r = a.r(Rect::new(883.0, 6.0, 24.0, 13.0));
+        let hov = ui.hit(r, Action::Reference, hint);
+        ui.c.fill_rrect(r, 3.0, if on { ui.t.pill } else { fill.mix(ink, if hov { 0.35 } else { 0.18 }) });
+        ui.c.text_center(Font::new(11).bold(), r, if on { fill } else { ink }, "REF");
+    }
 
     // Right panel: two peak bars (meter range .. 0 dB), light grey fading to cream at the tip, plus the held peak.
     let peaks = a.r(Rect::new(968.0, 4.0, 77.0, 23.0));
@@ -727,7 +748,7 @@ fn utilities(ui: &mut Ui, c: &Ctx) -> bool {
 /// Menu bar.
 fn menu_bar(ui: &mut Ui, c: &Ctx) {
     let (t, a, s) = (ui.t, c.a, c.s);
-    let mb = a.span(4.0, 296.0, 45.0, 77.0);
+    let mb = a.span(4.0, 296.0 + crate::toolbar::menu_more(), 45.0, 77.0);
     let lemon = super::lemon(ui);
     if lemon {
         os_ui::kit::lemon::panel(ui.c, mb, 6.0, t.menu_panel);

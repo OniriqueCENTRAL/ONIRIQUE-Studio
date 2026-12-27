@@ -33,6 +33,15 @@ pub fn sampler_channel(i: u16, name: &str, mixer_track: u16) -> Channel {
     }
 }
 
+pub fn set_lyrics(s: &mut crate::session::Session, l: os_model::lyrics::Lyrics) {
+    s.project.get_mut().lyrics = l;
+}
+
+/// The reference track's file, empty for none (`crate::reference`).
+pub fn set_reference(s: &mut crate::session::Session, file: String) {
+    s.project.get_mut().reference = file;
+}
+
 /// `retime` in the session: the project's and the history's ticks; the views follow (`retime_views`).
 pub fn retime_in(s: &mut crate::session::Session, from: u16, to: u16) {
     if from == to {

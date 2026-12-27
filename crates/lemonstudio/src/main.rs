@@ -1493,6 +1493,7 @@ fn screenshot(args: &[String]) {
             other => path = Some(std::path::PathBuf::from(other)),
         }
     }
+    os_app::lang_ui::apply();
     let mut app = App::new(path);
     if let Some(i) = insert {
         app.state.selected_mixer = i;
@@ -1928,6 +1929,7 @@ pub fn run() {
     std::thread::spawn(device::heal_sound_server);
     let start = path.is_none();
     splash::step(&splash, splash::SETTINGS, if start { "Reading settings" } else { "Opening project" });
+    os_app::lang_ui::apply();
     let mut app = App::new(path);
     // The plugin editors open in this window system's frames.
     #[cfg(plugin_windows)]
@@ -1960,6 +1962,7 @@ pub fn run() {
     layout::restore(&mut app.state);
     // How the last update went, and the check for a newer build (release builds; `update`).
     app.update_startup();
+    app.account_startup();
     // MIDI devices (spec: ui/midi-settings.md §2): the enabled inputs play the selected channel; master sync goes out.
     splash::step(&splash, splash::MIDI, "Opening MIDI devices");
     app.state.session.midi = midi_in::MidiIn::open(&os_app::settings_file::store(), wake_ui);

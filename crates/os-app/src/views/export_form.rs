@@ -99,6 +99,9 @@ fn source(ui: &mut Ui, f: &ExportForm, g: Rect) {
         }
     }
     ui.c.text(font, g.x + 12.0, g.y + 110.0, t.text_dim, &f.summary_text());
+    if let Some((l, too_much)) = &f.loud {
+        ui.c.text_clip(font, g.x + 12.0, g.y + 126.0, g.w - 20.0, if *too_much { t.meter_clip } else { t.text_dim }, &format!("Last played: {l}"));
+    }
 }
 
 /// Quality: sample rate, channels and resampling, then Dither and HQ for plugins.

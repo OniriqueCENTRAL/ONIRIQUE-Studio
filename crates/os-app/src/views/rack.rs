@@ -6,7 +6,7 @@
 // spec: ui/channel-rack.md
 
 use os_ui::kit::lemon as lk;
-use os_ui::{Color, Font, Rect};
+use os_ui::{lang, Color, Font, Rect};
 
 use super::{rgb, FrameInfo};
 use crate::app::{Action, Live, Scroll, State, Ui, Win};
@@ -404,9 +404,9 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
         }
         if s.rack.align_left {
             let lh = ui.c.line_height(nf);
-            ui.c.text(nf, nb.x + lead + if lemon { 9.0 } else { 5.0 }, (nb.cy() - lh / 2.0).round(), col, &label);
+            lang::raw(|| ui.c.text(nf, nb.x + lead + if lemon { 9.0 } else { 5.0 }, (nb.cy() - lh / 2.0).round(), col, &label));
         } else {
-            ui.c.text_center(nf, tb, col, &label);
+            lang::raw(|| ui.c.text_center(nf, tb, col, &label));
         }
         if locked {
             icons::draw(ui.c, Icon::Lock, Rect::new(nb.right() - 17.0, nb.cy() - 6.0, 12.0, 12.0), col);

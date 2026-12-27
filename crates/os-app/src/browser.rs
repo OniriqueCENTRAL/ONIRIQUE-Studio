@@ -726,12 +726,16 @@ impl App {
                     // All of them one undo step.
                     let mut files = vec![(path.as_str(), track)];
                     files.extend(more.iter().enumerate().map(|(k, p)| (p.as_str(), track.saturating_add(k as u16 + 1))));
-                    pl::add_audio_clips(s, &files, tick);
+                    let placed = pl::add_audio_clips(s, &files, tick);
+                    let one = placed.first().copied().filter(|_| more.is_empty());
                     s.message = Some(match first {
                         true if more.is_empty() => format!("Added audio clip {name}"),
                         true => format!("Added {} audio clips", more.len() + 1),
                         false => format!("Could not read {name} as audio"),
                     });
+                    if let Some(i) = one {
+                        self.song_dropped(&path, i);
+                    }
                 } else if win == Some(Win::ChannelRack) {
                     self.sample_to_rack(path, y);
                     for p in more {

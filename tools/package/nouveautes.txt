@@ -1,1 +1,4 @@
-Projets qui restaient bloqués : quand un plugin demande sa licence pendant l'ouverture, sa fenêtre s'affiche enfin. Avant, elle restait invisible et le projet ne finissait jamais de se charger.
+Ta voix sans délai : le Studio faisait attendre ta voix environ 16 ms de trop, même avec un petit buffer. À 32 échantillons, il n'en reste qu'environ 2,3.
+La prise se dessine en direct : quand tu enregistres sur une piste armée, le clip et son onde avancent dans la playlist avec la lecture, en Studio comme en Lune.
+Couper tous les effets d'une piste : un bouton en bas de chaque tranche du mixer coupe ou remet tous ses plugins d'un coup.
+Les couleurs du mixer : chaque tranche a la couleur exacte de sa piste, et une nouvelle prise prend la couleur de sa piste de mixer.

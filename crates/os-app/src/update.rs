@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 
+use crate::account::Gate;
 use crate::version::{CHANNEL, VERSION};
 
 /// The updater built into this program, from `LEMON_UPDATER` at build time (release builds only).
@@ -427,7 +428,8 @@ impl crate::app::App {
         }
     }
 
-    /// The updater's answers, and the update offered once no dialog is in the way (and nothing is being recorded).
+    /// The updater's answers, and the update offered once no dialog is in the way (and nothing is being recorded). The
+    /// account's box is no obstacle: someone who cannot sign in still gets the version that repairs it.
     pub fn update_tick(&mut self) {
         use crate::dialog::{spans, Answer, Kind, Msg, Then};
         for e in self.updates.poll() {
@@ -476,7 +478,8 @@ impl crate::app::App {
             }
         }
         let recording = self.state.session.audio_rec.is_some() || self.state.session.track_rec.is_some();
-        if self.updates.offer_due && !self.modal_open() && !recording {
+        let account = matches!(self.account.gate, Gate::Ask(_) | Gate::Waiting(..));
+        if self.updates.offer_due && (account || !self.modal_open()) && !recording {
             self.updates.offer_due = false;
             if let Some(f) = self.updates.offer.clone() {
                 let install = if f.staged.is_some() { "Install and restart" } else { "Download and install" };
@@ -559,6 +562,20 @@ mod tests {
         let text: String = offer_text(&f).into_iter().map(|(s, _)| s).collect();
         assert!(text.contains("\u{2022} Change 8") && !text.contains("Change 9"), "{text}");
         assert!(text.contains("and 4 more"), "{text}");
+    }
+
+    #[test]
+    fn someone_who_cannot_sign_in_is_offered_the_update() {
+        let mut app = crate::app::App::new(None);
+        app.account.gate = Gate::Ask(String::new());
+        app.account_tick();
+        app.updates.offer = Some(Found { version: "9.0.0".into(), notes: Vec::new(), page: String::new(), staged: None });
+        app.updates.offer_due = true;
+        app.update_tick();
+        assert_eq!(app.state.dialogs.len(), 2, "over the account's box");
+        app.dialog_click(crate::dialog::DHit::Button(2));
+        app.account_tick();
+        assert_eq!((app.state.dialogs.len(), app.want_exit), (1, false), "Later: the account's box again");
     }
 
     #[test]

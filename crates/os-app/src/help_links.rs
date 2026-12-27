@@ -78,13 +78,20 @@ pub fn tutorial_items() -> Vec<crate::playlist::PItem> {
     TUTORIALS.iter().map(|&(label, url)| crate::playlist::PItem::new(label, crate::playlist::Cmd::Web(url))).collect()
 }
 
-/// Opens `url` in the default web browser (tests: nothing).
+/// Opens `url` in the default web browser, or a file in its program (tests: nothing).
 pub fn open(url: &str) {
     if cfg!(test) {
         return;
     }
     #[cfg(windows)]
-    let _ = std::process::Command::new("explorer").arg(url).spawn();
+    {
+        // Not `explorer <url>`: with a `?` or an `=` in the address it shows the Documents folder instead.
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (verb, url) = (wide("open"), wide(url));
+        // SAFETY: both texts are zero-terminated and live until the call returns.
+        unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]

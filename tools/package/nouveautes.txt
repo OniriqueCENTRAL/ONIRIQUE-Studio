@@ -1,13 +1,5 @@
-Un compte ONIRIQUE est demandé : le logiciel reste gratuit, mais il demande maintenant un compte ONIRIQUE, gratuit lui aussi. Au premier lancement, « Se connecter » ouvre ton navigateur et tu autorises l'ordinateur. Sans Internet, il s'ouvre encore 30 jours après la dernière vérification.
-En français : l'interface suit la langue de Windows. Réglages ▸ Général ▸ Langue pour choisir l'anglais ou le français. Quelques textes rares peuvent rester en anglais.
-Lune, refaite sur LUNA : les mêmes menus dans le même ordre, les barres REC, MIDI, EDIT et MIX, la console rangée par rangée, la colonne d'écoute, et les raccourcis de LUNA pour Windows (Help ▸ Show Keyboard Shortcuts...). Espace fait défiler le temps même sans clip, et après le dernier.
-Les gestes de LUNA dans Lune : glisser une piste pour la déplacer, Alt pour la dupliquer, Alt + clic sur S, M ou ● pour toutes les pistes, Ctrl + clic sur un insert pour l'éteindre, Alt au bord d'un clip pour l'étirer.
-Piste voix en un clic : menu AJOUT ▸ Piste voix. Égaliseur, compresseur, réverbe et delay réglés, piste armée et décompte allumé.
-Assembler tes prises : après un enregistrement en boucle, bouton PRISES, puis glisse sur le meilleur passage de chaque prise. Les morceaux sont recollés avec des fondus.
-Paroles dans le projet : menu VUE ▸ Paroles. Elles défilent pendant que tu enregistres, une ligne par mesure ou calées sur tes clics.
-Tempo et tonalité d'une prod : glisse une prod, le logiciel propose son BPM et sa tonalité. Sur nos essais, le tempo est juste dans 86 % des cas et la tonalité dans 57 % : vérifie à l'oreille.
-Volume perçu (LUFS) : sur le moniteur, sur la console de Lune, et à l'export, avec une alerte quand ça sature ou que le streaming baissera le son.
-LEVELER visible : une courbe sur chaque prise nivelée montre les mots remontés et baissés. Avec une voix enregistrée bas, l'onde seule bougeait d'un pixel ou deux et on ne voyait rien. Clic droit sur LEVELER pour la cacher.
-Polices de Studio : les textes passent dans la police de FL Studio, plus nette, et les menus ne sont plus écrasés.
-Morceau de référence : bouton REF, pour passer de ton mix à un morceau fini, ramené au même volume. Il n'est jamais dans l'export.
-Export de sortie : master, instru, a cappella et pistes séparées en une fois, bien nommés. Le master peut partir dans ONIRIQUE CLOUD.
+Connexion réparée : « Se connecter » ouvrait le dossier Documents au lieu du navigateur. Pareil pour les liens d'écoute envoyés depuis l'export. Et une mise à jour est proposée même avant d'être connecté.
+Playlist de Studio comme dans FL Studio : chaque piste a sa hauteur, tire la séparation sous son nom. Vers le haut au-delà de son bord, elle se groupe avec la piste du dessus. Alt + clic : hauteur normale.
+Projets FL : la hauteur des pistes, leur verrou et leur contenu verrouillé sont lus et enregistrés.
+Menus d'une piste et d'un clip audio dans l'ordre de FL : nom et couleurs automatiques, taille, verrous, groupes, fondus.
+Ondes plus nettes : elles ne changent plus de forme quand tu zoomes, dans la playlist, dans la liste et dans la fenêtre d'un clip.

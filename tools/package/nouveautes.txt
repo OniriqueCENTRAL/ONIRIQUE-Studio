@@ -1,5 +1,5 @@
 Connexion réparée : « Se connecter » ouvrait le dossier Documents au lieu du navigateur. Pareil pour les liens d'écoute envoyés depuis l'export. Et une mise à jour est proposée même avant d'être connecté.
 Playlist de Studio comme dans FL Studio : chaque piste a sa hauteur, tire la séparation sous son nom. Vers le haut au-delà de son bord, elle se groupe avec la piste du dessus. Alt + clic : hauteur normale.
 Projets FL : la hauteur des pistes, leur verrou et leur contenu verrouillé sont lus et enregistrés.
-Menus d'une piste et d'un clip audio dans l'ordre de FL : nom et couleurs automatiques, taille, verrous, groupes, fondus.
+Menus d'une piste et d'un clip audio : dans l'ordre de FL, avec nom et couleurs automatiques, taille, verrous, groupes, fondus.
 Ondes plus nettes : elles ne changent plus de forme quand tu zoomes, dans la playlist, dans la liste et dans la fenêtre d'un clip.

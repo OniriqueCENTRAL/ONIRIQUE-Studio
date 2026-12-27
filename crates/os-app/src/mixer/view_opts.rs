@@ -20,7 +20,7 @@ pub const COMPACT: Check = Check { key: "mixer_compact_plugins", label: "Compact
 pub const LINES: Check = Check { key: "mixer_track_lines", label: "Lines between tracks", default: false };
 /// Colorful mixer ▸: how much of a coloured track's strip its colour fills; Off colours only the strip's top.
 pub const COLORFUL: Combo =
-    Combo { key: "mixer_colorful", label: "Colorful mixer", choices: &["Off", "Low", "Medium", "High"], default: 0 };
+    Combo { key: "mixer_colorful", label: "Colorful mixer", choices: &["Off", "Low", "Medium", "High"], default: 2 };
 
 /// A View ▸ entry (`MCmd::ViewOpt`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,13 +86,10 @@ pub fn colorful() -> u8 {
 }
 
 /// How much of a coloured track's colour goes into its strip's body at the current level (0 at Off: only the header
-/// band is coloured then, `HEADER_TINT`).
+/// band is coloured then).
 pub fn body_tint() -> f32 {
     [0.0, 0.12, 0.22, 0.34][usize::from(colorful().min(3))]
 }
-
-/// How much of a coloured track's colour goes into its header band, at every level.
-pub const HEADER_TINT: f32 = 0.45;
 
 #[cfg(test)]
 mod tests {
@@ -177,12 +174,12 @@ mod tests {
             let c = v.children.into_iter().find(|i| i.label == "Colorful mixer").unwrap();
             c.children.iter().map(|i| (i.label.to_string(), i.mark.clone())).collect::<Vec<_>>()
         };
-        assert_eq!(colors(&a)[0], ("Off".into(), Mark::Radio(true)));
-        super::super::run(&mut a, MCmd::ViewOpt(Opt::Colorful(2)));
         assert_eq!(colors(&a)[2], ("Medium".into(), Mark::Radio(true)));
-        assert_eq!(colorful(), 2);
+        super::super::run(&mut a, MCmd::ViewOpt(Opt::Colorful(1)));
+        assert_eq!(colors(&a)[1], ("Low".into(), Mark::Radio(true)));
+        assert_eq!(colorful(), 1);
         assert_eq!(a.state.session.history.at(), steps, "no undo step");
-        for o in [Opt::NamesTop, Opt::Cables, Opt::Compact, Opt::Lines, Opt::Colorful(0)] {
+        for o in [Opt::NamesTop, Opt::Cables, Opt::Compact, Opt::Lines, Opt::Colorful(2)] {
             run(o);
         }
     }
@@ -233,6 +230,7 @@ mod tests {
         let mut a = app();
         a.state.selected_mixer = 1;
         track_mut(&mut a.state.session, 4).unwrap().color = Some(Rgb::new(220, 30, 30));
+        run(Opt::Colorful(0));
         frame(&mut a, &mut c);
         let body = |a: &App| {
             let s = strip(a, 4);
@@ -245,7 +243,7 @@ mod tests {
         assert!(last < 6, "Off: the body stays plain ({last})");
         let s = strip(&a, 4);
         let header = pixels(&c, os_ui::Rect::new(s.x + 3.0, s.y + 2.0, 6.0, 6.0));
-        assert!(red(&header) > 20, "Off: the header band is coloured ({})", red(&header));
+        assert!(header.iter().all(|&p| p == (220, 30, 30)), "at every level the header band is the track's own colour");
         for level in 1..=3 {
             run(Opt::Colorful(level));
             frame(&mut a, &mut c);
@@ -254,6 +252,11 @@ mod tests {
             last = now;
         }
         run(Opt::Colorful(0));
+        // A selected strip keeps its colour there too.
+        a.state.selected_mixer = 4;
+        frame(&mut a, &mut c);
+        assert!(pixels(&c, os_ui::Rect::new(s.x + 6.0, s.y + 6.0, 6.0, 6.0)).contains(&(220, 30, 30)));
+        a.state.selected_mixer = 1;
 
         // The name: where its first lit pixels are in the name column.
         let column = |a: &App| {

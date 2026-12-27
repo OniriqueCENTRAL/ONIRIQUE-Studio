@@ -1777,7 +1777,13 @@ fn strip(ui: &mut Ui, s: &State, n: u16, r: Rect, plan: &Plan) {
         }
         let head = Rect::new(r.x, y, r.w, HEAD_H);
         ui.c.fill_rect_gradient(head, ui.t.tone(HEAD).shade(0.02), ui.t.tone(HEAD).shade(-0.02), 0.0);
-        center(ui, bold(13), head, WHITE, row.name());
+        // The inserts' head turns them all off or on.
+        let off = row == Row::Inserts && !m.slots_enabled;
+        let hov = row == Row::Inserts && ui.hit(head, Action::Mix(MHit::Fx(n)), super::mixer::fx_hint(!off));
+        center(ui, bold(13), head, if off { LABEL } else { WHITE }, row.name());
+        if wide && (off || hov) {
+            super::mixer::power(ui, head.x + 11.0, head.cy(), 4.0, if off { YELLOW } else { WHITE });
+        }
         let b = Rect::new(r.x + 6.0, y + HEAD_H + 4.0, r.w - 12.0, h - HEAD_H - 8.0);
         match row {
             Row::Inputs => {

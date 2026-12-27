@@ -242,6 +242,9 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
             }
         }
     }
+    for k in &s.playlist.live {
+        take_paint(ui, s, &g, k);
+    }
     if let Some((r, on)) = crate::lune_edit::lit(s, &g) {
         ui.c.fill_rect(r, if on { Color::rgb(0x6fc3ff).with_alpha(56) } else { Color::rgb(0xffffff) });
         if on {
@@ -1367,6 +1370,64 @@ fn clip_paint(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip) {
     }
     ui.c.pop_clip();
     flash(ui, s, g, c, r, if lemon { rad.min(r.w / 2.0).min(r.h / 2.0) } else { 0.0 });
+}
+
+/// A take under way: the audio clip it will be, in its mixer track's colour, its wave drawn as it comes in.
+fn take_paint(ui: &mut Ui, s: &State, g: &PGeom, k: &crate::track_rec::LiveTake) {
+    let t = ui.t;
+    let (x0, x1) = (g.x64(k.from), g.x64(k.to));
+    // Far edges are pulled in, as a clip's (`PGeom::clip_draw_rect`).
+    let left = x0.max(f64::from(g.grid.x) - 2048.0);
+    let w = (x1.min(f64::from(g.grid.right()) + 2048.0) - left).max(3.0) as f32;
+    let strip = g.rows.strip(k.track);
+    let r = Rect::new(left as f32, g.y_of(k.track), w, if strip { g.rows.height(k.track) - 2.0 } else { g.rows.clip_h(k.track) });
+    if !ui.c.visible(r.outset(2.0)) {
+        return;
+    }
+    let own = crate::mixer::track(&s.session, k.mixer).and_then(|m| m.color).map(rgb);
+    let of_track = pl::track_info(&s.session, k.track).and_then(|t| t.color).map(rgb);
+    let (top, ink, body, wave) = if s.lune.on {
+        let c = super::lune::row_color(s, k.track);
+        (c, super::lune::ink_on(c), c.mix(Color::rgb(0x9aa0a4), 0.22), Color::rgb(0x0c0d0f))
+    } else {
+        let top = own.unwrap_or(cc(t, TITLE_TOP));
+        let body = of_track.map_or(cc(t, DEFAULT_BODY), |c| c.mix(t.s(0x000000), 0.55));
+        (top, crate::theme_library::ink(cc(t, TITLE_TEXT), top), body, own.map_or(cc(t, WAVE), |c| offset(c, 80)))
+    };
+    if strip {
+        ui.c.fill_rrect(r, 1.5, top);
+        return;
+    }
+    let inner = Rect::new(r.x + 1.0, r.y + 1.0, (r.w - 2.0).max(1.0), r.h - 2.0);
+    let br = Rect::new(inner.x, r.y + TITLE_H, inner.w, inner.bottom() - r.y - TITLE_H);
+    ui.c.fill_rect(r, t.s(0x03090d));
+    ui.c.fill_rect(Rect::new(inner.x, inner.y, inner.w, TITLE_H - 1.0), top);
+    ui.c.fill_rect(br, body);
+    ui.c.push_clip(inner.intersect(&g.grid));
+    ui.c.fill_rrect(Rect::new(inner.x + 3.0, inner.y + 3.0, 8.0, 8.0), 4.0, Color::rgb(0xff3b30));
+    let nf = Font::new(12);
+    let ty = inner.y + 7.0 - ui.c.cap_mid(nf);
+    lang::raw(|| ui.c.text_clip(nf, inner.x + 14.0, ty, inner.w - 16.0, ink, &crate::mixer::name(&s.session, k.mixer)));
+    // Columns one device pixel wide from the take's start, over the painted part and a few beyond it (`waveform`).
+    if let Some(area) = ui.c.paint_bounds() {
+        let px = 1.0 / f64::from(ui.c.scale.max(1.0));
+        let j0 = ((f64::from(area.x) - x0) / px - 3.0).floor().max(0.0);
+        let end = x1.min(f64::from(area.right()) + 3.0 * px);
+        let n = ((end - x0) / px - j0).ceil().max(0.0) as usize;
+        let (mid, amp) = (f64::from(br.cy()), f64::from(br.h / 2.0 - 2.0));
+        let step = px / g.ppt64();
+        let (mut hull, mut under) = (Vec::with_capacity(2 * n + 2), Vec::with_capacity(n + 1));
+        for (i, (lo, hi)) in k.peaks(k.from + j0 * step, step, n).into_iter().enumerate() {
+            let y = |v: f32| mid - f64::from(v.clamp(-1.0, 1.0)) * amp;
+            let (yt, yb) = (y(hi).min(y(hi).midpoint(y(lo)) - 0.35), y(lo).max(y(hi).midpoint(y(lo)) + 0.35));
+            let x = x0 + (j0 + i as f64 + 0.5) * px;
+            hull.push((pl::snap(x), pl::snap(yt)));
+            under.push((pl::snap(x), pl::snap(yb)));
+        }
+        hull.extend(under.into_iter().rev());
+        ui.c.fill_polygon(&hull, wave);
+    }
+    ui.c.pop_clip();
 }
 
 /// An audio clip whose sample is still loading (spec: ui/project-loading.md): a soft highlight sweeps across its body

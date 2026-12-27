@@ -5,7 +5,7 @@
 //! A simulated output device: no sound card, a thread that asks the mix for a block on a clock, at a chosen buffer
 //! length and rate, as a device's callback does. It opens in place of the audio settings' device while one is set
 //! (`set`, or `OS_SIM_DEVICE=<frames>[@<rate>]` for the whole run), so a playback can be checked for dropouts on any
-//! machine: on a hidden display, in CI.
+//! machine: on a hidden display, in CI. With `OS_SIM_INPUT` set it has two inputs that hear a note twice a second.
 //!
 //! The device keeps two blocks: while it plays one, the callback makes the next. A callback that asked late or took
 //! long, so that it ended after the block before it had played out, is the device's own underrun (`Errors::xrun`), and
@@ -199,12 +199,22 @@ fn due(t0: Instant, k: u64, c: Config) -> Instant {
     t0 + Duration::from_nanos((u128::from(k) * u128::from(c.block) * 1_000_000_000 / u128::from(c.rate)) as u64)
 }
 
+/// Frame `f` of what the simulated inputs hear: a 220 Hz note that dies away, twice a second.
+fn heard(f: u64, rate: u32) -> f32 {
+    let t = f as f64 / f64::from(rate);
+    (0.6 * (-7.0 * (t % 0.5)).exp() * (t * 220.0 * std::f64::consts::TAU).sin()) as f32
+}
+
 /// Opens the simulated device: its thread starts asking for blocks at once.
 pub(super) fn open(c: Config, xruns: &Arc<std::sync::atomic::AtomicU64>) -> Result<Open, String> {
     let (inbox, outbox, errors) = queues(xruns);
     let mut mix = Mix::new(inbox.clone(), outbox.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let period = Duration::from_nanos(u64::from(c.block) * 1_000_000_000 / u64::from(c.rate));
+    let inputs = if std::env::var_os("OS_SIM_INPUT").is_some() { 2 } else { 0 };
+    if inputs > 0 {
+        super::input_ring().open(usize::from(inputs), c.block as usize, true);
+    }
     let thread = std::thread::Builder::new()
         .name("lemonstudio-sim-device".into())
         .spawn({
@@ -217,6 +227,7 @@ pub(super) fn open(c: Config, xruns: &Arc<std::sync::atomic::AtomicU64>) -> Resu
                 }
                 let (mut t0, mut k) = (Instant::now(), 0u64);
                 let mut last = [0.0f32; 2];
+                let mut came = 0;
                 while !stop.load(Ordering::Acquire) {
                     let at = due(t0, k, c);
                     let now = Instant::now();
@@ -224,6 +235,10 @@ pub(super) fn open(c: Config, xruns: &Arc<std::sync::atomic::AtomicU64>) -> Resu
                         std::thread::sleep(at - now);
                     }
                     let woke = Instant::now();
+                    if inputs > 0 {
+                        super::input_ring().push(c.block as usize, |_, f| heard(came + f as u64, c.rate));
+                        came += u64::from(c.block);
+                    }
                     let out = mix.block(c.block as usize);
                     let peak = out.iter().fold(0.0f32, |m, v| m.max(v.abs()));
                     let mut step = 0.0f32;
@@ -255,9 +270,9 @@ pub(super) fn open(c: Config, xruns: &Arc<std::sync::atomic::AtomicU64>) -> Resu
         fixed: Some(c.block),
         buffers: Some((c.block, c.block)),
         channels: 2,
-        inputs: 0,
+        inputs,
         out_names: Vec::new(),
-        in_names: Vec::new(),
+        in_names: (1..=inputs).map(|i| format!("In {i}")).collect(),
         input_latency: None,
         rates: Vec::new(),
         sizes: Vec::new(),

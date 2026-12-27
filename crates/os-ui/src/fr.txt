@@ -1101,6 +1101,9 @@ Main	Général
 Scaling	Échelle
 Switch auto-bypass for all plugins	Changer l'auto-bypass de tous les plugins
 Mixer track polarity	Polarité de la piste du mixer
+Mixer track effects	Effets de la piste du mixer
+Turn all the track's plugins off	Désactiver tous les plugins de la piste
+Turn all the track's plugins on	Activer tous les plugins de la piste
 Mixer track swap	Échange gauche/droite de la piste
 {} no longer sends to {}	{} n'envoie plus vers {}
 Added {}	{} ajouté
@@ -2653,7 +2656,6 @@ Stream inactive	Stream inactif
 ONIRIQUE STREAM on everything you hear  (right click: its window)	ONIRIQUE STREAM sur tout ce que tu entends  (clic droit : sa fenêtre)
 Reverse polarity	Inverser la polarité
 Swap left & right channels	Échanger les canaux gauche et droit
-Track audio input	Entrée audio de la piste
 Track latency  {}	Latence de la piste  {}
 Record to: {}	Enregistrer dans : {}
 Arm disk recording	Armer l'enregistrement sur disque

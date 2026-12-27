@@ -82,7 +82,7 @@ use crate::knobs::KnobId;
 use crate::playlist::{Cmd, EditTarget, Mark, PItem, Popup};
 
 /// Mixer controls (the view registers them as `Action::Mix`). Controls that are not available yet (title-bar view
-/// buttons, input pin, latency clocks, track equalizer) are greyed out with `Ui::off` instead.
+/// buttons, latency clocks, track equalizer) are greyed out with `Ui::off` instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MHit {
     /// Anywhere on a strip that is not a control.
@@ -90,6 +90,8 @@ pub enum MHit {
     Led(u16),
     Polarity(u16),
     Swap(u16),
+    /// A strip's power button: all the track's effects off or on.
+    Fx(u16),
     /// The ▲ "route to this track" button.
     Route(u16),
     /// The small green "^" above a send knob (removes that route).
@@ -568,6 +570,12 @@ pub fn hit(app: &mut App, h: MHit) -> Option<String> {
             let on = !track(&s.session, n)?.swap;
             apply(s, "Mixer track swap", vec![set_track!(s, n, swap: on)?])
         }
+        MHit::Fx(n) => {
+            select(s, n, ctrl);
+            track_ids(s);
+            let on = !track(&s.session, n)?.slots_enabled;
+            apply(s, "Mixer track effects", vec![set_track!(s, n, effects_enabled: on)?])
+        }
         MHit::Route(dst) => route(s, dst, ctrl, shift),
         MHit::Unroute(dst) => {
             let cur = s.selected_mixer;
@@ -860,7 +868,7 @@ pub fn right(app: &mut App, h: MHit) -> bool {
             }
         }
         MHit::Stream => app.state.message = app.stream_window(),
-        MHit::Polarity(n) | MHit::Swap(n) => select(s, n, false),
+        MHit::Polarity(n) | MHit::Swap(n) | MHit::Fx(n) => select(s, n, false),
         MHit::Latency(n) => {
             select(s, n, false);
             s.playlist.popup = Some(latency_menu(&s.session, n, false, at.0, at.1));

@@ -293,9 +293,9 @@ impl Engine {
         self.tracks[t].slots_enabled && if t == 0 { self.master_fx } else { self.insert_fx }
     }
 
-    /// At least one of track `t`'s slots is on (the master always counts as having one).
+    /// Track `t`'s slots are enabled and at least one is on (the master always counts as having one).
     fn slots_on(&self, t: usize) -> bool {
-        t == 0 || self.tracks[t].effects.iter().any(|f| f.on)
+        self.tracks[t].slots_enabled && (t == 0 || self.tracks[t].effects.iter().any(|f| f.on))
     }
 
     /// At the start of a tick, before its values arrive: when a delay changed during the last tick, or an insert's
@@ -452,10 +452,11 @@ impl Engine {
         (self.pdc.due, self.pdc.first, self.pdc.fresh) = (false, false, false);
     }
 
-    /// Hands the tick just rendered into `self.out` out: the head of the stream is skipped, after the song's end only
-    /// what is left of the skipped frames follows (`flushing`), and the position handed out with it is where the song
-    /// was when what is heard first was made: `lag` frames earlier in the stream (spec: "Lemon Studio").
-    pub(super) fn hand_out(&mut self, tick: u64, frame: u64, held: bool, flushing: bool) {
+    /// Hands the tick just rendered into `self.out` out, or a part of it (from frame `off` of its `len`): the head of
+    /// the stream is skipped, after the song's end only what is left of the skipped frames follows (`flushing`), and
+    /// the position handed out with it is where the song was when what is heard first was made: `lag` frames earlier in
+    /// the stream (spec: "Lemon Studio").
+    pub(super) fn hand_out(&mut self, tick: u64, frame: u64, held: bool, flushing: bool, (off, len): (u64, u64)) {
         let w = self.width();
         let n = (self.out.len() / w) as u64;
         let at = self.pdc.stream;
@@ -480,11 +481,14 @@ impl Engine {
         }
         self.out_pos = 0;
         if self.pdc.lag == 0 {
-            (self.out_tick, self.out_frame, self.out_held, self.out_len) = (tick as f64, frame, held, n);
+            let into = if held { 0 } else { off };
+            (self.out_tick, self.out_frame, self.out_held, self.out_len) = (tick as f64 + into as f64 / len as f64, frame + into, held, len);
             return;
         }
         let marks = &mut self.pdc.marks;
-        marks.push_back(Mark { at, len: n, tick, frame, held });
+        if off == 0 {
+            marks.push_back(Mark { at, len, tick, frame, held });
+        }
         let heard = (at + skip).saturating_sub(self.pdc.lag);
         while marks.len() > 1 && marks[1].at <= heard {
             marks.pop_front();
@@ -942,5 +946,55 @@ mod tests {
         e.pdc.switched = true;
         e.next_tick();
         assert_eq!(e.tracks[2].routes[0].pad.len(), 0);
+        // The same with the switch of all the insert's effects.
+        e.tracks[1].set_slot_on(0, true);
+        for (on, late) in [(true, 150), (false, 0), (true, 150)] {
+            e.apply_edit(super::super::LiveEdit::MixerSlots(1, on));
+            e.next_tick();
+            assert_eq!(e.tracks[2].routes[0].pad.len(), late, "effects {on}");
+        }
+    }
+
+    /// Mixed in parts while a track hears an input, the song is the same sample for sample, its positions go on through
+    /// each tick, and it ends on the same frame, with an effect that is late on its way as without.
+    #[test]
+    fn a_tick_mixed_in_parts_is_the_same_sound() {
+        struct Silent;
+        impl crate::DeviceInput for Silent {
+            fn channels(&self) -> usize {
+                2
+            }
+            fn read(&mut self, out: &mut [f32]) {
+                out.fill(0.0);
+            }
+        }
+        for late in [0, 100] {
+            let run = |slice: usize| {
+                let mut p = project(&[1, 2], 4);
+                (p.mixer[3].audio_in, p.mixer[3].monitor) = (0, os_model::MONITOR_ON);
+                let mut e = engine(&p, vec![(1, 0, Late::new(late))], false);
+                e.set_device(1, Some(Box::new(Silent)));
+                e.set_slice(slice);
+                assert!(e.hears_input());
+                let (mut out, mut at, mut longest) = (Vec::new(), Vec::new(), 0);
+                while let Some((s, tick, _, held, len)) = e.next_tick() {
+                    assert!(!held && out.len() < 2 * 48000 * 60);
+                    at.push((out.len() / 2, tick, len));
+                    longest = longest.max(s.len() / 2);
+                    out.extend_from_slice(s);
+                }
+                (out, at, longest)
+            };
+            let (whole, _, tick) = run(0);
+            let (parts, at, longest) = run(32);
+            assert!(tick > 200 && longest <= 32, "{tick} {longest}");
+            assert_eq!(parts.len(), whole.len(), "the same length");
+            assert!(parts.iter().zip(&whole).all(|(a, b)| (a - b).abs() < 1e-6), "the same samples");
+            assert!(whole.iter().any(|&s| s != 0.0));
+            for w in at.windows(2) {
+                let gone = (w[1].0 - w[0].0) as f64 / w[0].2 as f64;
+                assert!((w[1].1 - w[0].1 - gone).abs() < 1e-3, "late {late}: {:?} then {:?}", w[0], w[1]);
+            }
+        }
     }
 }

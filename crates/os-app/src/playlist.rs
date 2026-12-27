@@ -853,6 +853,8 @@ pub struct PlaylistState {
     pub leveler: Option<std::collections::BTreeSet<u16>>,
     /// What the LEVELER did to a take, by its file: the gain of every 10 ms in dB, drawn over the clips that play it.
     pub levelled: std::collections::HashMap<String, std::rc::Rc<[f32]>>,
+    /// The takes under way, drawn as they come in (`App::track_rec_tick`).
+    pub live: Vec<crate::track_rec::LiveTake>,
     /// The TAKES button is lit (`crate::takes_ui`).
     pub takes: bool,
     pub leveling: bool,
@@ -986,6 +988,7 @@ impl Default for PlaylistState {
             arr_first: Vec::new(),
             leveler: None,
             levelled: Default::default(),
+            live: Vec::new(),
             takes: false,
             leveling: false,
             arr_before: None,

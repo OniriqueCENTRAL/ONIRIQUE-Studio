@@ -19,7 +19,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::session::{Session, View};
 use crate::capture::{Recorder, Ring};
@@ -29,6 +29,8 @@ use crate::record::Opt;
 const RING: usize = 1 << 21;
 /// The most passes a take keeps apart; loops after that join the last one.
 const PASSES: usize = 1024;
+/// Frames of a take in a peak of its drawing while it records (3 ms: 10 MB an hour).
+const PEAK: u64 = 128;
 
 /// The rings the playback's armed tracks push into: one per track armed when the take started.
 pub struct Takes {
@@ -52,6 +54,28 @@ struct TrackRing {
     passes: AtomicUsize,
     /// How late the plugins on the recording path make the take, in frames, as the engine last told it.
     late: AtomicU32,
+    /// What the writer has drained, for drawing the take while it goes on.
+    peaks: Mutex<Peaks>,
+}
+
+/// The lowest and highest of every `PEAK` frames of a take, both sides mixed; the last one may still be filling.
+#[derive(Default)]
+struct Peaks {
+    of: Vec<(f32, f32)>,
+    frames: u64,
+}
+
+impl Peaks {
+    fn add(&mut self, stereo: &[f32]) {
+        for f in stereo.chunks_exact(2) {
+            let x = (f[0] + f[1]) * 0.5;
+            match self.of.last_mut().filter(|_| self.frames % PEAK != 0) {
+                Some(p) => *p = (p.0.min(x), p.1.max(x)),
+                None => self.of.push((x, x)),
+            }
+            self.frames += 1;
+        }
+    }
 }
 
 impl TrackRing {
@@ -66,6 +90,16 @@ impl TrackRing {
             cuts: (0..PASSES).map(|_| (AtomicU64::new(0), AtomicU64::new(0))).collect(),
             passes: AtomicUsize::new(0),
             late: AtomicU32::new(0),
+            peaks: Mutex::default(),
+        }
+    }
+
+    /// The writer's: what came in since the last call, into `out`.
+    fn drain(&self, out: &mut Vec<f32>) {
+        let had = out.len();
+        self.ring.pop_into(out);
+        if let Ok(mut p) = self.peaks.lock() {
+            p.add(&out[had..]);
         }
     }
 
@@ -283,7 +317,7 @@ fn begin(s: &mut Session, pos: u32) {
             free_file(&dir, &file_name(&project, now, name), &not)
         });
         used.push(file.clone());
-        match Recorder::start_from(file.clone(), rate, move |out| takes.tracks[i].ring.pop_into(out)) {
+        match Recorder::start_from(file.clone(), rate, move |out| takes.tracks[i].drain(out)) {
             Ok(w) => recs.push((t, Some(w))),
             Err(e) => {
                 s.touched.views.push(View::Message(format!("Disk recording: {e}")));
@@ -315,6 +349,82 @@ fn head_of(s: &Session, rate: u32, t: u16, plugins: u32) -> i64 {
     let tempo = p.tick_tempo(s.tempo().max(1.0));
     let tick = os_engine::laws::tick_to_frame(1.0, p.ppq.max(1), tempo, rate).max(1);
     s.transport.input_delay(tick) as i64 + own
+}
+
+/// A take under way as the clip it will be (`put`), as far as it has got: on playlist track `track`, from tick `from`
+/// to `to`.
+#[derive(Clone)]
+pub struct LiveTake {
+    pub mixer: u16,
+    pub track: u16,
+    pub from: f64,
+    pub to: f64,
+    /// The file's frame that lies on tick `at`, and its frames in a tick.
+    at: f64,
+    head: f64,
+    per_tick: f64,
+    takes: Arc<Takes>,
+    ring: usize,
+}
+
+impl LiveTake {
+    /// The lowest and highest of what came in over each of `n` steps of `step` ticks from tick `t0` on.
+    pub fn peaks(&self, t0: f64, step: f64, n: usize) -> Vec<(f32, f32)> {
+        let Ok(p) = self.takes.tracks[self.ring].peaks.lock() else { return Vec::new() };
+        let peak = |t: f64| ((self.head + (t - self.at) * self.per_tick).max(0.0) / PEAK as f64) as usize;
+        (0..n)
+            .map_while(|i| {
+                let (a, b) = (peak(t0 + i as f64 * step), peak(t0 + (i + 1) as f64 * step));
+                let v = p.of.get(a..b.max(a + 1).min(p.of.len())).filter(|v| !v.is_empty())?;
+                Some(v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x.0), hi.max(x.1))))
+            })
+            .collect()
+    }
+}
+
+/// The takes under way, until their clips are in the playlist (none with Auto-create audio clips off): each track's
+/// pass that records now. A loop take's later passes, which go on tracks of their own grouped under the first one's,
+/// show over that one.
+pub fn live_takes(s: &Session) -> Vec<LiveTake> {
+    let Some(r) = s.track_rec.as_ref().filter(|_| s.settings.check(&crate::prefs::AUTO_AUDIO_CLIPS)) else { return Vec::new() };
+    let per_tick = f64::from(r.rate) * 60.0 / (s.project.tick_tempo(s.tempo().max(1.0)) * f64::from(s.project.ppq.max(1)));
+    let group = s.settings.check(&crate::prefs::GROUP_LOOP_TAKES);
+    let mut out: Vec<LiveTake> = Vec::new();
+    for (ring, (t, lane)) in r.takes.tracks.iter().zip(&r.lanes).enumerate() {
+        let passes = t.begun();
+        let Some((start, tick)) = t.pass(passes.max(1) - 1) else { continue };
+        let at = r.song_pos.unwrap_or(u32::try_from(tick).unwrap_or(0));
+        let head = (start as i64 + head_of(s, r.rate, lane.mixer, t.late())) as f64;
+        let taken = t.peaks.lock().map_or(0, |p| p.frames) as f64;
+        let end = f64::from(at) + (taken - head) / per_tick;
+        let (from, to) = r.roll.map_or((f64::from(at), end), |(a, b)| (f64::from(a.max(at)), end.min(f64::from(b))));
+        if from >= to {
+            continue;
+        }
+        let (a, b) = (from as u32, to.ceil() as u32);
+        let track = match lead(s, lane) {
+            Some(lead) if group && r.looping && passes > 1 => lead,
+            _ => {
+                let mut k = crate::track_links::audio_drop_track(s, crate::track_links::record_track(s, lane.mixer, a, b), a, a + 1);
+                // Not over another take under way.
+                while k + 1 < crate::edit::playlist::TRACKS && out.iter().any(|o| o.track == k) {
+                    k = crate::edit::playlist::free_track(s, k + 1, a, b);
+                }
+                k
+            }
+        };
+        out.push(LiveTake { mixer: lane.mixer, track, from, to, at: f64::from(at), head, per_tick, takes: r.takes.clone(), ring });
+    }
+    out
+}
+
+/// The track a lane's passes gather under: its mixer track's audio track, else the one its first pass is on now.
+fn lead(s: &Session, lane: &Lane) -> Option<u16> {
+    let first = || {
+        let ch = *lane.channels.first()?;
+        crate::edit::playlist::clips(s).iter().find(|c| c.source == os_model::ClipSource::Channel(ch)).map(|c| c.track)
+    };
+    crate::track_links::audio_tracks_of(s, lane.mixer).first().copied().or_else(first)
 }
 
 /// A pass made into a file: its mixer track's ring, the file, its frames and the tick it goes to.
@@ -502,18 +612,10 @@ fn put(s: &mut Session, r: &mut TrackRec, made: Vec<Made>, brush: Option<crate::
         if from >= to {
             continue;
         }
-        // The lane's first pass, on whatever track it is now.
-        let first = lane.channels.first().and_then(|&ch| {
-            crate::edit::playlist::clips(s)
-                .iter()
-                .find(|c| c.source == os_model::ClipSource::Channel(ch))
-                .map(|c| c.track)
-        });
         // Into the mixer track's audio track when it has one free over the take (spec: ui/playlist.md §6c); a loop take
         // with Group loop recorded takes on, else onto a track grouped under it (or under the take's first pass),
         // after the group.
-        let lead = crate::track_links::audio_tracks_of(s, t).first().copied().or(first);
-        let track = match lead {
+        let track = match lead(s, lane) {
             Some(lead)
                 if group
                     && looped
@@ -533,6 +635,12 @@ fn put(s: &mut Session, r: &mut TrackRec, made: Vec<Made>, brush: Option<crate::
             continue;
         };
         lane.channels.push(ch);
+        // In its mixer track's colour, as FL's; a direct write, as the clip's own channel (`add_audio_clip_on`).
+        let color = s.project.mixer.iter().find(|m| m.index == t).and_then(|m| m.color);
+        #[allow(deprecated)]
+        if let (Some(_), Some(c)) = (color, s.project.get_mut().channels.iter_mut().find(|c| c.index == ch)) {
+            c.color = color;
+        }
         for tick in [from, to].into_iter().filter(|&x| x > *at && x < end) {
             let on = crate::edit::playlist::clips(s)[clip].track;
             crate::edit::playlist::slice(s, tick, on, on);

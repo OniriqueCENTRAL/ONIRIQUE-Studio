@@ -879,6 +879,10 @@ struct MixTrack {
 
 /// The audio device's inputs as they arrive, for the mixer tracks that monitor one (spec: audio/track-io.md §2.2).
 pub trait DeviceInput: Send {
+    /// Before a tick: `lead` frames of the stream wait to be played, and it renders on up to `want`.
+    fn ahead(&mut self, lead: u64, want: u64) {
+        let _ = (lead, want);
+    }
     /// Inputs the device has open.
     fn channels(&self) -> usize;
     /// The next `out.len() / channels` frames of every input, interleaved; what has not arrived is silence.
@@ -905,6 +909,23 @@ pub fn input_channels(n: i32, channels: usize) -> Option<(usize, usize)> {
     } else {
         (n - pairs < channels).then_some((n - pairs, n - pairs))
     }
+}
+
+/// A tick whose channels have played, on its way through the mixer (`Engine::mix_tick`).
+struct Part {
+    /// Its frames; those mixed so far, in how many parts and which one is next.
+    len: usize,
+    at: usize,
+    parts: usize,
+    done: usize,
+    /// Where it is in the song, `held` when that stands still (paused, a count-in), and the song had ended before it.
+    tick: u64,
+    frame: u64,
+    held: bool,
+    was_done: bool,
+    /// Every part so far was quiet (the tail rule).
+    quiet: bool,
+    song: TransportInfo,
 }
 
 /// A mixer track's settings as the project stores them.
@@ -1262,6 +1283,13 @@ pub struct Engine {
     out_frame: u64,
     out_held: bool,
     out_len: u64,
+    /// While a track hears a device input a tick is mixed in parts of `slice` frames at most (0: whole), so that what
+    /// comes in is heard after a part instead of a tick (`mix_tick`): the tick under way with its channels' sound, and
+    /// the seconds spent on it.
+    slice: usize,
+    part: Option<Part>,
+    whole: Vec<Vec<f32>>,
+    spent: f32,
     /// Playing on a device (`set_device`): `out` holds its output pairs instead of the master.
     io: Option<DeviceIo>,
     /// Instrument channels: scheduled note ends (tick, channel, key, an audio clip's voice: choked at the clip's end;
@@ -1862,6 +1890,10 @@ impl Engine {
             out_frame: 0,
             out_held: false,
             out_len: 1,
+            slice: 0,
+            part: None,
+            whole: Vec::new(),
+            spent: 0.0,
             io: None,
             inst_offs: Vec::with_capacity(64),
             inst_shapes: Vec::new(),
@@ -2126,6 +2158,23 @@ impl Engine {
     /// track's direct output added to its own (spec: audio/track-io.md §2.2). Set before the first tick.
     pub fn set_device(&mut self, pairs: usize, input: Option<Box<dyn DeviceInput>>) {
         self.io = Some(DeviceIo { input, pairs: pairs.max(1), inputs: Vec::new(), direct: Vec::new() });
+    }
+
+    /// Mixes in parts of `frames` at most while a track hears a device input (0: whole ticks).
+    pub fn set_slice(&mut self, frames: usize) {
+        self.slice = frames;
+    }
+
+    /// The stream has `lead` frames waiting to be played before the next tick and renders on up to `want`.
+    pub fn set_ahead(&mut self, lead: u64, want: u64) {
+        if let Some(i) = self.io.as_mut().and_then(|io| io.input.as_mut()) {
+            i.ahead(lead, want);
+        }
+    }
+
+    /// A track hears a device input now.
+    pub fn hears_input(&self) -> bool {
+        self.io.as_ref().and_then(|io| io.input.as_ref()).is_some_and(|i| i.channels() > 0) && self.tracks.iter().any(|t| t.input >= 0)
     }
 
     /// Samples in a frame of what the engine hands out: 2, or 2 × the device's output pairs (`set_device`).
@@ -2459,7 +2508,7 @@ impl Engine {
     /// the first quiet tick at or after its end. An engine that only plays live notes is over while it is silent and
     /// starts again with the next note; one kept awake (`set_awake`) is never over.
     pub fn finished(&self) -> bool {
-        let drained = self.out_pos >= self.out.len();
+        let drained = self.out_pos >= self.out.len() && self.part.is_none();
         if self.live_only {
             if self.awake {
                 return false;
@@ -2509,6 +2558,7 @@ impl Engine {
         self.params.forget();
         self.out.clear();
         self.out_pos = 0;
+        self.part = None;
         self.out_tick = tick as f64;
         self.out_frame = self.frame;
         self.out_held = false;
@@ -2715,6 +2765,11 @@ impl Engine {
             self.out_frame = old.out_frame;
             self.out_held = old.out_held;
             self.out_len = old.out_len;
+            // A tick mixed in part goes on, on the tracks there are now.
+            (self.slice, self.part, self.whole) = (old.slice, old.part.take(), std::mem::take(&mut old.whole));
+            if let Some(p) = &self.part {
+                self.whole.resize_with(self.tracks.len(), || vec![0.0; p.len * 2]);
+            }
             // Delay compensation goes on: no new head is skipped; the delays are read again on the first tick.
             self.pdc.take_over(&mut old.pdc);
         } else {
@@ -3232,7 +3287,7 @@ impl Engine {
                     out[at..].fill(0.0);
                     return;
                 }
-                self.render_tick();
+                self.render_more();
             }
             let n = (self.out.len() - self.out_pos).min(out.len() - at);
             out[at..at + n].copy_from_slice(&self.out[self.out_pos..self.out_pos + n]);
@@ -3241,8 +3296,8 @@ impl Engine {
         }
     }
 
-    /// Renders the next whole tick for a stream that queues ticks ahead of its device (spec: audio/implementing.md
-    /// "Playing live") and hands out its samples (interleaved L/R) with the tick and the frame it starts on, and
+    /// Renders the next tick, or the next part of one mixed in parts (`set_slice`), for a stream that queues ticks
+    /// ahead of its device (spec: audio/implementing.md "Playing live") and hands out its samples (interleaved L/R) with the tick and the frame it starts on, and
     /// whether it is held (paused: the position stays at that tick and frame all through it), and the frames a tick
     /// lasts there; `None` once playback is over (a live engine renders again after its next note). With delay
     /// compensation the samples are those heard now and the position where the song was when they were made (a tick's
@@ -3254,7 +3309,7 @@ impl Engine {
             if self.finished() {
                 return None;
             }
-            self.render_tick();
+            self.render_more();
         }
         let (from, w) = (self.out_pos, self.width());
         self.out_pos = self.out.len();
@@ -3355,10 +3410,99 @@ impl Engine {
     /// moves; control points, then automation clips; notes that end are released, then notes that start are
     /// triggered; then the tick's samples are produced.
     fn render_tick(&mut self) {
+        self.part = None;
+        self.render_more();
+    }
+
+    /// The next part of the tick under way, else the next tick.
+    fn render_more(&mut self) {
         let t0 = std::time::Instant::now();
-        self.render_tick_now();
-        let length = self.out_len as f32 / self.rate.max(1) as f32;
-        self.multicore.note_tick(t0.elapsed().as_secs_f32(), length, self.exporting);
+        if self.part.is_some() {
+            let _audio = crate::parallel::AudioScope::enter();
+            self.mix_part();
+        } else {
+            self.render_tick_now();
+        }
+        self.spent += t0.elapsed().as_secs_f32();
+        if self.part.is_none() {
+            let length = self.out_len as f32 / self.rate.max(1) as f32;
+            self.multicore.note_tick(std::mem::take(&mut self.spent), length, self.exporting);
+        }
+    }
+
+    /// The mixer's turn over tick `p`, its channels in the buses: whole, or its first part.
+    fn mix_tick(&mut self, mut p: Part) {
+        if self.slice > 0 && p.len > self.slice && !self.exporting && self.hears_input() {
+            p.parts = p.len.div_ceil(self.slice);
+            std::mem::swap(&mut self.bus, &mut self.whole);
+            self.bus.resize_with(self.whole.len(), Vec::new);
+        }
+        self.part = Some(p);
+        self.mix_part();
+    }
+
+    /// Mixes the next part of the tick under way into `out`: the main volume, the tail rule, the device's pairs.
+    fn mix_part(&mut self) {
+        let Some(mut p) = self.part.take() else { return };
+        let (from, to) = (p.at, p.len * (p.done + 1) / p.parts);
+        let len = to - from;
+        if p.parts > 1 {
+            for (b, w) in self.bus.iter_mut().zip(&self.whole) {
+                b.clear();
+                b.extend_from_slice(&w[2 * from..2 * to]);
+            }
+        }
+        if p.done > 0 {
+            // Its busy plugins are waited for anew; its slot values went out with the first part.
+            self.busy_until = None;
+            self.pdc.delivered = true;
+        }
+        let song = if p.song.playing { p.song.advanced(from as u64, self.rate) } else { p.song };
+        self.mix(len, &song);
+        self.out.clear();
+        self.out.extend_from_slice(&self.bus[0][..len * 2]);
+        // The main volume (spec: audio/mixer.md "Main volume"): playback hears it as a ramped gain on the master; an
+        // export writes the samples without it and only its tail test sees it.
+        let gain = if self.exporting && !p.held {
+            self.main_gain
+        } else {
+            let mut ramp = self.main_glide.block(self.main_gain, len, os_dsp::glide::engine_limit(self.rate));
+            if !(ramp.is_flat() && ramp.first() == 1.0) {
+                for f in self.out.chunks_exact_mut(2) {
+                    let g = ramp.next();
+                    f[0] *= g;
+                    f[1] *= g;
+                }
+            }
+            1.0
+        };
+        p.done += 1;
+        p.at = to;
+        let last = p.done == p.parts;
+        // The tail rule: the first quiet tick at or after the song's end is the last one. With delay compensation, and
+        // the stored main volume exactly 12800, only the part of the tick the file has by then is tested: with a delay
+        // of a tick or more none, and the tick counts as quiet (spec: audio/timing.md "Where the file ends").
+        if !p.held && !self.looping && !self.live_only && p.tick >= self.end_tick {
+            let d = if self.main_unity { self.pdc.lag as usize } else { 0 };
+            let tested = d.saturating_sub(from).min(len);
+            p.quiet &= (d > 0 && d >= p.len) || (!self.inst_active && self.out[2 * tested..].iter().all(|s| (s * gain).abs() < QUIET));
+            let limit = (TAIL_LIMIT_SECONDS * f64::from(self.rate) / self.clock.samples_per_tick()) as u64;
+            if last && (p.quiet || p.tick >= self.end_tick + limit) {
+                self.tail_done = true;
+            }
+        }
+        self.route_out();
+        let owed = self.pdc.flush.is_some_and(|f| f > 0);
+        self.hand_out(p.tick, p.frame, p.held, p.was_done, (from as u64, p.len.max(1) as u64));
+        // The file keeps its length: as many frames as the head skipped follow the tick that ended the song.
+        if last && !p.held && self.tail_done && !p.was_done && self.pdc.lag > 0 {
+            self.pdc.flush = Some(self.pdc.lag - self.pdc.head);
+        }
+        // The frames after the song's end are out: the rest of the tick is not in the file.
+        let over = p.was_done && owed && self.pdc.flush == Some(0);
+        if !last && !over {
+            self.part = Some(p);
+        }
     }
 
     fn render_tick_now(&mut self) {
@@ -3512,45 +3656,7 @@ impl Engine {
             self.clock.set_tempo(self.rate, self.ppq, self.clock_tempo());
         }
         self.frame = start + len as u64;
-        self.mix(len, &song);
-        self.out.clear();
-        self.out.extend_from_slice(&self.bus[0][..len * 2]);
-        // The main volume (spec: audio/mixer.md "Main volume"): playback hears it as a ramped gain on the master; an
-        // export writes the samples without it and only its tail test sees it.
-        let gain = if self.exporting {
-            self.main_gain
-        } else {
-            let mut ramp = self.main_glide.block(self.main_gain, len, os_dsp::glide::engine_limit(self.rate));
-            if !(ramp.is_flat() && ramp.first() == 1.0) {
-                for f in self.out.chunks_exact_mut(2) {
-                    let g = ramp.next();
-                    f[0] *= g;
-                    f[1] *= g;
-                }
-            }
-            1.0
-        };
-        // The tail rule: the first quiet tick at or after the song's end is the last one. With delay compensation, and
-        // the stored main volume exactly 12800, only the part of the tick the file has by then is tested: with a delay
-        // of a tick or more none, and the tick counts as quiet (spec: audio/timing.md "Where the file ends").
-        if !self.looping && !self.live_only && tick >= self.end_tick {
-            let d = self.pdc.lag as usize;
-            let quiet = if d > 0 && self.main_unity {
-                d >= len || (!self.inst_active && self.out[2 * d..].iter().all(|s| (s * gain).abs() < QUIET))
-            } else {
-                !self.inst_active && self.out.iter().all(|s| (s * gain).abs() < QUIET)
-            };
-            let limit = (TAIL_LIMIT_SECONDS * f64::from(self.rate) / self.clock.samples_per_tick()) as u64;
-            if quiet || tick >= self.end_tick + limit {
-                self.tail_done = true;
-            }
-        }
-        self.route_out();
-        self.hand_out(tick, start, false, was_done);
-        // The file keeps its length: as many frames as the head skipped follow the tick that ended the song.
-        if self.tail_done && !was_done && self.pdc.lag > 0 {
-            self.pdc.flush = Some(self.pdc.lag - self.pdc.head);
-        }
+        self.mix_tick(Part { len, at: 0, parts: 1, done: 0, tick, frame: start, held: false, was_done, quiet: true, song });
     }
 
     /// What the engine itself played into each track this tick (sampler voices, the metronome's clicks) waits in the
@@ -3588,19 +3694,7 @@ impl Engine {
             ch.advance(len as u32);
         }
         self.count_in -= 1;
-        self.mix(len, &song);
-        self.out.clear();
-        self.out.extend_from_slice(&self.bus[0][..len * 2]);
-        let mut ramp = self.main_glide.block(self.main_gain, len, os_dsp::glide::engine_limit(self.rate));
-        if !(ramp.is_flat() && ramp.first() == 1.0) {
-            for f in self.out.chunks_exact_mut(2) {
-                let g = ramp.next();
-                f[0] *= g;
-                f[1] *= g;
-            }
-        }
-        self.route_out();
-        self.hand_out(self.tick, self.frame, true, false);
+        self.mix_tick(Part { len, at: 0, parts: 1, done: 0, tick: self.tick, frame: self.frame, held: true, was_done: false, quiet: true, song });
     }
 
     /// A tick's worth of the hosted instruments and the mixer while paused (`pause`): the position, the sampler
@@ -3628,19 +3722,7 @@ impl Engine {
             self.tap_clicks.mix(&mut self.bus[click][..len * 2]);
         }
         self.render_instruments(len, &song);
-        self.mix(len, &song);
-        self.out.clear();
-        self.out.extend_from_slice(&self.bus[0][..len * 2]);
-        let mut ramp = self.main_glide.block(self.main_gain, len, os_dsp::glide::engine_limit(self.rate));
-        if !(ramp.is_flat() && ramp.first() == 1.0) {
-            for f in self.out.chunks_exact_mut(2) {
-                let g = ramp.next();
-                f[0] *= g;
-                f[1] *= g;
-            }
-        }
-        self.route_out();
-        self.hand_out(self.tick, self.frame, true, false);
+        self.mix_tick(Part { len, at: 0, parts: 1, done: 0, tick: self.tick, frame: self.frame, held: true, was_done: false, quiet: true, song });
     }
 
     /// Releases what ends on `tick`: notes whose length is over and audio clips whose end has come; with `song_end`

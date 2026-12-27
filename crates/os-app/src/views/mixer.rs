@@ -603,8 +603,11 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
     // Header number (insert strips only; the master's "M" sits in the fixed header band).
     if n != 0 {
         let hr = Rect::new(left, ly.y(HEAD_Y0), w, ly.y(HEAD_Y1) - ly.y(HEAD_Y0) + 1.0);
-        ui.c.fill_rect(hr, tint.map_or(ui.t.s(0x2b2e30), |c| ui.t.s(0x2b2e30).mix(c, mx::view_opts::HEADER_TINT)));
-        if selected && lemon {
+        ui.c.fill_rect(hr, tint.unwrap_or(ui.t.s(0x2b2e30)));
+        if selected && lemon && tint.is_some() {
+            // A coloured strip keeps its colour, ringed as the playlist's selected track.
+            ui.c.stroke_rrect(hr.inset(1.0), lk::r_btn(t), 2.0, ui.t.tx(0xffffff));
+        } else if selected && lemon {
             lk::lit_in(ui.c, ui.t, Rect::new(hr.x + 3.0, hr.y + 2.0, hr.w - 6.0, hr.h - 4.0), lk::r_btn(t), false);
         } else if selected {
             // Hatched header for the selected strip.
@@ -616,7 +619,9 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
             ui.c.pop_clip();
         }
         let number = Rect::new(left, ly.y(HEAD_Y0), w, 21.0);
-        let c = if selected && lemon {
+        let c = if let Some(face) = tint {
+            crate::theme_library::ink(ui.t.tx(0xdce8f0), face)
+        } else if selected && lemon {
             lk::ink_on_lit(ui.t)
         } else if selected {
             ui.t.tx(0x9aa1a5)
@@ -628,8 +633,9 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
     }
 
     // Dark head panel (name, LED, pan) with a rounded bottom.
-    ui.c.fill_rrect(Rect::new(left + 1.0, ly.y(PANEL_Y0), w - 2.0, ly.y(PANEL_Y1) - ly.y(PANEL_Y0)), 9.0, ui.t.s(0x1d1f21));
-    ui.c.fill_rect(Rect::new(left + 1.0, ly.y(PANEL_Y0), w - 2.0, 12.0), ui.t.s(0x1d1f21));
+    let panel = tint.map_or(ui.t.s(0x1d1f21), |c| ui.t.s(0x1d1f21).mix(c, mx::view_opts::body_tint()));
+    ui.c.fill_rrect(Rect::new(left + 1.0, ly.y(PANEL_Y0), w - 2.0, ly.y(PANEL_Y1) - ly.y(PANEL_Y0)), 9.0, panel);
+    ui.c.fill_rect(Rect::new(left + 1.0, ly.y(PANEL_Y0), w - 2.0, 12.0), panel);
 
     // Meter slot with its tick marks; the selected strip gets a green frame. An "alt" layout shortens it by the
     // name's row under it.
@@ -769,18 +775,15 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
     let hov = ui.hit(Rect::new(mx - 9.0, ly.y(TRACK_Y0) - 5.0, 18.0, track_y1 - ly.y(TRACK_Y0) + 10.0), Action::Fader(n), mx::level_text("Volume", f64::from(v)));
     fader_handle(ui, mx, hy, selected, hov);
 
-    // Input pin: not available yet, greyed out. The latency clock under it sets the track latency (right click); the
-    // disk-record button below them arms the track.
+    // The power button turns all the track's effects off or on. The latency clock under it sets the track latency
+    // (right click); the disk-record button below them arms the track.
     let master = n == 0;
     let by = bottom;
-    let pin_c = if master { ui.t.h(0xf09a28) } else { ui.t.s(0x4d5357) };
-    let mut g = Glyph::new();
-    g.rrect(Rect::new(sx - 4.0, by - 146.0, 8.0, 9.0), 3.0);
-    g.polygon(&[(sx - 2.5, by - 138.0), (sx + 2.5, by - 138.0), (sx, by - 133.0)]);
-    ui.c.glyph(pin_c, &g);
-    ui.c.fill_rect(Rect::new(sx - 1.0, by - 145.0, 2.0, 9.0), if master { ui.t.h(0x7a3c08) } else { ui.t.s(0x23272a) });
-    ui.off(Rect::new(sx - 8.0, by - 148.0, 16.0, 18.0), "Track audio input");
-    ui.veil(Rect::new(sx - 9.0, by - 149.0, 18.0, 20.0), body);
+    let fx = track.is_none_or(|m| m.slots_enabled);
+    let pr = Rect::new(sx - 8.0, by - 148.0, 16.0, 18.0);
+    let hov = ui.hit(pr, Action::Mix(MHit::Fx(n)), fx_hint(fx));
+    let ink = ui.hover_ink(hov, pr, if fx { ui.t.led(0xa0dd48) } else { ui.t.s(0x5a6266) }, ui.t.tx(0xffffff));
+    power(ui, sx, by - 139.0, 5.0, ink);
     // Orange on the master and on a track with a latency setting (spec: ui/mixer.md §4).
     let lat = track.map_or(0.0, |m| m.latency_out);
     let clock = Rect::new(sx - 8.0, by - 125.0, 16.0, 16.0);
@@ -829,6 +832,18 @@ fn strip(ui: &mut Ui, s: &State, n: u16, left: f32, w: f32, bottom: f32, f: &Fra
             ui.c.fill_polygon(&[(kx - 3.5, ay - 9.0), (kx, ay - 12.5), (kx + 3.5, ay - 9.0)], ui.t.h(0xf09a28));
         }
     }
+}
+
+/// What a click on a track's power button does.
+pub(super) fn fx_hint(on: bool) -> &'static str {
+    if on { "Turn all the track's plugins off" } else { "Turn all the track's plugins on" }
+}
+
+/// The power sign, `r` in radius.
+pub(super) fn power(ui: &mut Ui, x: f32, y: f32, r: f32, ink: Color) {
+    let mut g = Glyph::new();
+    g.arc(x, y, r, -0.5 * PI + 0.7, 2.0 * PI - 1.4, 1.6).rect(x - 0.8, y - r - 1.0, 1.6, r + 0.5);
+    ui.c.glyph(ink, &g);
 }
 
 /// The current track's green ⬇ (centred on `ay`): where its cables leave.
@@ -1028,6 +1043,11 @@ fn slot_panel(ui: &mut Ui, s: &State, r: Rect) {
         ui.c.stroke_circle(row.right() - 33.0, row.cy(), 11.8 * q, 1.5, ui.t.s(0x55595c));
         ui.hit(Rect::new(row.right() - 18.0, row.y, 18.0, row.h), Action::Mix(MHit::SlotLed(k)), "Mute / solo  (ctrl)0..9");
         led(ui, row.right() - 10.0, row.cy(), track.is_none_or(|m| m.slot_on[i]));
+        // All the track's effects are off (its power button): the slots fade, each with its own switch as it is.
+        if track.is_some_and(|m| !m.slots_enabled) {
+            let r = Rect::new(row.x + 2.0, row.y, row.w - 4.0, row.h);
+            ui.c.fill_rrect(r, lk::r_btn(t).min(row.h / 2.0), face.with_alpha(crate::app::OFF_VEIL));
+        }
     }
     let sep = r.y + 61.0 + 330.0 * kp;
     let add = Rect::new(r.x + 1.0, sep - add_h, r.w - 2.0, add_h);

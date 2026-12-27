@@ -6619,7 +6619,7 @@ impl App {
             Action::Mix(MHit::SlotName(i)) => crate::edit::mixer::slot_name(&self.state.session, self.state.selected_mixer, *i).is_some(),
             Action::Mix(h) => matches!(
                 h,
-                MHit::Led(_) | MHit::Polarity(_) | MHit::Swap(_) | MHit::Route(_) | MHit::Unroute(_) | MHit::Add | MHit::AddAfter | MHit::SlotLed(_) | MHit::SlotAdd | MHit::Stream
+                MHit::Led(_) | MHit::Polarity(_) | MHit::Swap(_) | MHit::Fx(_) | MHit::Route(_) | MHit::Unroute(_) | MHit::Add | MHit::AddAfter | MHit::SlotLed(_) | MHit::SlotAdd | MHit::Stream
             ),
             Action::Dlg(h) => matches!(
                 h,
@@ -8177,7 +8177,7 @@ impl App {
         if shift && dy + dx != 0.0 {
             use crate::mixer::MHit;
             let track = match area {
-                Some(Action::Fader(t) | Action::Mix(MHit::Strip(t) | MHit::Led(t) | MHit::Polarity(t) | MHit::Swap(t) | MHit::Arm(t) | MHit::Latency(t))) => Some(t),
+                Some(Action::Fader(t) | Action::Mix(MHit::Strip(t) | MHit::Led(t) | MHit::Polarity(t) | MHit::Swap(t) | MHit::Fx(t) | MHit::Arm(t) | MHit::Latency(t))) => Some(t),
                 _ => None,
             };
             if let Some(t) = track {
@@ -13047,6 +13047,72 @@ mod tests {
             app.show_playback(Shown::default());
             let d = app.take_damage();
             frame_damage(&mut app, &mut a, d);
+        }
+    }
+
+    /// A take under way is drawn in the playlist as it comes in: only where it grew is painted again, and the frame
+    /// equals a full repaint, in Studio and in Lune.
+    #[test]
+    fn a_take_under_way_grows_on_the_playlist() {
+        use os_engine::RecordTap;
+        let Ok(mut a) = Canvas::new(1920, 1080, 1.0) else { return };
+        let mut b = Canvas::new(1920, 1080, 1.0).unwrap();
+        for lune in [false, true] {
+            let mut app = App::new(None);
+            app.state.session.project = crate::locked::Locked::new(test_project());
+            app.state.session.project.get_mut().mixer.iter_mut().find(|m| m.index == 1).unwrap().color = Some(os_model::Rgb::new(200, 40, 40));
+            app.state.set_song_mode(true);
+            app.state.lune.on = lune;
+            app.state.z = vec![Win::Playlist];
+            let ws = &mut app.state.wins[Win::Playlist.slot().unwrap()];
+            (ws.maxed, ws.rect) = (false, Rect::new(220.0, 90.0, 1400.0, 800.0));
+            app.arm_tracks(&[1], true);
+            app.state.session.transport.pretend_at(0.0, true);
+            app.state.session.rec.armed = true;
+            app.track_rec_tick();
+            let takes = app.state.session.track_rec.as_ref().expect("a take").takes.clone();
+            let mut more = |app: &mut App, k: u64| {
+                let had = app.state.playlist.live.first().map_or(0.0, |t| t.to);
+                let v: Vec<f32> = (0..48000).map(|i| ((i / 2) as f32 * 0.05).sin() * (0.2 + 0.15 * k as f32)).collect();
+                takes.push(1, k * 104, &v);
+                for _ in 0..600 {
+                    app.track_rec_tick();
+                    if app.state.playlist.live.first().is_some_and(|t| t.to >= had + 100.0) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                panic!("the take does not show");
+            };
+            more(&mut app, 0);
+            frame(&mut app, &mut a, None);
+            app.take_damage();
+            for k in 1..5 {
+                more(&mut app, k);
+                let d = app.take_damage();
+                assert!(matches!(&d, Some(Some(r)) if !r.is_empty()), "only where it grew: {d:?}");
+                frame_damage(&mut app, &mut a, d);
+                frame(&mut app, &mut b, None);
+                assert_same(&a, &b, &format!("Lune {lune}, part {k}"));
+            }
+            if let Ok(dir) = std::env::var("OS_TAKE_SHOT") {
+                b.pixmap.save_png(std::path::Path::new(&dir).join(format!("prise-{lune}.png"))).unwrap();
+            }
+            let g = crate::playlist::PGeom::new(&app.state, app.pl_grid.unwrap());
+            let k = &app.state.playlist.live[0];
+            let (x, y) = (g.x64((k.from + k.to) / 2.0) as u32, g.y_of(k.track) as u32 + 4);
+            let p = b.pixmap.pixel(x, y).unwrap();
+            assert!(lune || (p.red(), p.green(), p.blue()) == (200, 40, 40), "in its mixer track's colour: {p:?}");
+            app.state.session.transport.stop();
+            for _ in 0..600 {
+                app.track_rec_tick();
+                if app.state.session.track_rec.is_none() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let ch = app.state.session.project.channels.last().unwrap().sample_path.clone().unwrap();
+            let _ = std::fs::remove_file(ch);
         }
     }
 

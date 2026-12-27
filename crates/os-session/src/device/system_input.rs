@@ -129,7 +129,7 @@ impl Drop for SystemInput {
     fn drop(&mut self) {
         #[cfg(feature = "device")]
         drop(self.stream.take());
-        input_ring().open(0, 0);
+        input_ring().open(0, 0, false);
         if self.alsa {
             super::heal_sound_server();
         }
@@ -178,16 +178,16 @@ pub fn open(cfg: &AudioCfg, rate: u32, block: Option<u32>) -> Result<SystemInput
         config.buffer_size = BufferSize::Fixed(b);
     }
     let channels = usize::from(config.channels).clamp(1, INPUT_CHANNELS);
-    input_ring().open(channels, b as usize);
+    input_ring().open(channels, b as usize, false);
     let failed = Arc::new(AtomicBool::new(false));
     let mut stream = build_any(&device, format, &config, rate, failed.clone());
     if stream.is_err() && config.buffer_size != BufferSize::Default {
         config.buffer_size = BufferSize::Default;
         stream = build_any(&device, format, &config, rate, failed.clone());
     }
-    let stream = stream.inspect_err(|_| input_ring().open(0, 0))?;
+    let stream = stream.inspect_err(|_| input_ring().open(0, 0, false))?;
     stream.play().map_err(|e| {
-        input_ring().open(0, 0);
+        input_ring().open(0, 0, false);
         e.to_string()
     })?;
     Ok(SystemInput { stream: Some(stream), name, failed, alsa: host.id().name() == "ALSA" })

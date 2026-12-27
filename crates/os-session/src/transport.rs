@@ -26,7 +26,8 @@
 //! renders whole ticks of whichever engine it has (the playback, the live engine, a stopped playback ringing out)
 //! into a lock-free queue, and the device callback only copies from it (spec: audio/implementing.md "Playing live"),
 //! so a busy engine (an edit being swapped in, a heavy tick) never costs a silent block. The queue keeps one device
-//! block and a margin queued (one block more, but 3 to 6 ms: `margin`); a block it could not fill counts as an
+//! block and a margin queued (one block more, but 3 to 6 ms: `margin`; from 1 ms on while a track hears a device
+//! input, `live_margin`); a block it could not fill counts as an
 //! underrun (`Transport::underruns`). Play, Stop and live notes hand the feeder another engine (`Stream::swap`): what
 //! the one before left queued fades out, and no stream, thread or device is opened for them. The hosted plugins are
 //! only ever processed by that feeder, one engine at a time; the resets an engine asks for are made before its first
@@ -95,6 +96,11 @@ const RING_QUIET_LEVEL: f32 = 1.584_893_1e-5;
 /// tick it is what a live edit or note waits for.
 const MARGIN_MIN: f64 = 0.003;
 const MARGIN_MAX: f64 = 0.006;
+/// While a track hears a device input, what is heard is what is played now: the margin starts at `LIVE_MARGIN` seconds
+/// (or a block), and grows by as much with each dropout until playback starts or stops. Ticks are mixed in parts of a
+/// block, `LIVE_PART` frames at least.
+const LIVE_MARGIN: f64 = 0.001;
+const LIVE_PART: u64 = 32;
 /// A stream's queue: samples (interleaved stereo) and ticks it can hold, and the room the feeder leaves for one more
 /// tick (a tick at 10 BPM and 24 PPQ at 192 kHz is 96 000 samples).
 const QUEUE_SAMPLES: usize = 1 << 19;
@@ -850,16 +856,15 @@ impl Transport {
     }
 
     /// Roughly how much later than the song it went with a device input reaches the engine, in frames at the device's
-    /// rate, for a tick of `tick` frames: the device's two latencies (an ASIO driver's; 0 for others), the time the
-    /// engine reads behind the newest input (two blocks, the longest margin and a tick), and the render-ahead (a block
-    /// and the margin) (spec: audio/track-io.md §2.2, §2.5).
+    /// rate, for a tick of `tick` frames: the device's two latencies (an ASIO driver's; 0 for others) and the time a
+    /// frame waits in the program (`device::input_wait`; before any was read, two blocks, a tick and the render-ahead)
+    /// (spec: audio/track-io.md §2.2, §2.5).
     pub fn input_delay(&self, tick: u64) -> u64 {
         let info = self.opened();
         let rate = info.as_ref().map_or(48000, |d| d.rate);
         let block = u64::from(self.block().max(64));
-        let margin = (f64::from(rate) * MARGIN_MAX) as u64;
         let device = info.filter(|d| d.host == crate::device::ASIO).map_or(0, |d| u64::from(d.latency.unwrap_or(0)) + u64::from(d.input_latency.unwrap_or(0)));
-        device + 2 * block + margin + tick + block + margin
+        device + crate::device::input_wait().unwrap_or_else(|| 3 * block + margin(block, rate) + tick)
     }
 
     /// What plays next may not be what `update` last sent: its next project goes whole.
@@ -1381,12 +1386,21 @@ struct Feeder {
     epoch_at: u64,
     fade_in: bool,
     swap: crate::reference::Swap,
+    /// While a track hears a device input: the dropouts of the engine playing, and all counted so far (`live_margin`).
+    drops: u64,
+    late: u64,
 }
 
 /// Frames a stream keeps queued beyond a device block of `block` frames (see `MARGIN_MIN`).
 fn margin(block: u64, rate: u32) -> u64 {
     let frames = |seconds: f64| (f64::from(rate) * seconds) as u64;
     block.clamp(frames(MARGIN_MIN), frames(MARGIN_MAX))
+}
+
+/// `margin` while a track hears a device input, after `drops` dropouts.
+fn live_margin(block: u64, rate: u32, drops: u64) -> u64 {
+    let step = (f64::from(rate) * LIVE_MARGIN) as u64;
+    (block.max(step) + drops * step).min((f64::from(rate) * MARGIN_MAX) as u64)
 }
 
 impl Feeder {
@@ -1396,7 +1410,7 @@ impl Feeder {
             v.retain(|w| w.strong_count() > 0);
             v.push(Arc::downgrade(&voices));
         }
-        Feeder { slot, queue, shared, ctl, hosts, meters: true, rate, busy: Duration::ZERO, rendered: 0, voices, epoch: 0, epoch_at: 0, fade_in: false, swap: Default::default() }
+        Feeder { slot, queue, shared, ctl, hosts, meters: true, rate, busy: Duration::ZERO, rendered: 0, voices, epoch: 0, epoch_at: 0, fade_in: false, swap: Default::default(), drops: 0, late: 0 }
     }
 
     /// Renders whole ticks until the queue holds one device block (`block` frames before the device has asked) and
@@ -1414,6 +1428,7 @@ impl Feeder {
                 reset_some(&self.hosts, bits);
             }
             (self.epoch, self.epoch_at, self.fade_in) = (slot.epoch, self.queue.written.load(Ordering::Relaxed), slot.fade_in);
+            (self.drops, self.late) = (0, self.shared.feeder_late.load(Ordering::Relaxed));
             if self.meters && self.ctl.report.load(Ordering::Relaxed) {
                 if let Ok(mut l) = self.shared.loud.lock() {
                     *l = Some(Loudness::new(self.rate));
@@ -1435,7 +1450,12 @@ impl Feeder {
     fn render(&mut self, e: &mut Engine, block: usize, t0: Instant) {
         let block = block.max(self.queue.block.load(Ordering::Relaxed)) as u64;
         let w = self.queue.w as u64;
-        let want = w * (block + margin(block, self.rate));
+        let late = self.shared.feeder_late.load(Ordering::Relaxed);
+        self.drops += late.saturating_sub(self.late);
+        self.late = late;
+        let ahead = if e.hears_input() { live_margin(block, self.rate, self.drops) } else { margin(block, self.rate) };
+        let want = w * (block + ahead);
+        e.set_slice(block.max(LIVE_PART) as usize);
         // While the callback still plays the engine before, what that left queued does not count.
         let from = if self.queue.playing.load(Ordering::Acquire) == self.epoch { 0 } else { self.epoch_at };
         let queued = |q: &Queue| q.written.load(Ordering::Acquire).saturating_sub(q.read.load(Ordering::Acquire).max(from));
@@ -1454,6 +1474,7 @@ impl Feeder {
         // never fills, and the loop would hold the slot for good, so that Stop and closing the app waited on it
         // forever (issue #507). Returning lets them in; the next wake renders on.
         while queued(&self.queue) < want && frames * w < want && self.queue.has_room() {
+            e.set_ahead(queued(&self.queue) / w, want / w);
             match e.next_tick() {
                 None => {
                     self.queue.ended.store(true, Ordering::Release);
@@ -3161,6 +3182,7 @@ impl Source for Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::Inputs;
 
     fn looping_engine() -> (Engine, Project) {
         let mut project = crate::projects::test_project();
@@ -4780,5 +4802,79 @@ mod tests {
             audio.command(cmd);
         }
         assert_eq!(audio.live_project.as_ref().unwrap().channels[0].volume, 0.75);
+    }
+
+    /// A device of `block` frames that plays `project` and whose input is what `input` makes of the block it played
+    /// before: what it played over `seconds`.
+    fn device_with_input((e, ring): (Engine, &Inputs), block: usize, seconds: f64, input: impl Fn(usize, &[f32]) -> f32) -> Vec<f32> {
+        ring.open(2, block, true);
+        let (mut r, _, _) = renderer(e);
+        let mut out: Vec<f32> = Vec::new();
+        let (mut last, mut now) = (vec![0.0f32; 2 * block], vec![0.0f32; 2 * block]);
+        while (out.len() as f64) < 2.0 * 48000.0 * seconds {
+            let at = out.len() / 2;
+            // The renderer fills its queue as the block starts, a device's feeder after the block before: the same,
+            // with that block's inputs in.
+            r.render(&mut now);
+            ring.push(block, |_, f| input(at + f, &last[2 * f..2 * f + 2]));
+            out.extend_from_slice(&now);
+            std::mem::swap(&mut last, &mut now);
+        }
+        out
+    }
+
+    /// The song of `looping_engine` with a track that hears input 1/2 or only records it.
+    fn with_voice(monitor: u8, notes: bool) -> (Engine, &'static Inputs) {
+        let (_, mut p) = looping_engine();
+        if !notes {
+            p.patterns[0].notes.clear();
+        }
+        p.mixer = (0..3).map(os_model::MixerTrack::new).collect();
+        (p.mixer[2].audio_in, p.mixer[2].monitor, p.mixer[2].armed) = (0, monitor, true);
+        // What comes in, as it comes (External input only).
+        p.mixer[2].rec_source = 0;
+        let mut e = Engine::new(&p, &mut SampleLibrary::default(), 48000, PlayMode::Pattern(1));
+        e.set_looping(true);
+        let ring: &'static Inputs = Box::leak(Box::new(Inputs::new()));
+        e.set_device(1, Some(Box::new(crate::device::InputReader::new(ring, 0))));
+        (e, ring)
+    }
+
+    /// A voice in the headphones: what comes in is heard a block, the short margin and a part of a tick later, whatever
+    /// the tick's length, and `Inputs::wait` says how much later.
+    #[test]
+    fn a_monitored_input_is_heard_at_once() {
+        for (block, most) in [(32, 0.0025), (64, 0.0045), (256, 0.0165)] {
+            let sung = 24000;
+            let (e, ring) = with_voice(os_model::MONITOR_ON, false);
+            let out = device_with_input((e, ring), block, 1.0, |f, _| if f == sung { 0.5 } else { 0.0 });
+            let heard = out.iter().position(|&s| s.abs() > 0.05).expect("heard") / 2;
+            assert_eq!((heard - sung) as u64, ring.wait.load(Ordering::Relaxed), "blocks of {block}");
+            assert!((heard - sung) as f64 / 48000.0 <= most, "blocks of {block}: {} frames", heard - sung);
+        }
+    }
+
+    /// A take of what the device plays (its output into its input, a block later) is as late as `Inputs::wait` and the
+    /// device's own delay say: cut by those (`track_rec`), it lies on the song.
+    #[test]
+    fn a_take_is_as_late_as_the_input_waits() {
+        struct Take(Mutex<Vec<f32>>);
+        impl os_engine::RecordTap for Take {
+            fn push(&self, _: usize, _: u64, frames: &[f32]) {
+                self.0.lock().unwrap().extend(frames.chunks_exact(2).map(|f| f[0]));
+            }
+        }
+        for block in [32, 256] {
+            let (mut e, ring) = with_voice(os_model::MONITOR_OFF, true);
+            let take = Arc::new(Take(Mutex::default()));
+            e.set_record_tap(Some(take.clone()));
+            let out = device_with_input((e, ring), block, 1.0, |_, played| played[0]);
+            let take = take.0.lock().unwrap();
+            let late = block + ring.wait.load(Ordering::Relaxed) as usize;
+            let (from, n) = (4800, 24000);
+            assert!((0..n).any(|i| out[2 * (from + i)].abs() > 0.01), "something plays");
+            let same = |late: usize| (0..n).all(|i| (take[from + late + i] - out[2 * (from + i)]).abs() < 1e-5);
+            assert!(same(late), "blocks of {block}: {late} frames late, not {:?}", (0..4000).find(|&l| same(l)));
+        }
     }
 }

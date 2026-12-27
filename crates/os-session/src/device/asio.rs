@@ -44,7 +44,7 @@ impl Drop for AsioOut {
         let _ = self.driver.stop();
         // The mix, and the sources in it, go with the callback (on this thread: the driver no longer calls it).
         self.driver.remove_callback(self.callback);
-        input_ring().open(0, 0);
+        input_ring().open(0, 0, false);
         self.driver.remove_event_callback(self.events);
         let _ = self.driver.dispose_buffers();
         // Then `driver` itself: the driver exits and is unloaded.
@@ -147,7 +147,7 @@ pub fn open(name: &str, rate: Option<u32>, buffer: Option<u32>, mut mix: Mix, er
     // Each channel's two halves (the driver plays one while the callback fills the other).
     let halves = Halves(stream.buffer_infos.iter().map(|b| b.buffers.map(|p| p as usize)).collect());
     let width = 2 * (channels / 2).max(1);
-    input_ring().open(in_halves.0.len(), frames);
+    input_ring().open(in_halves.0.len(), frames, true);
     let callback = driver.add_callback(move |info| {
         let half = (info.buffer_index & 1) as usize;
         // The block's inputs first, so the streams rendering the next one hear them; the capture's too, while One-click

@@ -62,6 +62,38 @@ impl App {
     pub fn track_rec_tick(&mut self) {
         let (pos, lock) = (self.state.session.song_pos, crate::playlist::brush(&self.state));
         self.host(|ses| tick_in(ses, pos, lock));
+        self.show_takes();
+    }
+
+    /// The takes under way as the playlist draws them: only where they grew is painted again. One that starts comes
+    /// in view.
+    fn show_takes(&mut self) {
+        let now = live_takes(&self.state.session);
+        let old = std::mem::replace(&mut self.state.playlist.live, now);
+        let now = &self.state.playlist.live;
+        // A loop's next pass starts over.
+        let same = |(a, b): (&LiveTake, &LiveTake)| (a.mixer, a.track, a.from) == (b.mixer, b.track, b.from) && a.to <= b.to;
+        if old.len() != now.len() || !old.iter().zip(now).all(same) {
+            if let (true, Some(t)) = (old.is_empty(), now.first().map(|k| k.track)) {
+                crate::lune_edit::reveal_track(self, t);
+            }
+            return self.invalidate();
+        }
+        let Some(grid) = self.pl_grid().filter(|_| !old.is_empty() && self.state.shown(crate::app::Win::Playlist)) else { return };
+        let g = crate::playlist::PGeom::new(&self.state, grid);
+        let grown: Vec<_> = old
+            .iter()
+            .zip(now)
+            .map(|(a, b)| {
+                let (x0, x1) = (g.x64(a.to) as f32 - 4.0, g.x64(b.to) as f32 + 4.0);
+                // Its name still comes in.
+                let x0 = if x1 - (g.x64(b.from) as f32) < 400.0 { g.x64(b.from) as f32 - 2.0 } else { x0 };
+                os_ui::Rect::span(x0, x1, g.y_of(b.track), g.y_of(b.track) + g.rows.height(b.track)).intersect(&grid)
+            })
+            .collect();
+        for r in grown {
+            self.damage_rect(r);
+        }
     }
 
     /// Arm selected track(s) / Disarm selected track(s) (the track menu), and the disk-record button: arming turns
@@ -123,6 +155,18 @@ mod tests {
         takes.push(1, 96, &vec![0.25; 9600]);
         takes.push(1, 97, &vec![0.25; 9600]);
         let channels = app.state.session.project.channels.len();
+        #[allow(deprecated)]
+        let mixer = &mut app.state.session.project.get_mut().mixer;
+        mixer.iter_mut().find(|m| m.index == 1).unwrap().color = Some(os_model::Rgb::new(200, 40, 40));
+        // Shown while it comes in, as long as what came in.
+        let clips = |a: &App| crate::edit::playlist::clips(&a.state.session).len();
+        let before = clips(&app);
+        tick_until(&mut app, |a| a.state.playlist.live.first().is_some_and(|k| k.to - k.from > 38.0));
+        let live = app.state.playlist.live[0].clone();
+        assert_eq!((app.state.playlist.live.len(), live.mixer, live.from), (1, 1, 96.0));
+        assert_eq!(clips(&app), before, "no clip yet");
+        assert!(live.peaks(96.0, 1.0, 38).iter().all(|&p| p == (0.25, 0.25)), "its wave");
+        assert_eq!((live.peaks(96.0, 1.0, 38).len(), live.peaks(96.0, 1.0, 900).len() < 60), (38, true));
         app.state.session.transport.stop();
         for _ in 0..500 {
             app.track_rec_tick();
@@ -135,11 +179,14 @@ mod tests {
         assert_eq!(app.state.session.project.channels.len(), channels + 1, "{:?}", app.state.message);
         let ch = app.state.session.project.channels.last().unwrap();
         assert_eq!(ch.mixer_track, 1);
+        assert_eq!(ch.color, Some(os_model::Rgb::new(200, 40, 40)), "in its mixer track's colour");
         let path = std::path::PathBuf::from(ch.sample_path.clone().unwrap());
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         assert!(path.parent().unwrap().ends_with("Recorded") && name.ends_with("_Bus 1.wav"), "{name}");
         let clip = app.state.session.project.arrangement().unwrap().clips.last().unwrap().clone();
         assert_eq!(clip.position, 96);
+        assert_eq!((clip.track, clip.length), (live.track, (live.to - live.from).ceil() as u32), "where it showed");
+        assert!(app.state.playlist.live.is_empty());
         assert!(!clip.muted, "a take of one pass is not muted, Blend off or not");
         assert!(app
             .state

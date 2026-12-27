@@ -418,14 +418,19 @@ impl Mix {
 /// The device's inputs as they come in (an ASIO driver's, else the system's input device: spec audio/track-io.md
 /// §2.2), for every stream whose mixer tracks hear them: the input's callback writes, and each stream reads at its own
 /// place (`input_reader`). Neither locks; a reader that falls behind skips ahead.
-struct Inputs {
+pub(crate) struct Inputs {
     samples: Box<[AtomicU32]>,
     /// Inputs in a frame of the stream open (0: none), its longest block, and frames written since the start.
     channels: AtomicUsize,
     block: AtomicUsize,
     written: AtomicU64,
-    /// Counts the streams opened: a reader of an earlier one is placed again.
+    /// Counts the streams opened: a reader of an earlier one is placed again, and the first frame of the one open.
     opened: AtomicU64,
+    from: AtomicU64,
+    /// The inputs come in the output's own callback (an ASIO driver's), so both run in step.
+    in_step: AtomicBool,
+    /// How long an input frame waits before it is played, frames, as last read (`input_wait`).
+    pub(crate) wait: AtomicU64,
 }
 
 /// Frames the input ring holds: over a second at 48 kHz.
@@ -435,26 +440,41 @@ pub const INPUT_CHANNELS: usize = 8;
 
 fn input_ring() -> &'static Inputs {
     static I: OnceLock<Inputs> = OnceLock::new();
-    I.get_or_init(|| Inputs {
-        samples: (0..INPUT_FRAMES * INPUT_CHANNELS).map(|_| AtomicU32::new(0)).collect(),
-        channels: AtomicUsize::new(0),
-        block: AtomicUsize::new(0),
-        written: AtomicU64::new(0),
-        opened: AtomicU64::new(0),
-    })
+    I.get_or_init(Inputs::new)
+}
+
+/// How long an input frame waits in the program before it is played, frames (`None`: none was read yet).
+pub(crate) fn input_wait() -> Option<u64> {
+    Some(input_ring().wait.load(Ordering::Relaxed)).filter(|&w| w > 0)
 }
 
 impl Inputs {
-    /// A stream with `channels` inputs and blocks of `block` frames opened (0: closed); readers start again.
-    fn open(&self, channels: usize, block: usize) {
+    pub(crate) fn new() -> Inputs {
+        Inputs {
+            samples: (0..INPUT_FRAMES * INPUT_CHANNELS).map(|_| AtomicU32::new(0)).collect(),
+            channels: AtomicUsize::new(0),
+            block: AtomicUsize::new(0),
+            written: AtomicU64::new(0),
+            opened: AtomicU64::new(0),
+            from: AtomicU64::new(0),
+            in_step: AtomicBool::new(false),
+            wait: AtomicU64::new(0),
+        }
+    }
+
+    /// A stream with `channels` inputs and blocks of `block` frames opened (0: closed), `in_step` with the output or
+    /// not; readers start again.
+    pub(crate) fn open(&self, channels: usize, block: usize, in_step: bool) {
         self.block.store(block, Ordering::Relaxed);
+        self.in_step.store(in_step, Ordering::Relaxed);
+        self.from.store(self.written.load(Ordering::Relaxed), Ordering::Relaxed);
         self.opened.fetch_add(1, Ordering::AcqRel);
         self.channels.store(channels.min(INPUT_CHANNELS), Ordering::Release);
     }
 
     /// The input's callback: a block of `frames` frames, `at(channel, frame)` an input's sample.
     #[cfg_attr(not(feature = "device"), allow(dead_code))]
-    fn push(&self, frames: usize, at: impl Fn(usize, usize) -> f32) {
+    pub(crate) fn push(&self, frames: usize, at: impl Fn(usize, usize) -> f32) {
         self.block.fetch_max(frames, Ordering::Relaxed);
         let ch = self.channels.load(Ordering::Relaxed);
         let w = self.written.load(Ordering::Relaxed);
@@ -470,33 +490,50 @@ impl Inputs {
 
 /// One stream's place in the device's inputs (`os_engine::DeviceInput`).
 pub struct InputReader {
+    ring: &'static Inputs,
     /// The next frame to read (`None`: not placed yet), in the input stream opened `opened`.
     at: Option<u64>,
     opened: u64,
-    /// The most its stream keeps queued beyond a device block, frames (the render-ahead margin at its longest).
+    /// The slack kept, beyond two blocks, for an input not in step with the output, frames.
     margin: u64,
+    /// What the stream has queued for the output, and queues at most, frames.
+    lead: u64,
+    want: u64,
+    /// How long the frames read last waited.
+    waited: u64,
 }
 
-/// A reader of the device's inputs from now on, for a stream that keeps at most `margin` frames queued beyond a device
-/// block. It has the inputs of whatever input stream is open (none while none is: a system input opens after the
-/// output, once a track hears it).
+/// A reader of the device's inputs from now on, with `margin` frames of slack for those not in step with the output. It
+/// has the inputs of whatever input stream is open (none while none is: a system input opens after the output, once a
+/// track hears it).
 pub fn input_reader(margin: u64) -> InputReader {
-    InputReader { at: None, opened: 0, margin }
+    InputReader::new(input_ring(), margin)
+}
+
+impl InputReader {
+    pub(crate) fn new(ring: &'static Inputs, margin: u64) -> InputReader {
+        InputReader { ring, at: None, opened: 0, margin, lead: 0, want: 0, waited: 0 }
+    }
 }
 
 impl os_engine::DeviceInput for InputReader {
     fn channels(&self) -> usize {
-        input_ring().channels.load(Ordering::Acquire)
+        self.ring.channels.load(Ordering::Acquire)
     }
 
-    /// The next frames as they came in. A stream renders ahead of the device, a tick at a time, from one tick to a
-    /// block, its margin and a tick ahead of the newest input, and one more block when the driver asks for two back to
-    /// back. So the reader is placed that far behind the newest input on its first read and reads on from there, every
-    /// frame there when it is read. Before that much has come in it reads silence. One that caught up with the newest
-    /// input (the device stalled, or a system input's clock runs slower than the output's) or fell twice that far
-    /// behind (it runs faster) is placed again: a jump, heard once.
+    fn ahead(&mut self, lead: u64, want: u64) {
+        (self.lead, self.want) = (lead, want);
+    }
+
+    /// The next frames as they came in. What is rendered with `lead` frames queued is played that much later, and a
+    /// stream renders while fewer than `want` are: a frame has always come in when it is read, and waits no longer than
+    /// that takes, when it is played `want` and the frames of this read after it came in. An input not in step with the
+    /// output's callback gets two of its blocks and the margin more. The reader is placed there on its first read and
+    /// reads on, every frame once. Before that much has come in it reads silence. One that caught up with the newest
+    /// input (the device stalled, or a system input's clock runs slower than the output's) or fell more than a block
+    /// behind (a dropout, a stream that waited to be heard, a faster clock) is placed again: a jump, heard once.
     fn read(&mut self, out: &mut [f32]) {
-        let i = input_ring();
+        let i = self.ring;
         let opened = i.opened.load(Ordering::Acquire);
         let ch = i.channels.load(Ordering::Acquire);
         if ch == 0 || opened != self.opened {
@@ -508,16 +545,26 @@ impl os_engine::DeviceInput for InputReader {
         }
         let frames = (out.len() / ch) as u64;
         let written = i.written.load(Ordering::Acquire);
-        let behind = 2 * i.block.load(Ordering::Relaxed).max(64) as u64 + self.margin + frames;
-        let far = (2 * behind).min(INPUT_FRAMES as u64 / 2);
+        let block = i.block.load(Ordering::Relaxed) as u64;
+        let in_step = i.in_step.load(Ordering::Relaxed);
+        let lead = self.lead;
+        let wait = self.want + frames + if in_step { 0 } else { 2 * block.max(64) + self.margin };
+        let slack = if in_step { block } else { wait };
+        let behind = wait.saturating_sub(lead).max(frames);
         let at = match self.at {
-            Some(at) if at + frames <= written && written - at <= far => Some(at),
-            _ => written.checked_sub(behind),
+            Some(at) if at + frames <= written && written - at + lead <= (wait + slack).min(INPUT_FRAMES as u64 / 2) => Some(at),
+            _ => written.checked_sub(behind).filter(|&at| at >= i.from.load(Ordering::Relaxed)),
         };
         let Some(at) = at else {
             out.fill(0.0);
             return;
         };
+        // Told once two reads agree: a block that comes in between the stream's count and this one is in one only.
+        let waited = written - at + lead;
+        if waited == self.waited {
+            i.wait.store(waited, Ordering::Relaxed);
+        }
+        self.waited = waited;
         for (f, o) in out.chunks_exact_mut(ch.max(1)).enumerate() {
             let base = ((at as usize + f) % INPUT_FRAMES) * INPUT_CHANNELS;
             for (c, s) in o.iter_mut().enumerate() {
@@ -672,7 +719,7 @@ pub struct InputSource {
 impl InputSource {
     /// An ASIO driver's inputs (`None` when it opened none).
     pub fn of_asio(d: &DeviceInfo) -> Option<InputSource> {
-        (d.host == ASIO && d.inputs > 0).then(|| {
+        (d.inputs > 0).then(|| {
             let names = (0..usize::from(d.inputs)).map(|c| d.in_names.get(c).cloned().unwrap_or_else(|| format!("In {}", c + 1))).collect();
             InputSource { name: d.name.clone(), names }
         })
@@ -689,7 +736,7 @@ impl InputSource {
 /// stream opens once a track hears one).
 pub fn input_source() -> Option<InputSource> {
     match last() {
-        Some(d) if d.host == ASIO => InputSource::of_asio(&d),
+        Some(d) if d.host == ASIO || d.inputs > 0 => InputSource::of_asio(&d),
         _ => system_input::info().map(|i| InputSource::of_system(&i.name, i.channels)),
     }
 }
@@ -802,7 +849,7 @@ impl OutputDevice {
     /// none does (an ASIO driver's inputs open with it). What went wrong opening it, once.
     pub fn sync_inputs(&mut self) -> Option<String> {
         let want = INPUT_WANTED.load(Ordering::Relaxed);
-        let o = self.open.as_mut().filter(|o| o.info.host != ASIO)?;
+        let o = self.open.as_mut().filter(|o| o.info.host != ASIO && o.info.inputs == 0)?;
         if o.input.as_ref().is_some_and(|i| i.failed()) {
             o.input = None;
             o.input_failed = true;
@@ -1262,15 +1309,15 @@ mod tests {
     }
 
     /// A stream rendering ahead of the device, a tick at a time, reads every input frame once and in order, however its
-    /// ticks fall against the device's blocks and when the driver asks for two blocks back to back (it once read up
-    /// to the newest input and then heard silence, a click, each time it rendered further ahead).
+    /// ticks fall against the device's blocks and when the driver asks for two blocks back to back (which the queue
+    /// holds; it once read up to the newest input and then heard silence, a click, each time it rendered further ahead).
     #[test]
     fn a_stream_hears_the_inputs_without_gaps() {
         use os_engine::DeviceInput;
-        let (block, margin, tick) = (512u64, 264u64, 197usize);
-        let ring = input_ring();
-        ring.open(1, block as usize);
-        let mut reader = input_reader(margin);
+        let (block, margin, tick) = (512u64, 512u64, 197usize);
+        let ring: &'static Inputs = Box::leak(Box::new(Inputs::new()));
+        ring.open(1, block as usize, true);
+        let mut reader = InputReader::new(ring, 0);
         let (mut played, mut rendered, mut heard) = (0u64, 0u64, Vec::new());
         let mut buf = vec![0.0; tick];
         for k in 0..400u64 {
@@ -1280,8 +1327,11 @@ mod tests {
                 ring.push(block as usize, |_, f| (w + f as u64 + 1) as f32);
                 played += block;
             }
+            // What was not queued in time (the first block) was not played.
+            rendered = rendered.max(played);
             // The feeder: whole ticks until a block and the margin are queued.
             while rendered < played + block + margin {
+                reader.ahead(rendered - played, block + margin);
                 reader.read(&mut buf);
                 heard.extend_from_slice(&buf);
                 rendered += tick as u64;
@@ -1291,6 +1341,8 @@ mod tests {
         let start = heard.iter().position(|&v| v != 0.0).expect("inputs heard");
         assert!(start <= 4 * block as usize, "placed within the first blocks ({start})");
         assert!(heard[start..].windows(2).all(|w| w[1] == w[0] + 1.0), "every frame once, in order, no silence between");
+        // No longer than what is queued and a tick.
+        assert_eq!(ring.wait.load(Ordering::Relaxed), block + margin + tick as u64);
     }
 
     /// The Buffer length menu's lengths per mode (spec: audio/wasapi-low-latency.md 4.3): only those that change

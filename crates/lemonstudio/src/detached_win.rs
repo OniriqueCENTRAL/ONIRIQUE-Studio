@@ -119,6 +119,8 @@ fn open(el: &ActiveEventLoop, main: &Window, app: &App, w: Win) -> Option<DetWin
         if app.state.session.plugins.owner != 0 { attrs.with_x11_window_type(vec![WindowType::Utility]).with_visible(false) } else { attrs }
     };
     let window = Rc::new(el.create_window(attrs).ok()?);
+    #[cfg(windows)]
+    crate::nested_paint::watch(&window);
     #[cfg(target_os = "linux")]
     if app.state.session.plugins.owner != 0 {
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};

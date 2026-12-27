@@ -15,6 +15,8 @@ mod plugin_rebuild;
 mod macos;
 #[cfg(target_os = "macos")]
 mod menu_bar;
+#[cfg(windows)]
+mod nested_paint;
 mod splash;
 #[cfg(all(target_os = "macos", feature = "plugin-windows"))]
 mod window_check;
@@ -631,6 +633,12 @@ impl Shell {
                 log.line(format_args!("held"));
             }
         }
+        // A plugin's message box held the loop: the frames dropped meanwhile.
+        #[cfg(windows)]
+        if nested_paint::take_missed() {
+            self.pending = true;
+            self.detached.iter().for_each(|d| d.window.request_redraw());
+        }
         // winit stops dispatching after each frame and comes back here: asking for the next frame at once would keep
         // our WM_PAINT pending forever while playing, and the plugin windows would never paint (see `FRAME`).
         if self.pending {
@@ -714,6 +722,8 @@ impl ApplicationHandler for Shell {
         if frame.is_some_and(|m| m.max) {
             set_maximized(&window, true);
         }
+        #[cfg(windows)]
+        nested_paint::watch(&window);
         let context = softbuffer::Context::new(window.clone()).expect("graphics context");
         self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("surface"));
         // Hosted plugins: windows are owned by the main window; scanning loads the .clap files found.
@@ -816,6 +826,10 @@ impl ApplicationHandler for Shell {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(windows)]
+        if event == WindowEvent::RedrawRequested {
+            nested_paint::drew();
+        }
         if let WindowEvent::Touch(touch) = event {
             return self.touch_event(el, id, touch);
         }

@@ -195,6 +195,9 @@ pub struct Rec {
     /// SONG mode: playback has passed a Stop recording marker (and no Start recording marker since), so notes are not
     /// recorded until playback stops or goes back (spec: audio/transport.md "Time markers in SONG mode").
     pub punched_out: bool,
+    /// A pre-roll and a post-roll around what is recorded, until playback stops: only what is played from the first
+    /// tick to the second is kept, and playback stops at the third.
+    pub roll: Option<(u32, u32, u32)>,
     /// The grid notes are quantized to when written: the interface's main snap, set before each call (None: as
     /// played).
     pub unit: Option<u32>,
@@ -260,8 +263,12 @@ pub fn down_in(s: &mut Session, src: Src, key: u16, velocity: u8, channel: u16, 
     if song && s.rec.punched_out {
         return;
     }
+    let outside = |s: &Session, t: f64| s.rec.roll.is_some_and(|(a, b, _)| t < f64::from(a) || t >= f64::from(b));
     let ppq = s.project.ppq;
     let start = extra.at.map_or_else(|| s.transport.tick(), |t| s.transport.tick_at(t, ppq));
+    if song && outside(s, start) {
+        return;
+    }
     open_take_in(s, song);
     let Some(at) = rec_pattern_tick_in(s, start, song) else { return };
     let r = &mut s.rec;
@@ -431,6 +438,19 @@ pub fn tick_in(s: &mut Session, sel: Option<(u32, u32)>) -> bool {
     let run_on = s.rec.armed && !Opt::Loop.on(&s.settings);
     crate::transport::run_on_flag().store(run_on, std::sync::atomic::Ordering::Relaxed);
     let live = s.transport.playing() && !s.transport.paused();
+    if let Some((_, b, stop)) = s.rec.roll {
+        // What is held at the end of the stretch ends there.
+        if live && s.transport.tick() >= f64::from(b) && s.rec.take.is_some() {
+            s.rec.last = Some(f64::from(b));
+            end_take_in(s);
+        }
+        if live && s.transport.tick() >= f64::from(stop) {
+            return true;
+        }
+        if !s.transport.playing() {
+            s.rec.roll = None;
+        }
+    }
     // Punch (spec §5): armed with Loop record off, playback stops at the selection's end; held notes end there.
     if let Some((_, end)) = sel.filter(|_| live && run_on && s.rec.count.is_none()) {
         let end = f64::from(end);

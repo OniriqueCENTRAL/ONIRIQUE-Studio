@@ -1,7 +1,8 @@
-Le LEVELER agit vraiment : le son nivelé s'entend tout de suite, sans rouvrir le projet. On clique LEVELER, on clique les pistes n'importe où (nom, clip ou vide), on reclique LEVELER : une barre montre où il en est, puis ce qu'il a fait.
-Les sons des projets FL rangés dans le dossier utilisateur de FL Studio (enregistrements, projets) sont retrouvés.
-Les plugins Waves portent leur vrai nom dans les listes et les fenêtres, au lieu de « WaveShell ».
-Des plugins manquaient sur certains PC (kHs, par exemple) : ceux qui ont échoué ou pris trop de temps sont réessayés d'eux-mêmes, et les dossiers réglés dans FL Studio sont cherchés aussi.
-Studio et Lune sont séparées pour de bon : chacune a ses thèmes, son navigateur, ses fenêtres et ses réglages. Lune gagne quatre thèmes à elle.
-Lune a les raccourcis de LUNA, au clavier et à la souris : on sélectionne du temps, puis on coupe, colle, sépare, ressoude, rogne ou fond ce qui est allumé. La liste est dans HELP > Keyboard shortcuts.
-Dans Studio, les raccourcis restent ceux de FL Studio.
+Dans Lune, la console a ses machines : une bande par piste (7,5, 15 ou 30 IPS) et une console de sommation par bus (IRON ou PUNCH), chacune avec son drive. Les touches BYPASS coupent d'un coup la bande, la sommation, les effets ou les envois, pour comparer.
+Lune, versions de piste : plusieurs prises ou arrangements sur la même piste, on passe de l'un à l'autre d'un clic sur « VER ».
+Lune, gel : une piste est rendue avec ses instruments et ses effets pour soulager l'ordinateur ; on la dégèle quand on veut.
+Lune, groupes : Ctrl+G sur les tranches choisies, elles bougent ensuite ensemble.
+Lune, retours casque : un mix à part pour la personne qui chante, avec sa propre sortie de carte son.
+Lune, clips : silences retirés d'un coup, et chaque clip exporté dans son fichier (Ctrl+Maj+K).
+Lune, enregistrement : pré-roll et post-roll (Ctrl+K), seul le passage choisi est gardé.
+Lune, écoute : correction des enceintes ou du casque depuis un fichier de filtres (Room EQ Wizard, AutoEq). Elle n'est jamais dans l'export.

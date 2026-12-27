@@ -76,6 +76,7 @@ impl KnobUi for KnobId {
             KnobId::MasterVol | KnobId::Send(..) => 0.8,
             KnobId::ChanVol(_) => 0.78125,
             KnobId::SlotMix(..) => 1.0,
+            KnobId::Drive(..) => f32::from(os_dsp::analog::DRIVE) / 100.0,
             KnobId::Swing => 0.0,
             // A member's levels as Add effect starts them: wet only.
             KnobId::Member(.., wet) => f32::from(u8::from(wet)),
@@ -255,6 +256,7 @@ impl State {
             KnobId::MixSep(_) => crate::mixer::sep_text(f64::from(bipolar)),
             KnobId::Send(_, b) => crate::mixer::level_text(&format!("To {}", crate::edit::mixer::name(&self.session, b)), f64::from(n)),
             KnobId::SlotMix(..) => format!("Mix level: {:.0}%", n * 100.0),
+            KnobId::Drive(_, sum) => format!("{} drive: {:.0}%", if sum { "Console" } else { "Tape" }, n * 100.0),
             // spec: ui/channel-rack.md §11: "Channel volume: 78%  -5.2dB  0.55".
             KnobId::ChanVol(_) => {
                 let g = os_engine::laws::channel_gain(f64::from(n));

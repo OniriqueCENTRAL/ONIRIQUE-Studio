@@ -130,6 +130,7 @@ change only the fields they are given. Positions and lengths are ticks (`state.p
 | `set_auto_bypass` | `on` | Auto-bypass when silent for every plugin: the slots', the plugin channels' and the containers' members' |
 | `set_send` | `from`, `to`, `level` (optional) | `level` 0..1 routes `from` to `to` (0 = sidechain only); none removes the route |
 | `set_eq` | `track`, `band` (0..2); `gain` (-1800..1800, 0.01 dB), `frequency`, `width` (0..65536) (optional) | The track's three-band equaliser, as stored |
+| `set_lune` | `track`; `tape` (0 none, 1 7.5 IPS, 2 15 IPS, 3 30 IPS), `sum` (0 none, 1 iron, 2 punch), `tape_drive`, `sum_drive` (0..100), `frozen`, `cue`, `group` (0 none) (optional) | The tape machine and the console the track plays through before its slots; frozen: only its fader is left; cue: a headphone mix, whose sends leave before the faders |
 | `add_effect` | `track`, `plugin`, `slot` (optional) | Into slot 0..63, else the first empty one; `"Lemon Container"` puts an empty container there. Result: `slot` (the slot plugin's id) |
 | `remove_effect` | `track`, `slot` | with the name and colour given to the slot |
 | `set_slot` | `track`, `slot`; `enabled`, `mix` (0..1), `name` (empty: the plugin's), `color` (`#rrggbb`, empty: none), `sidechain` (an input port, 0: none), `auto_bypass`, `threaded` (optional) | The sidechain input is for a plugin that has one |
@@ -169,6 +170,7 @@ change only the fields they are given. Positions and lengths are ticks (`state.p
 | `insert_playlist_track` | `at` | An empty track; the ones from there move down |
 | `delete_playlist_track` | `track` | With its clips; the ones below move up |
 | `reset_playlist_track` | `track` | A new track's settings; its clips stay |
+| `track_version` | `track`, `change` (`new`, `copy`, `show`, `rename` or `delete`), `name` | The versions of a playlist track: one is on it, the others wait in the arrangement "Track versions" |
 | `set_clip_lfo` | `channel`; `on`, `add`, `amount` (0..128), `speed` (0..65536, 45819 = a cycle a beat), `tension`, `skew`, `pulse_width` (-128..128) (optional) | The LFO of an automation clip's channel, as stored |
 | `set_midi_out` | `channel`; `midi_channel` (0..15), `port`, `patch` (0..128, 0 = none), `bank`, `bank2` (-1..127, -1 = none), `send_levels`, `map_color` (optional) | A MIDI Out channel's settings |
 | `set_member` | `container`, `member`; `wet`, `dry` (0..1), `name`, `color`, `icon` (a name from Change icon...), `auto_bypass`, `threaded` (optional) | A container's member levels; `container` is the id of the mixer slot or channel holding it |

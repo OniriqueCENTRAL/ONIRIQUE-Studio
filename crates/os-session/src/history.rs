@@ -111,6 +111,7 @@ fn knob_name(id: KnobId) -> &'static str {
         KnobId::MixPan(_) => "Mixer track panning",
         KnobId::MixSep(_) => "Mixer track stereo separation",
         KnobId::SlotMix(..) => "Effect mix level",
+        KnobId::Drive(_, sum) => if sum { "Console drive" } else { "Tape drive" },
         KnobId::Send(..) => "Send level",
         KnobId::Swing => "Main swing",
         KnobId::Eq(..) => "Mixer track equalizer",

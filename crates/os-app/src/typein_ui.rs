@@ -33,7 +33,7 @@ pub fn caption(s: &State, t: Target) -> String {
 /// names the owner of every kind).
 pub fn target_name(s: &State, t: Target) -> String {
     match t {
-        Target::Knob(k @ (KnobId::MixPan(m) | KnobId::MixSep(m) | KnobId::SlotMix(m, _))) => {
+        Target::Knob(k @ (KnobId::MixPan(m) | KnobId::MixSep(m) | KnobId::SlotMix(m, _) | KnobId::Drive(m, _))) => {
             let label = if let KnobId::MixSep(_) = k { "Stereo separation".to_string() } else { knob_label(s, k) };
             format!("{} - {label}", crate::mixer::name(&s.session, m))
         }

@@ -28,6 +28,7 @@ pub struct TrackState {
     pub swap: bool,
     pub slots_enabled: bool,
     pub eq: [[i32; 3]; 3],
+    pub lune: os_model::LuneStrip,
     pub slots: [Option<(SlotPlugin, bool, f64, PluginCpu)>; os_model::SLOTS],
 }
 
@@ -44,6 +45,7 @@ impl TrackState {
             swap: m.swap,
             slots_enabled: m.slots_enabled,
             eq: m.eq,
+            lune: m.lune,
             slots: std::array::from_fn(|k| m.slots[k].clone().map(|p| (p, m.slot_on[k], m.slot_mix[k], m.slot_cpu[k]))),
         }
     }
@@ -56,6 +58,9 @@ impl TrackState {
         }
         (m.volume, m.pan, m.stereo_separation) = (self.volume, self.pan, self.separation);
         (m.polarity, m.swap, m.slots_enabled, m.eq) = (self.polarity, self.swap, self.slots_enabled, self.eq);
+        // Frozen, a headphone mix, in a group: the track's own place in this project.
+        let l = m.lune;
+        m.lune = os_model::LuneStrip { frozen: l.frozen, cue: l.cue, group: l.group, ..self.lune };
         for (k, s) in self.slots.iter().enumerate() {
             let (p, on, mix, cpu) = match s {
                 Some((p, on, mix, cpu)) => (Some(SlotPlugin { id: os_model::Id::NONE, ..p.clone() }), *on, *mix, *cpu),
@@ -87,6 +92,7 @@ impl TrackState {
             "swap": self.swap,
             "slots_enabled": self.slots_enabled,
             "eq": self.eq,
+            "analog": [self.lune.tape, self.lune.tape_drive, self.lune.sum, self.lune.sum_drive],
             "slots": slots,
         });
         serde_json::to_string_pretty(&v).unwrap_or_default()
@@ -108,6 +114,15 @@ impl TrackState {
                 eq[b][i] = x.as_i64().unwrap_or(0) as i32;
             }
         }
+        let part = |k: usize, max: usize| v.get("analog").and_then(|a| a.get(k)).and_then(Value::as_u64).filter(|&n| n <= max as u64).map(|n| n as u8);
+        let none = os_model::LuneStrip::default();
+        let lune = os_model::LuneStrip {
+            tape: part(0, os_dsp::analog::TAPES.len()).unwrap_or(none.tape),
+            tape_drive: part(1, 100).unwrap_or(none.tape_drive),
+            sum: part(2, os_dsp::analog::CONSOLES.len()).unwrap_or(none.sum),
+            sum_drive: part(3, 100).unwrap_or(none.sum_drive),
+            ..none
+        };
         let mut slots: [Option<(SlotPlugin, bool, f64, PluginCpu)>; os_model::SLOTS] = [const { None }; os_model::SLOTS];
         for s in v.get("slots").and_then(Value::as_array).into_iter().flatten() {
             let k = s.get("slot").and_then(Value::as_u64).filter(|&k| k < os_model::SLOTS as u64)? as usize;
@@ -129,6 +144,7 @@ impl TrackState {
             swap: flag("swap", false),
             slots_enabled: flag("slots_enabled", true),
             eq,
+            lune,
             slots,
         })
     }
@@ -184,6 +200,7 @@ mod tests {
         let mut m = MixerTrack::new(3);
         (m.name, m.color, m.volume, m.pan, m.polarity) = (Some("Drums".into()), Some(Rgb::new(0xc8, 0x50, 0x4a)), Some(0.5), Some(-0.25), true);
         m.eq[1] = [100, 2000, 30];
+        m.lune = os_model::LuneStrip { tape: 2, tape_drive: 70, sum: 1, sum_drive: 20, ..Default::default() };
         m.slots[2] = Some(SlotPlugin { id: os_model::Id::NONE, name: "Fruity Limiter".into(), state: vec![0, 1, 0xfe, 0xff] });
         (m.slot_on[2], m.slot_mix[2], m.slot_cpu[2].smart_disable) = (false, 0.75, true);
         let st = TrackState::of(&m);

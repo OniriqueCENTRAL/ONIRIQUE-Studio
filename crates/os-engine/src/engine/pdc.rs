@@ -290,7 +290,7 @@ impl Engine {
     /// Whether track `t`'s slots run at all: its "effect slots enabled" switch, and the export's switch for inserts or
     /// the master.
     fn slots_run(&self, t: usize) -> bool {
-        self.tracks[t].slots_enabled && if t == 0 { self.master_fx } else { self.insert_fx }
+        self.tracks[t].slots_enabled && !self.tracks[t].frozen && if t == 0 { self.master_fx } else { self.insert_fx }
     }
 
     /// At least one of track `t`'s slots is on (the master always counts as having one).

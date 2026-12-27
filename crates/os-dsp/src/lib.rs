@@ -10,6 +10,7 @@
 //! - [`mixer`]: a mixer track's fader matrix and its three-band equaliser.
 //! - [`resample`]: the sampler's windowed-sinc resampler (table or exact weights).
 //! - [`stretch`]: time stretching and pitch shifting (Signalsmith Stretch).
+//! - [`analog`]: the tape machine and the console a mixer track can play through.
 //! - [`articulator`]: a channel's envelopes and LFOs, stepped once per tick for every voice.
 //! - [`channel_filter`]: the channel filter a voice runs through.
 //! - [`tone`]: the spectral make-up of a sound's stretches, for colourful waveforms.
@@ -21,8 +22,10 @@
 // spec: audio/conventions.md, audio/mixer.md, audio/sampler.md, audio/time-stretch.md, audio/envelopes-and-lfos.md,
 // audio/channel-filter.md, plugins/image-line-curves.md, plugins/lemon-slicer.md §3
 
+pub mod analog;
 pub mod articulator;
 pub mod channel_filter;
+pub mod correction;
 pub mod curve;
 pub mod glide;
 pub mod level;

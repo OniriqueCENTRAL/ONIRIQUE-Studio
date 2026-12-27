@@ -11,3 +11,4 @@ pub mod mixer;
 pub mod playlist;
 pub mod container;
 pub mod notes;
+pub mod versions;

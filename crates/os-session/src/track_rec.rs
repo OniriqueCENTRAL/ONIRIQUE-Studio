@@ -138,6 +138,8 @@ pub struct TrackRec {
     rate: u32,
     /// PAT mode: the clips go to the song position the take started at, not to the pattern's ticks.
     song_pos: Option<u32>,
+    /// What is shown of the take when it was recorded with a pre-roll: from tick to tick (`Rec::roll`).
+    roll: Option<(u32, u32)>,
     ending: bool,
     project: String,
     dir: PathBuf,
@@ -293,7 +295,7 @@ fn begin(s: &mut Session, pos: u32) {
     let song_pos = (!s.song_mode()).then_some(pos);
     let looping = Opt::Loop.on(&s.settings);
     s.transport.record_tracks(Some(takes.clone()));
-    s.track_rec = Some(TrackRec { takes, recs, lanes, looping, used, rate, song_pos, ending: false, project, dir });
+    s.track_rec = Some(TrackRec { takes, recs, lanes, looping, used, rate, song_pos, roll: s.rec.roll.map(|r| (r.0, r.1)), ending: false, project, dir });
     s.touched.repaint = true;
 }
 
@@ -495,6 +497,11 @@ fn put(s: &mut Session, r: &mut TrackRec, made: Vec<Made>, brush: Option<crate::
         let looped = r.looping && r.takes.tracks[*i].begun() > 1;
         let lane = &mut r.lanes[*i];
         let end = at + len.max(1);
+        // With a pre-roll, the file has it all and the clip shows its stretch only: its edges can be pulled out.
+        let (from, to) = r.roll.map_or((*at, end), |(a, b)| (a.max(*at), b.min(end)));
+        if from >= to {
+            continue;
+        }
         // The lane's first pass, on whatever track it is now.
         let first = lane.channels.first().and_then(|&ch| {
             crate::edit::playlist::clips(s)
@@ -510,11 +517,11 @@ fn put(s: &mut Session, r: &mut TrackRec, made: Vec<Made>, brush: Option<crate::
             Some(lead)
                 if group
                     && looped
-                    && (lead != crate::track_links::record_track(s, t, *at, end) || !lane.channels.is_empty()) =>
+                    && (lead != crate::track_links::record_track(s, t, from, to) || !lane.channels.is_empty()) =>
             {
                 crate::loop_takes::take_track(s, crate::loop_takes::group_end(s, lead) + 1)
             }
-            _ => crate::track_links::record_track(s, t, *at, end),
+            _ => crate::track_links::record_track(s, t, from, to),
         };
         let Some(clip) =
             crate::edit::playlist::add_audio_clip_on(s, &path.to_string_lossy(), track, *at, Some(t), brush)
@@ -526,6 +533,12 @@ fn put(s: &mut Session, r: &mut TrackRec, made: Vec<Made>, brush: Option<crate::
             continue;
         };
         lane.channels.push(ch);
+        for tick in [from, to].into_iter().filter(|&x| x > *at && x < end) {
+            let on = crate::edit::playlist::clips(s)[clip].track;
+            crate::edit::playlist::slice(s, tick, on, on);
+        }
+        crate::edit::playlist::arr_mut(s).clips.retain(|c| c.source != os_model::ClipSource::Channel(ch) || (c.position >= from && c.position < to));
+        let Some(clip) = crate::edit::playlist::clips(s).iter().position(|c| c.source == os_model::ClipSource::Channel(ch)) else { continue };
         // Blend off: all of a loop take's passes are muted, the newest one too (FL, measured with six passes).
         if looped && !blend {
             crate::loop_takes::mute_takes(s, &lane.channels);

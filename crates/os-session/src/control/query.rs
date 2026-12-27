@@ -84,6 +84,7 @@ pub fn project_in(s: &crate::session::Session, selected: usize) -> Value {
                 "stereo": m.stereo_separation.unwrap_or(0.0),
                 "enabled": m.enabled,
                 "polarity": m.polarity,
+                "lune": {"tape": m.lune.tape, "tape_drive": m.lune.tape_drive, "sum": m.lune.sum, "sum_drive": m.lune.sum_drive, "frozen": m.lune.frozen, "cue": m.lune.cue, "group": m.lune.group},
                 "swap": m.swap,
                 "effects_enabled": m.slots_enabled,
                 "eq": m.eq,

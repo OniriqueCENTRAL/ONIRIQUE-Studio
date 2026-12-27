@@ -35,7 +35,7 @@ pub fn track_ids(s: &mut State) {
 }
 
 /// Track `t`'s id, for a command.
-fn id_of(s: &State, t: u16) -> Option<u32> {
+pub(crate) fn id_of(s: &State, t: u16) -> Option<u32> {
     track(&s.session, t).map(|m| m.id.0)
 }
 
@@ -208,6 +208,8 @@ pub enum MCmd {
     Output(u16, i32),
     RecSource(u16, u8),
     Monitor(u16, u8),
+    /// The console (`sum`) or tape machine of a track: `kind` 0 for none. `None`: of every bus, or of every track.
+    Analog { track: Option<u16>, sum: bool, kind: u8 },
     /// Arm selected track(s) (true) / Disarm selected track(s) for disk recording (spec: audio/track-io.md §2.5).
     Arm(u16, bool),
     /// Arm recording / Disarm recording in an audio track's options: that mixer track alone (spec: ui/playlist.md §6c).
@@ -528,7 +530,8 @@ pub fn select(s: &mut State, n: u16, ctrl: bool) {
             s.mixer.sel.push(n);
         }
     } else {
-        s.mixer.sel.clear();
+        // Lune: a group's strips go together.
+        s.mixer.sel = crate::lune_tracks::mates(s, n);
     }
     s.selected_mixer = n;
 }
@@ -641,7 +644,11 @@ pub fn hit(app: &mut App, h: MHit) -> Option<String> {
         }
         MHit::Arm(n) => {
             let on = !track(&s.session, n)?.armed;
-            app.arm_tracks(&[n], on)
+            let mut all = crate::lune_tracks::mates(s, n);
+            if all.is_empty() {
+                all.push(n);
+            }
+            app.arm_tracks(&all, on)
         }
         MHit::Latency(n) => {
             select(s, n, ctrl);
@@ -1821,6 +1828,18 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
         MCmd::Monitor(t, v) => {
             set_io(s, t, set_track!(s, t, monitor: monitor_name(v).to_string()));
             None
+        }
+        MCmd::Analog { track: t, sum, kind } => {
+            track_ids(s);
+            let ses = &s.session;
+            let all = (0..=inserts(ses)).filter(|&n| !sum || n == 0 || receives(ses, n));
+            let v = Some(kind);
+            let commands = t.map_or_else(|| all.collect::<Vec<_>>(), |t| vec![t])
+                .into_iter()
+                .filter_map(|n| id_of(s, n))
+                .map(|id| Command::SetLune { track: id, tape: v.filter(|_| !sum), tape_drive: None, sum: v.filter(|_| sum), sum_drive: None, frozen: None, cue: None, group: None })
+                .collect();
+            apply(s, if sum { "Summing" } else { "Tape" }, commands)
         }
         MCmd::Solo(n) => {
             solo(s, n);

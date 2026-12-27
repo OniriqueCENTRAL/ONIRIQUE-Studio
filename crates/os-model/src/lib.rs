@@ -1589,6 +1589,8 @@ pub struct MixerTrack {
     pub slot_icons: [Option<String>; SLOTS],
     /// Lemon Studio's icon for the track (by name), kept in `.onir`; FL's own is [`MixerTrack::icon`].
     pub lemon_icon: Option<String>,
+    /// The tape machine and the console it plays through before its slots, kept in `.onir` (FL's file has none).
+    pub lune: LuneStrip,
     /// Armed for disk recording (the strip's record button). Not saved, and not part of the track: tracks that differ
     /// only here are equal (spec: audio/track-io.md §1.5).
     pub armed: bool,
@@ -1639,6 +1641,7 @@ impl PartialEq for MixerTrack {
             slot_colors,
             slot_icons,
             lemon_icon,
+            lune,
             armed: _,
             origin: _,
         } = self;
@@ -1677,7 +1680,38 @@ impl PartialEq for MixerTrack {
             && *slot_colors == o.slot_colors
             && *slot_icons == o.slot_icons
             && *lemon_icon == o.lemon_icon
+            && *lune == o.lune
     }
+}
+
+/// What the interface Lune adds to a mixer track. A tape machine and a console it plays through before its slots
+/// (`os_dsp::analog`), 0 for none, each with its drive of 100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LuneStrip {
+    pub tape: u8,
+    pub tape_drive: u8,
+    pub sum: u8,
+    pub sum_drive: u8,
+    /// What reaches the track has been through its machines, slots and equaliser already (Freeze): only its fader is left.
+    pub frozen: bool,
+    /// A headphone mix: what other tracks send here leaves them before their faders.
+    pub cue: bool,
+    /// Its group, whose faders and keys move together: 0 none.
+    pub group: u8,
+}
+
+impl Default for LuneStrip {
+    fn default() -> LuneStrip {
+        LuneStrip { tape: 0, tape_drive: 40, sum: 0, sum_drive: 40, frozen: false, cue: false, group: 0 }
+    }
+}
+
+/// The versions of a playlist track (`os_session::edit::versions`): the shown one's name, empty while there is only
+/// one, and the others, each kept as a track of another arrangement: name, arrangement number, track (0-based).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Versions {
+    pub now: String,
+    pub kept: Vec<(String, u16, u16)>,
 }
 
 /// Monitor modes of a track's input (event 166; spec: audio/track-io.md §1.6).
@@ -1746,6 +1780,7 @@ impl MixerTrack {
             slot_colors: [None; SLOTS],
             slot_icons: [const { None }; SLOTS],
             lemon_icon: None,
+            lune: LuneStrip::default(),
             armed: false,
             origin: None,
         }
@@ -2324,6 +2359,8 @@ pub struct PlaylistTrack {
     /// The track's link to a mixer track or a channel: the original's audio and instrument tracks (event 238 bytes 49 to
     /// 60; spec: flp/events/playlist.md, ui/playlist.md §6c).
     pub link: TrackLink,
+    /// Only a `.onir` file keeps them.
+    pub versions: Versions,
     /// Who it is: given by the session (`os_session::control::ids`), not saved; `==` ignores it.
     pub id: Id,
 }
@@ -2342,6 +2379,7 @@ impl PlaylistTrack {
             perf: PerfSettings::default(),
             clip_lock: None,
             link: TrackLink::NONE,
+            versions: Versions::default(),
         }
     }
 }

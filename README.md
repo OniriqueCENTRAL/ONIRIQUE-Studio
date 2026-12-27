@@ -33,6 +33,8 @@ merci à eux. L'historique complet de leur travail est conservé dans ce dépôt
 - LEVELER : égalise les voix des pistes choisies, mot par mot.
 - Chaque interface a ses thèmes, son navigateur, ses réglages et ses raccourcis : ceux de FL Studio dans Studio, ceux de
   LUNA dans Lune (la liste est dans HELP > Keyboard shortcuts).
+- Dans Lune : une bande par piste et une console de sommation par bus, versions de piste, gel, groupes de tranches, retours
+  casque, silences retirés, export clip par clip, pré-roll, correction des enceintes depuis un fichier de filtres.
 - Dans Studio, raccourcis clavier de FL Studio, valeur affichée quand on tourne un potard, souris plus réactive.
 - Jusqu'à 64 effets par piste de mixeur.
 - Import depuis FL Studio : modèles, préréglages de mixeur, thèmes, dossiers et projets récents.

@@ -107,6 +107,7 @@ fn every_command_undoes_and_redoes() {
         json!({"op": "set_playlist_track", "track": 5, "link": {"mixer": ins2}}),
         json!({"op": "set_playlist_track", "track": 6, "link": {"channel": kick}}),
         json!({"op": "reset_playlist_track", "track": 3}),
+        json!({"op": "track_version", "track": 3, "change": "copy", "name": "Take two"}),
         json!({"op": "add_marker", "marker": {"position": 384, "name": "Drop"}}),
         json!({"op": "add_marker", "marker": {"position": 768, "root": 2, "scale": 0}}),
         json!({"op": "swap_playlist_tracks", "track": 1, "with": 2}),

@@ -974,6 +974,17 @@ fn flow_bar(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
         Flow::Mix => {
             x = word(ui, x, end, "SOLO");
             x = chip(ui, x, end, "CLEAR", s.mixer.solo.is_some() || s.playlist.solo.is_some(), Action::Lune(LHit::AllSolo), "Every solo off") + 14.0;
+            x = word(ui, x, end, "BYPASS");
+            use os_engine::engine as e;
+            for (l, part, hint) in [
+                ("TAPE", e::BYPASS_TAPE, "Lit: the song is heard without its tape machines (an export has them)"),
+                ("SUM", e::BYPASS_SUM, "Lit: the song is heard without its consoles (an export has them)"),
+                ("INSERTS", e::BYPASS_INSERTS, "Lit: the song is heard without its effects (an export has them)"),
+                ("SENDS", e::BYPASS_SENDS, "Lit: the song is heard without its sends (an export has them)"),
+            ] {
+                x = chip(ui, x, end, l, s.lune.bypass & part != 0, Action::Lune(LHit::Bypass(part)), hint);
+            }
+            x += 14.0;
             x = word(ui, x, end, "MIDI");
             x = chip(ui, x, end, "LEARN", s.multilink.on, Action::Multilink, "Multilink to controllers: link the controls you move to a MIDI device") + 14.0;
             x = flow_knob(ui, s, x, end, "MAIN", KnobId::MasterVol);
@@ -1173,7 +1184,8 @@ fn monitor(ui: &mut Ui, s: &State, r: Rect) {
     for (r, t, on, h, hint) in [
         (Rect::new(low.x + 5.0, y + 19.0, half, 26.0), "MONO", l.mono.then_some(YELLOW), LHit::Mono, "Listen in mono"),
         (Rect::new(low.x + 9.0 + half, y + 19.0, half, 26.0), "DIM", l.dim.then_some(YELLOW), LHit::Dim, "Listen 20 dB lower"),
-        (Rect::new(low.x + 5.0, y + 49.0, low.w - 10.0, 26.0), "MUTE", l.mute.then_some(RED), LHit::Mute, "Mute the loudspeakers"),
+        (Rect::new(low.x + 5.0, y + 49.0, half, 26.0), "MUTE", l.mute.then_some(RED), LHit::Mute, "Mute the loudspeakers"),
+        (Rect::new(low.x + 9.0 + half, y + 49.0, half, 26.0), "CORR", (l.correct && l.correction.is_some()).then_some(YELLOW), LHit::Correct, "The loudspeakers' correction, from a file of filters (right-click: choose it)"),
     ] {
         plate(ui, r, t, on, Action::Lune(h), hint);
     }
@@ -1190,8 +1202,10 @@ fn focus(ui: &mut Ui, s: &State, r: Rect) {
     ui.c.fill_rect(r, BLACK);
     ui.hit(r, Action::Swallow, "");
     let r = Rect::new(r.x + 1.0, r.y, r.w - 3.0, r.h);
-    let plan = Plan::new([false, false, true, true, true, true, true], r.h);
-    strip(ui, s, s.selected_mixer.min(mx::inserts(&s.session)), r, &plan);
+    let n = s.selected_mixer.min(mx::inserts(&s.session));
+    let sums = n == 0 || mx::receives(&s.session, n);
+    let plan = Plan::new([false, false, sums, true, true, true, true, true, true], r.h);
+    strip(ui, s, n, r, &plan);
 }
 
 // ------------------------------------------------------------------------------------------------ the console
@@ -1216,7 +1230,7 @@ impl Plan {
     fn new(rows: [bool; Row::ALL.len()], h: f32) -> Plan {
         let mut p = Plan { rows, slots: 2, sends: 2 };
         let (least, full) = if rows[Row::Fader as usize] { (FADER_MIN, FADER_FULL) } else { (NAME_H, NAME_H) };
-        for drop in [Row::Utility, Row::Eq, Row::Sends, Row::Inputs, Row::Output, Row::Inserts] {
+        for drop in [Row::Utility, Row::Sum, Row::Eq, Row::Tape, Row::Sends, Row::Inputs, Row::Output, Row::Inserts] {
             if p.height() + least <= h {
                 break;
             }
@@ -1240,7 +1254,7 @@ impl Plan {
         HEAD_H
             + match r {
                 Row::Inputs | Row::Output => 34.0,
-                Row::Utility => 30.0,
+                Row::Utility | Row::Sum | Row::Tape => 30.0,
                 Row::Eq => 50.0,
                 Row::Inserts => SLOT_H * self.slots as f32 + 11.0,
                 Row::Sends => SLOT_H * self.sends as f32 + 11.0,
@@ -1491,12 +1505,13 @@ fn strip(ui: &mut Ui, s: &State, n: u16, r: Rect, plan: &Plan) {
                 plate(ui, Rect::new(b.x, b.y, w, 21.0), "\u{d8}", m.polarity.then_some(YELLOW), Action::Mix(MHit::Polarity(n)), "Reverse the polarity");
                 plate(ui, Rect::new(b.x + w + 6.0, b.y, w, 21.0), "L/R", m.swap.then_some(YELLOW), Action::Mix(MHit::Swap(n)), "Swap left and right");
             }
+            Row::Sum | Row::Tape => analog(ui, s, n, b, row == Row::Sum),
             Row::Eq => eq(ui, s, n, b),
             Row::Inserts => inserts(ui, s, n, b, plan.slots, wide),
             Row::Sends => sends(ui, s, n, b, plan.sends),
             Row::Output => {
                 let out = output(s, n);
-                let label = out.map_or_else(|| if n == 0 { mx::output_label(ses, 0) } else { "NONE".into() }, |d| if d == 0 { "MAIN".into() } else { mx::name(ses, d) });
+                let label = out.map_or_else(|| if n == 0 || m.lune.cue { mx::output_label(ses, n) } else { "NONE".into() }, |d| if d == 0 { "MAIN".into() } else { mx::name(ses, d) });
                 let act = if n == 0 { LHit::On(0, MHit::Output) } else { LHit::OutTo(n) };
                 let under = out.map_or(if n == 0 { ui.t.tone(Color::rgb(0x8d9396)) } else { RED }, |d| tint(s, d));
                 tile(ui, b, &label, WHITE, Some(under), Action::Lune(act), "Where this track goes (right-click: the audio device's output)");
@@ -1522,8 +1537,15 @@ fn strip(ui: &mut Ui, s: &State, n: u16, r: Rect, plan: &Plan) {
     }
     ui.c.fill_rect(line, color);
     let text = mx::name(ses, n);
+    let ink = if selected { WHITE } else { ink_on(color) };
+    // Its group's letter, at the left of the name.
+    let mut tag = tag;
+    if let Some(g) = crate::lune_tracks::letter(m.lune.group) {
+        mid(ui, bold(11), tag.x + 4.0, tag.cy(), 10.0, ink, &g.to_string());
+        tag = Rect::span(tag.x + 12.0, tag.right(), tag.y, tag.bottom());
+    }
     let f = [14, 13, 12, 11].map(bold).into_iter().find(|&f| ui.c.text_width(f, &text) <= tag.w - 6.0).unwrap_or(bold(10));
-    center(ui, f, tag.inset(2.0), if selected { WHITE } else { ink_on(color) }, &text);
+    center(ui, f, tag.inset(2.0), ink, &text);
 }
 
 const AUTO_HINT: &str = "Automation clips are read (click: create one for this volume, type a value, reset)";
@@ -1643,7 +1665,7 @@ fn inserts(ui: &mut Ui, s: &State, n: u16, b: Rect, seen: usize, wide: bool) {
             empty(ui, r, hov);
             continue;
         };
-        let on = m.slot_on.get(k).copied().unwrap_or(true) && m.slots_enabled;
+        let on = m.slot_on.get(k).copied().unwrap_or(true) && m.slots_enabled && !m.lune.frozen;
         let own = mx::slot_color(ses, n, slot).map(super::rgb).unwrap_or(ui.t.tone(Color::rgb(0x6c6d6f)));
         let face = if on { own } else { ui.t.tone(Color::rgb(0x3b3d3f)) };
         let face = if hov { face.shade(0.06) } else { face };
@@ -1685,6 +1707,31 @@ fn sends(ui: &mut Ui, s: &State, n: u16, b: Rect, seen: usize) {
             }
         }
     }
+}
+
+/// A track's console (`sum`, on the master and the tracks others go to) or tape machine: its name, and its drive.
+fn analog(ui: &mut Ui, s: &State, n: u16, b: Rect, sum: bool) {
+    let Some(m) = mx::track(&s.session, n) else { return };
+    if sum && n != 0 && !mx::receives(&s.session, n) {
+        return;
+    }
+    let r = Rect::new(b.x, b.y, b.w, 22.0);
+    let act = Action::Lune(LHit::Analog(n, sum));
+    let kind = if sum { m.lune.sum } else { m.lune.tape };
+    let hint = if sum { "The console this bus sums through (click: choose it)" } else { "The tape this track runs on (click: choose it)" };
+    let Some(name) = usize::from(kind).checked_sub(1).and_then(|k| crate::lune::analog_names(sum).get(k)) else {
+        let hov = ui.hit(r, act, hint);
+        empty(ui, r, hov);
+        return;
+    };
+    let part = if sum { os_engine::engine::BYPASS_SUM } else { os_engine::engine::BYPASS_TAPE };
+    let off = s.lune.bypass & part != 0;
+    let hov = ui.hit(r, act, hint);
+    ui.c.fill_rrect(r, 2.0, Color::rgb(if off { 0x55585a } else { 0xb98a2c }));
+    let (top, foot) = if off { (0x35393b, 0x2d3133) } else { (0x5a4a22, 0x6f5a28) };
+    ui.c.fill_rect_gradient(r.inset(1.0), Color::rgb(top).shade(if hov { 0.05 } else { 0.0 }), Color::rgb(foot), 1.0);
+    mid(ui, bold(12), r.x + 5.0, r.cy(), r.w - 25.0, if off { LABEL } else { YELLOW }, name);
+    knob(ui, r.right() - 10.0, r.cy(), 7.5, KnobId::Drive(n, sum), s, false);
 }
 
 /// The equaliser's curve; on the current track its bands drag.
@@ -1920,6 +1967,14 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
         }
     }
 
+    // Right column: what it plays or the mixer track it goes through, its automation, its first effects, its versions.
+    let right_at = |i: usize| Rect::new(bx, r.y + 28.0 + 19.0 * i as f32, bw, 19.0);
+    let b = right_at(3);
+    if b.bottom() <= r.bottom() - 2.0 {
+        let still = crate::lune_tracks::frozen(s, row);
+        ui.hit(b, Action::Lune(LHit::Version(row)), "Its versions, and its freeze");
+        line(ui, b, "VER", &crate::lune_tracks::label(s, row), if still { BLUE } else { WHITE });
+    }
     let Some((n, m)) = track else {
         if r.h >= 48.0 && heard == Heard::Several {
             mid(ui, Font::new(12), r.x + 35.0, r.y + 38.0, bx - r.x - 40.0, GLYPH, "Several mixer tracks");
@@ -1960,24 +2015,23 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
         line(ui, b, "IN", &input, WHITE);
     }
 
-    // Right: what it plays or the mixer track it goes through, its automation, its first effects.
-    let box_at = |i: usize| Rect::new(bx, r.y + 28.0 + 20.0 * i as f32, bw, 20.0);
-    let b = box_at(0);
+    let b = right_at(0);
     if fits(b) {
         let inst = link.channel.and_then(|c| ses.project.channel(c)).and_then(|c| c.name.clone().or_else(|| c.plugin.clone()));
         ui.hit(b, Action::Lune(LHit::Focus(n)), "Its mixer track: in focus on the left (right-click: in the console)");
         line(ui, b, if inst.is_some() { "INST" } else { "BUS" }, &inst.unwrap_or_else(|| mx::name(ses, n)), WHITE);
     }
-    let b = box_at(1);
+    let b = right_at(1);
     if fits(b) {
         ui.hit(b, Action::Lune(LHit::Auto(n)), AUTO_HINT);
         line(ui, b, "AUTO", "READ", READ);
     }
-    let b = box_at(2);
+    let b = right_at(2);
     if fits(b) {
         let names: Vec<String> = (0..m.slot_rows() as u8).filter_map(|k| mx::slot_name(ses, n, k)).collect();
         ui.hit(b, Action::Lune(LHit::Focus(n)), "Its effects: in focus on the left (right-click: in the console)");
-        line(ui, b, "FX", &if names.is_empty() { "NONE".to_string() } else { names.join(", ") }, WHITE);
+        let text = if m.lune.frozen { "FROZEN".to_string() } else if names.is_empty() { "NONE".to_string() } else { names.join(", ") };
+        line(ui, b, "FX", &text, if m.lune.frozen { BLUE } else { WHITE });
     }
 }
 

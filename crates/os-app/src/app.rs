@@ -2454,6 +2454,7 @@ impl App {
                     self.rec_file_chosen(t, p);
                 }
             }
+            Then::Correction => self.lune_correction(file),
             Then::MidiFont => self.midi_font_chosen(file),
         }
         self.invalidate();
@@ -4261,6 +4262,7 @@ impl App {
         if crate::piano_tools::locate_tick(&mut self.state) | crate::rack::focus_tick(&mut self.state, playing) | crate::rack::filter_tick(&mut self.state) {
             self.invalidate();
         }
+        self.state.lune.follow(&self.state.session.project);
         self.record_tick();
         self.audio_log.tick(&self.state.session.settings);
         self.update_tick();
@@ -9359,6 +9361,9 @@ impl App {
             // drags at a quarter of the rate (measured there only) and Shift gives them the pressed one's value.
             Action::Fader(t) => {
                 let lane = under.filter(|_| s.lune.on).map(|r| if r.w > r.h { (true, r.w - views::lune::SLIDER_ENDS) } else { (false, r.h - views::lune::FADER_ENDS) });
+                if !crate::mixer::in_group(s, t) {
+                    crate::mixer::select(s, t, false);
+                }
                 let in_group = crate::mixer::in_group(s, t);
                 crate::mixer::select(s, t, in_group);
                 let (rate, same) = (if self.ctrl && in_group { 0.25 } else { 1.0 }, self.shift && in_group);
@@ -20780,6 +20785,34 @@ mod tests {
         crate::playlist::arr_mut(&mut app.state.session).clips = vec![Clip::new(0, 4 * ppq, 0, ClipSource::Pattern(1))];
         app.state.session.path = Some(std::env::temp_dir().join(format!("os-plugin-render-{}.flp", std::process::id())));
         (app, ppq)
+    }
+
+    /// An instrument track frozen in the interface Lune: its plugin's sound is in the render, which the track takes in
+    /// place of its patterns until it plays live again.
+    #[test]
+    fn a_frozen_instrument_track_plays_its_render() {
+        use crate::lune_tracks::{frozen, run, TCmd};
+        let (mut app, _) = plugin_clip_app();
+        let ch = {
+            let c = app.state.session.project.get_mut().channels.last_mut().unwrap();
+            c.mixer_track = 1;
+            c.index
+        };
+        crate::track_links::set_link(&mut app.state.session, 0, os_model::TrackLink::instrument(ch));
+        // An engine without its plugins.
+        let loud = |a: &App| os_engine::Engine::new(&crate::rack::play_project(&a.state), &mut os_engine::SampleLibrary::default(), 44100, PlayMode::Song).render_all(512).iter().any(|v| v.abs() > 0.01);
+        let rows = |a: &App| crate::playlist::clips(&a.state.session).iter().map(|c| (c.track, matches!(c.source, os_model::ClipSource::Pattern(_)))).collect::<Vec<_>>();
+        assert!(!loud(&app));
+        run(&mut app, TCmd::Freeze(0));
+        let said = finish_playlist_render(&mut app);
+        assert!(frozen(&app.state, 0), "{said}");
+        assert_eq!(rows(&app), [(0, false)], "the render, on the instrument's track");
+        assert!(loud(&app), "without the plugin");
+        let file = app.state.session.project.channels.last().unwrap().sample_path.clone().unwrap();
+        run(&mut app, TCmd::Freeze(0));
+        assert_eq!(rows(&app), [(0, true)]);
+        assert!(!loud(&app));
+        let _ = std::fs::remove_file(file);
     }
 
     /// Export all playlist tracks and Consolidate play hosted plugins: a plugin channel's track is not silent in its

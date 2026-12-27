@@ -506,6 +506,8 @@ pub enum Cmd {
     /// A key of the interface Lune, by its place in the table (`crate::lune_keys`), and a track to go to.
     LuneKey(usize),
     LuneTrack(u16),
+    /// What it does with whole tracks.
+    Lune(crate::lune_tracks::TCmd),
     /// Tools (§10): render every track to its own file; move clip starts onto the snap grid.
     ExportTracks,
     QuantizeStarts,
@@ -748,6 +750,8 @@ pub enum ThemeCmd {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EditTarget {
     TrackName(u16),
+    /// The shown version of a track (`crate::lune_tracks`).
+    VersionName(u16),
     MarkerName(usize),
     NewMarker(u32),
     /// Add one every n bars: the base name of "<base> #1", "<base> #2" … (§7a).
@@ -2430,7 +2434,7 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
     .into_iter()
     .map(|(n, c)| PItem::new(n, Cmd::TrackColor(t, c)))
     .collect();
-    let items = vec![
+    let mut items = vec![
         PItem::head("Track"),
         PItem::new("Rename...", Cmd::TrackRename(t)),
         PItem::sub("Color", colors),
@@ -2454,6 +2458,9 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
         PItem::sep(),
         PItem::sub("Performance settings", perf_items(&s.session, t)),
     ];
+    if crate::lune_tracks::in_menu(s, t) {
+        items.insert(4, PItem::sub("Version", crate::lune_tracks::version_items(s, t).split_off(1)));
+    }
     Popup { x, y, items, sub: None, scroll: [0; 2] }
 }
 
@@ -3761,6 +3768,7 @@ fn toggle_group_solo(s: &mut State, (a, b): (u16, u16)) {
 pub fn start_edit(s: &mut State, target: EditTarget, at: (f32, f32)) {
     let text = match target {
         EditTarget::TrackName(t) => track_name(&s.session, t),
+        EditTarget::VersionName(t) => crate::lune_tracks::label(s, t),
         EditTarget::ArrangementName => arrangement_name(&s.session),
         EditTarget::MarkerName(i) => markers(&s.session).get(i).map(|m| m.name.clone()).unwrap_or_default(),
         EditTarget::NewMarker(_) | EditTarget::MarkerBase(_) | EditTarget::MarkerTwo(..) => String::new(),
@@ -3820,6 +3828,7 @@ pub fn commit_edit(s: &mut State) {
                 }
             }
         }
+        EditTarget::VersionName(t) => crate::lune_tracks::rename(s, t, &text),
         EditTarget::TrackName(t) => {
             let def = format!("Track {}", t + 1);
             let mut c = track_cmd(t);
@@ -3923,6 +3932,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             crate::lune_keys::run(app, i);
             return None;
         }
+        Cmd::Lune(c) => return crate::lune_tracks::run(app, c),
         Cmd::LuneTrack(t) => {
             crate::lune_edit::go_to_track(app, t);
             return None;
@@ -4240,7 +4250,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
     let grid_w = grid.map_or(1400.0, |g| g.w);
     let grid_wh = grid.map_or((1400.0, 800.0), |g| (g.w, g.h));
     let msg = match cmd {
-        Cmd::Nothing | Cmd::LuneKey(_) | Cmd::LuneTrack(_) | Cmd::Pick(..) | Cmd::Browser(_) | Cmd::Plugin(_) | Cmd::Project(_) | Cmd::Rack(_) | Cmd::Tempo(_) | Cmd::Mixer(_) | Cmd::SlotWin(..) | Cmd::Param(_) | Cmd::EditEvents(..) | Cmd::EditEventsWindow(..) | Cmd::Events(_) | Cmd::Preset(_) | Cmd::Misc(..) | Cmd::PluginMenu(..) | Cmd::PluginDetach(..) | Cmd::Detach(..) | Cmd::PluginCpu(..) | Cmd::ChannelState(_) | Cmd::SetIcon(..) | Cmd::Piano(_) | Cmd::Audio(_) | Cmd::Cpu(_) | Cmd::MetronomeSound(_) | Cmd::MetronomeVolume(_) | Cmd::Record(_) | Cmd::RecPrecountBars(_) | Cmd::OneClick(..) | Cmd::OneClickEditor | Cmd::Rec(_) | Cmd::ContinuousScrolling | Cmd::Pattern(_) | Cmd::ClockMode(_) | Cmd::ClockBeat(_) | Cmd::Toolbar(_) | Cmd::ToolbarPreset(_) | Cmd::ToolbarSave | Cmd::ToolbarDelete | Cmd::Arrange(_) | Cmd::Wallpaper | Cmd::BackColor(_) | Cmd::TimeSig(..) | Cmd::AddSignature | Cmd::MarkerSigAt(_) | Cmd::MarkerEveryMenu | Cmd::Bar(..) | Cmd::PanningLaw(_) | Cmd::TimeMode(_) | Cmd::Timebase(_) | Cmd::KeyMarkerMenu | Cmd::KeyRoot(_) | Cmd::PerfPrepare | Cmd::PerfMarkerPick(..) => None,
+        Cmd::Nothing | Cmd::LuneKey(_) | Cmd::LuneTrack(_) | Cmd::Lune(_) | Cmd::Pick(..) | Cmd::Browser(_) | Cmd::Plugin(_) | Cmd::Project(_) | Cmd::Rack(_) | Cmd::Tempo(_) | Cmd::Mixer(_) | Cmd::SlotWin(..) | Cmd::Param(_) | Cmd::EditEvents(..) | Cmd::EditEventsWindow(..) | Cmd::Events(_) | Cmd::Preset(_) | Cmd::Misc(..) | Cmd::PluginMenu(..) | Cmd::PluginDetach(..) | Cmd::Detach(..) | Cmd::PluginCpu(..) | Cmd::ChannelState(_) | Cmd::SetIcon(..) | Cmd::Piano(_) | Cmd::Audio(_) | Cmd::Cpu(_) | Cmd::MetronomeSound(_) | Cmd::MetronomeVolume(_) | Cmd::Record(_) | Cmd::RecPrecountBars(_) | Cmd::OneClick(..) | Cmd::OneClickEditor | Cmd::Rec(_) | Cmd::ContinuousScrolling | Cmd::Pattern(_) | Cmd::ClockMode(_) | Cmd::ClockBeat(_) | Cmd::Toolbar(_) | Cmd::ToolbarPreset(_) | Cmd::ToolbarSave | Cmd::ToolbarDelete | Cmd::Arrange(_) | Cmd::Wallpaper | Cmd::BackColor(_) | Cmd::TimeSig(..) | Cmd::AddSignature | Cmd::MarkerSigAt(_) | Cmd::MarkerEveryMenu | Cmd::Bar(..) | Cmd::PanningLaw(_) | Cmd::TimeMode(_) | Cmd::Timebase(_) | Cmd::KeyMarkerMenu | Cmd::KeyRoot(_) | Cmd::PerfPrepare | Cmd::PerfMarkerPick(..) => None,
         Cmd::NotYet(name) => Some(format!("{name}: not available yet")),
         Cmd::Tool(t) => {
             s.playlist.tool = t;
@@ -4925,13 +4935,15 @@ pub fn quantize_starts(s: &mut State) -> String {
 #[derive(Debug, Clone)]
 pub enum Render {
     /// Consolidate: the clips `used` (arranger indices) over `a..b` render to `file` (claimed empty beforehand,
-    /// `claim_consolidated`); they are muted and a clip of it goes on `track` at `a`.
+    /// `claim_render`); they are muted and a clip of it goes on `track` at `a`.
     Consolidate { a: u32, b: u32, used: Vec<usize>, track: u16, file: PathBuf },
     /// Export all playlist tracks (and FILE ▸ Export all playlist track groups, `crate::group_export`): `todo` files
     /// are still to render, one at a time, from `audible` clips, into `dir`.
     Tracks { todo: Vec<Part>, audible: Vec<Clip>, dir: PathBuf, written: usize },
     /// Disk recording ▸ Render armed tracks: the files go on the playlist at `at` (`crate::disk_rec_menu::place`).
     Armed { at: u32 },
+    /// Freeze: what playlist tracks `rows` play through mixer track `mixer` (`crate::lune_tracks`).
+    Freeze { rows: Vec<u16>, mixer: u16, file: PathBuf },
 }
 
 /// One file of a track export: the clips of `tracks`, ticks `0..end` (and what rings on past it with `ring`),
@@ -4942,6 +4954,8 @@ pub struct Part {
     pub name: String,
     pub end: u32,
     pub ring: bool,
+    /// Without the mixer.
+    pub dry: bool,
 }
 
 /// A render's job: one 32-bit float WAV, `name` in `dir`, ticks `0..ticks` exactly (the span fixes the length, so
@@ -4978,7 +4992,7 @@ pub fn export_tracks(app: &mut App) -> String {
         .into_iter()
         .map(|t| {
             let name = file_safe(&track_name(&s.session, t));
-            Part { tracks: vec![t], name: format!("{:02} {name}", t + 1), end, ring: false }
+            Part { tracks: vec![t], name: format!("{:02} {name}", t + 1), end, ring: false, dry: false }
         })
         .collect();
     let stem = s.session.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "Untitled".to_string(), |n| n.to_string_lossy().into_owned());
@@ -5005,7 +5019,8 @@ pub fn start_parts(app: &mut App, mut todo: Vec<Part>, audible: Vec<Clip>, dir: 
 fn next_track(app: &mut App) -> String {
     let Some(Render::Tracks { todo, audible, dir, written }) = &mut app.playlist_render else { return String::new() };
     let Some(part) = todo.pop() else {
-        let m = format!("Exported {written} track{} to {}", if *written == 1 { "" } else { "s" }, dir.display());
+        let what = if dir.to_string_lossy().ends_with(" clips") { "clip" } else { "track" };
+        let m = format!("Exported {written} {what}{} to {}", if *written == 1 { "" } else { "s" }, dir.display());
         app.playlist_render = None;
         return m;
     };
@@ -5020,8 +5035,13 @@ fn next_track(app: &mut App) -> String {
             tr.enabled = true;
         }
     }
+    if part.dry {
+        p.main_volume = None;
+        p.channels.iter_mut().for_each(|c| c.mixer_track = 0);
+        p.mixer.iter_mut().take(1).for_each(|m| *m = os_model::MixerTrack::new(0));
+    }
     app.start_export_of(job, p, true);
-    format!("Exporting track {}...", t + 1)
+    format!("Exporting {} {}...", if part.dry { "clip" } else { "track" }, t + 1)
 }
 
 /// Tools > Consolidate (§10): the selected clips (or the range's) rendered to one audio clip, with hosted instruments
@@ -5075,7 +5095,7 @@ pub fn consolidate(app: &mut App) -> String {
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return format!("Consolidate: {e}");
     }
-    let file = match claim_consolidated(&dir) {
+    let file = match claim_render(&dir, "Consolidated") {
         Ok(f) => f,
         Err(e) => return format!("Consolidate: {e}"),
     };
@@ -5087,14 +5107,14 @@ pub fn consolidate(app: &mut App) -> String {
     "Consolidating...".into()
 }
 
-/// The first free `Consolidated N.wav` in `dir`, created empty for the render to write into. A clip may still play
+/// The first free `<name> N.wav` in `dir`, created empty for the render to write into. A clip may still play
 /// any earlier render, so the number is never taken from a count of the folder (a deleted render leaves a gap that
 /// count lands on); the file is created only if it is not there, which also keeps two renders into the same folder at
 /// once (two projects, two Lemon Studios) apart.
-fn claim_consolidated(dir: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn claim_render(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     let mut n = 1u32;
     loop {
-        let path = dir.join(format!("Consolidated {n}.wav"));
+        let path = dir.join(format!("{name} {n}.wav"));
         match std::fs::File::create_new(&path) {
             Ok(_) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < u32::MAX => n += 1,
@@ -5156,6 +5176,11 @@ impl App {
                 let _ = std::fs::remove_file(file);
                 format!("Consolidate: {e}")
             }
+            (Render::Freeze { file, .. }, Err(e)) => {
+                let _ = std::fs::remove_file(file);
+                format!("Freeze: {e}")
+            }
+            (Render::Freeze { rows, mixer, file }, Ok(_)) => crate::lune_tracks::freeze_place(&mut self.state, &rows, mixer, &file),
             (Render::Tracks { .. }, Err(e)) => format!("Export tracks: {e}"),
             (Render::Armed { .. }, Err(e)) => format!("Render armed tracks: {e}"),
             (Render::Armed { at }, Ok((_, files))) => crate::disk_rec_menu::place(&mut self.state, at, &files),
@@ -5771,13 +5796,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Consolidated 1.wav"), b"one").unwrap();
         std::fs::write(dir.join("Consolidated 3.wav"), b"three").unwrap();
-        assert_eq!(claim_consolidated(&dir).unwrap(), dir.join("Consolidated 2.wav"));
-        assert_eq!(claim_consolidated(&dir).unwrap(), dir.join("Consolidated 4.wav"));
+        assert_eq!(claim_render(&dir, "Consolidated").unwrap(), dir.join("Consolidated 2.wav"));
+        assert_eq!(claim_render(&dir, "Consolidated").unwrap(), dir.join("Consolidated 4.wav"));
         assert_eq!(std::fs::read(dir.join("Consolidated 1.wav")).unwrap(), b"one");
         assert_eq!(std::fs::read(dir.join("Consolidated 3.wav")).unwrap(), b"three");
         let start = std::sync::Barrier::new(8);
         let mut got: Vec<PathBuf> = std::thread::scope(|t| {
-            let hs: Vec<_> = (0..8).map(|_| t.spawn(|| { start.wait(); claim_consolidated(&dir).unwrap() })).collect();
+            let hs: Vec<_> = (0..8).map(|_| t.spawn(|| { start.wait(); claim_render(&dir, "Consolidated").unwrap() })).collect();
             hs.into_iter().map(|h| h.join().unwrap()).collect()
         });
         got.sort();

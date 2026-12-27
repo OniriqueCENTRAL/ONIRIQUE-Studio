@@ -1876,6 +1876,7 @@ fn load_pl_track(events: &[Event], t: &PlTrackLoc, enc: TextEnc) -> PlaylistTrac
         clip_lock: None,
         perf: perf_settings(r),
         link: track_link(r),
+        versions: Default::default(),
     }
 }
 

@@ -7,7 +7,8 @@
 
 use crate::app::{Action, App, Drag, State, Win};
 use crate::mixer::{self as mx, MCmd, MHit};
-use crate::playlist::{self as pl, Cmd, PItem, Popup};
+use crate::lune_tracks::TCmd;
+use crate::playlist::{self as pl, Cmd, Mark, PItem, Popup};
 use crate::meters;
 use crate::settings_file as settings;
 use os_model::{ChannelKind, ClipSource};
@@ -21,6 +22,9 @@ pub const TOOLS: &str = "Outils";
 const KEY: &str = "interface";
 const VIEW: &str = "lune_view";
 const BROWSER: &str = "lune_browser";
+/// The loudspeakers' correction: its file, and whether it is heard.
+const CORRECTION: &str = "lune_correction";
+const CORRECTION_ON: &str = "lune_correction_on";
 
 /// The track height each interface opens with.
 pub const ROW_H: f32 = 112.0;
@@ -53,6 +57,8 @@ impl Flow {
 pub enum Row {
     Inputs,
     Utility,
+    Sum,
+    Tape,
     Eq,
     Inserts,
     Sends,
@@ -68,10 +74,10 @@ pub enum Modifier {
 }
 
 impl Row {
-    pub const ALL: [Row; 7] = [Row::Inputs, Row::Utility, Row::Eq, Row::Inserts, Row::Sends, Row::Output, Row::Fader];
+    pub const ALL: [Row; 9] = [Row::Inputs, Row::Utility, Row::Sum, Row::Tape, Row::Eq, Row::Inserts, Row::Sends, Row::Output, Row::Fader];
 
     pub fn name(self) -> &'static str {
-        ["INPUTS", "UTILITY", "EQ", "INSERTS", "SENDS", "OUTPUT", "FADER"][self as usize]
+        ["INPUTS", "UTILITY", "SUMMING", "TAPE", "EQ", "INSERTS", "SENDS", "OUTPUT", "FADER"][self as usize]
     }
 }
 
@@ -93,6 +99,13 @@ pub struct Lune {
     pub mono: bool,
     pub dim: bool,
     pub mute: bool,
+    /// The loudspeakers' correction, heard or not, and its file's name.
+    pub correction: Option<(os_dsp::correction::Curve, String)>,
+    pub correct: bool,
+    /// The bars played before and after what is recorded (0: neither), as `os_session::record::Rec::roll`.
+    pub roll: u8,
+    /// What the song is heard without, to compare (`os_engine::engine::BYPASS_TAPE`...). Not kept either.
+    pub bypass: u8,
     /// The loop the ⟳ key brings back.
     pub last_loop: Option<(u32, u32)>,
     /// The timeline's selection (`crate::lune_edit`): a stretch of time (none: the song position), and the tracks
@@ -129,6 +142,10 @@ impl Default for Lune {
             mono: false,
             dim: false,
             mute: false,
+            correction: None,
+            correct: true,
+            roll: 0,
+            bypass: 0,
             last_loop: None,
             range: None,
             tracks: (0, 0),
@@ -292,23 +309,31 @@ impl Lune {
     /// As the last session left it.
     pub fn load() -> Lune {
         let mut l = Lune { on: kept(), ..Lune::default() };
-        // "flow rows small clips", e.g. "3 111011 0 1".
+        // "flow rows small clips", e.g. "3 111111011 0 1".
         let kept = settings::get(VIEW).unwrap_or_default();
         let mut parts = kept.split(' ');
         if let Some(f) = parts.next().and_then(|p| p.parse::<usize>().ok()).and_then(|i| Flow::ALL.get(i)) {
             l.flow = *f;
         }
-        for (r, c) in l.rows.iter_mut().zip(parts.next().unwrap_or_default().chars()) {
+        let mut rows = parts.next().unwrap_or_default().to_string();
+        // Version 0.2.1 had no summing and no tape row.
+        if rows.len() == Row::ALL.len() - 2 {
+            rows.insert_str(Row::Sum as usize, "11");
+        }
+        for (r, c) in l.rows.iter_mut().zip(rows.chars()) {
             *r = c == '1';
         }
         l.small = parts.next() == Some("1");
         l.clips = parts.next() == Some("1");
+        l.roll = parts.next().and_then(|r| r.parse().ok()).filter(|r| ROLLS.contains(r)).unwrap_or(0);
+        l.correction = settings::get(CORRECTION).filter(|f| !f.is_empty()).and_then(|f| curve(std::path::Path::new(&f)).ok());
+        l.correct = settings::get(CORRECTION_ON).as_deref() != Some("0");
         l
     }
 
-    fn keep(&self) {
+    pub fn keep(&self) {
         let rows: String = self.rows.iter().map(|&r| if r { '1' } else { '0' }).collect();
-        settings::write(VIEW, &format!("{} {rows} {} {}", self.flow as usize, u8::from(self.small), u8::from(self.clips)));
+        settings::write(VIEW, &format!("{} {rows} {} {} {}", self.flow as usize, u8::from(self.small), u8::from(self.clips), self.roll));
     }
 
     /// The gain the loudspeakers get.
@@ -316,9 +341,39 @@ impl Lune {
         if self.mute || self.level <= LEVEL_MIN { 0.0 } else { 10f32.powf((self.level - if self.dim { DIM_DB } else { 0.0 }) / 20.0) }
     }
 
+    /// Each tick: the output pair the monitor's controls act on is the master's, and the correction is heard.
+    pub fn follow(&self, p: &os_model::Project) {
+        os_session::device::set_listen_pair(p.mixer.first().and_then(|m| usize::try_from(m.audio_out).ok()).unwrap_or(0));
+        os_session::device::set_correction(self.correction.as_ref().filter(|_| self.on && self.correct).map(|c| c.0));
+    }
+
     fn listen(&self) {
         os_session::device::set_listen(self.gain(), self.mono);
+        os_engine::engine::set_bypass(self.bypass);
     }
+}
+
+/// The choices of `Lune::roll`.
+pub const ROLLS: [u8; 4] = [0, 1, 2, 4];
+
+/// The correction in `file`, and its name.
+fn curve(file: &std::path::Path) -> Result<(os_dsp::correction::Curve, String), String> {
+    let name = file.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let text = std::fs::read(file).map_err(|e| format!("Correction: {e}"))?;
+    os_dsp::correction::Curve::parse(&String::from_utf8_lossy(&text)).map(|c| (c, name.clone())).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The song position a recording starts from with the pre-roll, and `Rec::roll`: around the selection, else from the
+/// song position on. Not while a selection loops: its passes are takes.
+pub fn roll(s: &State) -> Option<(u32, (u32, u32, u32))> {
+    let l = &s.lune;
+    if !l.on || l.roll == 0 || !s.session.rec.armed || !s.session.song_mode() || s.playlist.range.is_some() {
+        return None;
+    }
+    let p = &s.session.project;
+    let n = u32::from(l.roll) * p.beat_ticks() * u32::from(p.bar().0.max(1));
+    let (a, b) = l.range.unwrap_or((s.session.song_pos, u32::MAX));
+    Some((a.saturating_sub(n), (a, b, b.saturating_add(n))))
 }
 
 /// The monitor knob's range, silent at its bottom, and what DIM takes off.
@@ -380,6 +435,14 @@ pub enum LHit {
     Mute,
     /// How far the nudge keys go: the next step.
     Nudge,
+    /// Track `.0`'s console (`.1`) or tape machine: its menu.
+    Analog(u16, bool),
+    /// A part of every track (`os_engine::engine::BYPASS_TAPE`...) out of what is heard, or back.
+    Bypass(u8),
+    /// The loudspeakers' correction: on or off (right-click: its file).
+    Correct,
+    /// The versions of a playlist track, and its freeze: their menu.
+    Version(u16),
 }
 
 /// Where a playlist track's clips are heard.
@@ -560,6 +623,16 @@ impl App {
             }
             LHit::Click => {
                 self.metronome_menu(at.0, at.1 + 10.0);
+                let now = self.state.lune.roll;
+                if let Some(p) = &mut self.state.playlist.popup {
+                    p.items.push(PItem::head("Pre-roll and post-roll of a recording"));
+                    let name = |n: u8| match n {
+                        0 => "Off".to_string(),
+                        1 => "1 bar".into(),
+                        n => format!("{n} bars"),
+                    };
+                    p.items.extend(ROLLS.map(|n| PItem::new(name(n), Cmd::Lune(TCmd::Roll(n))).mark(Mark::Radio(n == now))));
+                }
                 None
             }
             LHit::Song => {
@@ -630,6 +703,17 @@ impl App {
                 };
                 mx::run(self, MCmd::Monitor(n, next))
             }
+            LHit::Version(t) => {
+                self.state.playlist.track = t;
+                let items = crate::lune_tracks::version_items(&self.state, t);
+                crate::lune_tracks::popup(self, items);
+                None
+            }
+            LHit::Solo(n) if !crate::lune_tracks::mates(&self.state, n).is_empty() => {
+                let all = crate::lune_tracks::mates(&self.state, n);
+                mx::solo_set(&mut self.state, &all, right || self.alt, true);
+                None
+            }
             LHit::Solo(n) => mx::run(self, if right || self.alt { MCmd::AltSolo(n) } else { MCmd::Solo(n) }),
             LHit::RowSolo(row) => {
                 pl::toggle_solo(&mut self.state, row);
@@ -643,8 +727,21 @@ impl App {
             }
             LHit::SendTo(n) | LHit::OutTo(n) => {
                 mx::select(&mut self.state, n, false);
-                let items = destinations(&self.state, n, matches!(h, LHit::OutTo(_)));
+                let cue = h == LHit::OutTo(n) && mx::track(&self.state.session, n).is_some_and(|m| m.lune.cue);
+                let items = if cue { crate::lune_tracks::cue_items(&self.state, n) } else { destinations(&self.state, n, h == LHit::OutTo(n)) };
                 self.state.playlist.popup = Some(Popup { x: at.0, y: at.1 + 10.0, items, sub: None, scroll: [0; 2] });
+                None
+            }
+            LHit::Analog(n, sum) => {
+                mx::select(&mut self.state, n, false);
+                let items = analog_items(&self.state, n, sum);
+                self.state.playlist.popup = Some(Popup { x: at.0, y: at.1 + 10.0, items, sub: None, scroll: [0; 2] });
+                None
+            }
+            LHit::Bypass(part) => {
+                let l = &mut self.state.lune;
+                l.bypass ^= part;
+                l.listen();
                 None
             }
             LHit::Nudge => {
@@ -659,6 +756,23 @@ impl App {
                 self.drag = Some(Drag::LuneLevel { y0: at.1, v0: self.state.lune.level });
                 None
             }
+            LHit::Correct if right || self.state.lune.correction.is_none() => {
+                if !right {
+                    self.lune_correction_file();
+                } else {
+                    let l = &self.state.lune;
+                    let c = |t| Cmd::Lune(t);
+                    let mut items = vec![PItem::head("Correction of the loudspeakers")];
+                    if let Some((_, name)) = &l.correction {
+                        items.push(PItem::new(name.clone(), c(TCmd::Correct)).mark(Mark::Check(l.correct)));
+                        items.push(PItem::new("None", c(TCmd::NoCorrection)));
+                    }
+                    items.push(PItem::new("Choose a file...", c(TCmd::CorrectionFile)));
+                    crate::lune_tracks::popup(self, items);
+                }
+                None
+            }
+            LHit::Correct => crate::lune_tracks::run(self, TCmd::Correct),
             LHit::Mono | LHit::Dim | LHit::Mute => {
                 let l = &mut self.state.lune;
                 let v = match h {
@@ -674,6 +788,38 @@ impl App {
         if said.is_some() {
             self.state.message = said;
         }
+        self.invalidate();
+    }
+
+    pub fn lune_correction_file(&mut self) {
+        let dlg = crate::filedlg::FileDlg::new(crate::filedlg::Mode::Open, "Correction of the loudspeakers", "correction", crate::dialog::Then::Correction).filter("Equalizer APO filters", &["txt"]);
+        self.file_dialog(dlg);
+    }
+
+    /// The file chosen for the loudspeakers' correction, heard at once.
+    pub fn lune_correction(&mut self, file: Option<std::path::PathBuf>) {
+        let Some(file) = file else { return };
+        self.state.message = Some(match curve(&file) {
+            Ok(c) => {
+                let said = format!("Correction: {}", c.1);
+                settings::write(CORRECTION, &file.to_string_lossy());
+                self.state.lune.correction = Some(c);
+                self.lune_correct(true);
+                said
+            }
+            Err(e) => e,
+        });
+    }
+
+    pub fn lune_correct(&mut self, on: bool) {
+        self.state.lune.correct = on;
+        settings::write(CORRECTION_ON, if on { "1" } else { "0" });
+        self.invalidate();
+    }
+
+    pub fn lune_no_correction(&mut self) {
+        settings::write(CORRECTION, "");
+        self.state.lune.correction = None;
         self.invalidate();
     }
 
@@ -730,6 +876,31 @@ impl App {
     }
 }
 
+/// The names a console (`sum`) or a tape machine can have, from kind 1.
+pub fn analog_names(sum: bool) -> &'static [&'static str] {
+    if sum { &os_dsp::analog::CONSOLES } else { &os_dsp::analog::TAPES }
+}
+
+/// The menu of track `n`'s console or tape: each kind, for it or for all of them (a console: all that others go to).
+fn analog_items(s: &State, n: u16, sum: bool) -> Vec<PItem> {
+    let now = mx::track(&s.session, n).map(|m| if sum { m.lune.sum } else { m.lune.tape });
+    let kinds = |all: bool| -> Vec<PItem> {
+        std::iter::once(&"Off")
+            .chain(analog_names(sum))
+            .enumerate()
+            .map(|(k, name)| {
+                let item = PItem::new(*name, Cmd::Mixer(MCmd::Analog { track: (!all).then_some(n), sum, kind: k as u8 }));
+                if all { item } else { item.mark(crate::playlist::Mark::Radio(now == Some(k as u8))) }
+            })
+            .collect()
+    };
+    let mut items = vec![PItem::head(if sum { "Summing" } else { "Tape" })];
+    items.extend(kinds(false));
+    items.push(PItem::sep());
+    items.push(PItem::sub(if sum { "Every bus" } else { "Every track" }, kinds(true)));
+    items
+}
+
 /// `level` as the monitor shows it.
 pub fn level_text(level: f32) -> String {
     if level <= LEVEL_MIN { "-inf dB".into() } else { format!("{level:.1} dB") }
@@ -748,6 +919,9 @@ fn destinations(s: &State, n: u16, only: bool) -> Vec<PItem> {
     }
     items.extend(buses.into_iter().map(item));
     items.push(PItem::sub("Other tracks", others.into_iter().map(item).collect()));
+    if !only {
+        items.extend([PItem::sep(), PItem::new("New cue mix (headphones)", Cmd::Lune(crate::lune_tracks::TCmd::NewCue))]);
+    }
     items
 }
 
@@ -757,9 +931,56 @@ mod tests {
 
     #[test]
     fn the_view_comes_back() {
-        let l = Lune { flow: Flow::Mix, rows: [true, false, true, true, false, true, false], clips: true, ..Lune::default() };
+        let l = Lune { flow: Flow::Mix, rows: [true, false, true, true, true, true, false, true, false], clips: true, roll: 2, ..Lune::default() };
         l.keep();
         assert_eq!(Lune::load(), l);
+    }
+
+    /// The view as version 0.2.0 kept it, with no summing and no tape: the other rows stay as they were.
+    #[test]
+    fn an_older_view_gets_the_new_rows() {
+        Lune { rows: [true, false, true, true, true, true, false, true, false], ..Lune::default() }.keep();
+        let kept = settings::get(VIEW).unwrap();
+        let mut old: Vec<&str> = kept.split(' ').collect();
+        assert_eq!(old[1], "101111010");
+        old[1] = "1011010";
+        settings::write(VIEW, &old.join(" "));
+        assert_eq!(Lune::load().rows, [true, false, true, true, true, true, false, true, false]);
+    }
+
+    /// The tape's menu, for a track then for all of them; the console's for the buses only; one undo step each, and a
+    /// saved project that has them again.
+    #[test]
+    fn a_tape_and_a_console_from_their_menus() {
+        let mut app = App::new(None);
+        app.state.session.project.get_mut().mixer = (0..5).map(os_model::MixerTrack::new).collect();
+        for n in 1..3 {
+            app.state.session.project.get_mut().mixer[n].routes = vec![3];
+        }
+        app.state.session.project.get_mut().mixer[3].routes = vec![0];
+        let pick = |app: &mut App, items: Vec<PItem>, label: &str| {
+            let it = items.into_iter().find(|i| i.label == label).unwrap_or_else(|| panic!("{label}"));
+            let Cmd::Mixer(c) = it.cmd else { panic!("{label}: no command") };
+            mx::run(app, c);
+        };
+        let kinds = |app: &App| app.state.session.project.mixer.iter().map(|m| (m.lune.tape, m.lune.sum)).collect::<Vec<_>>();
+        let items = analog_items(&app.state, 1, false);
+        pick(&mut app, items, "15 IPS");
+        assert_eq!(kinds(&app), [(0, 0), (2, 0), (0, 0), (0, 0), (0, 0)]);
+        let items = analog_items(&app.state, 1, false);
+        assert_eq!(items.iter().filter(|i| i.mark == crate::playlist::Mark::Radio(true)).map(|i| &*i.label).collect::<Vec<_>>(), ["15 IPS"]);
+        let all = analog_items(&app.state, 1, true).into_iter().find(|i| i.label == "Every bus").unwrap().children;
+        pick(&mut app, all, "PUNCH");
+        assert_eq!(kinds(&app), [(0, 2), (2, 0), (0, 0), (0, 2), (0, 0)], "the master and the bus");
+        app.undo_key(false);
+        assert_eq!(kinds(&app), [(0, 0), (2, 0), (0, 0), (0, 0), (0, 0)], "one step");
+        let path = std::env::temp_dir().join(format!("onirique-bande-{}.onir", std::process::id()));
+        app.save_to(path.clone());
+        let mut back = App::new(None);
+        back.open(path.clone());
+        assert_eq!(back.state.session.project.mixer[1].lune, os_model::LuneStrip { tape: 2, ..os_model::LuneStrip::default() });
+        assert!(!back.unsaved());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

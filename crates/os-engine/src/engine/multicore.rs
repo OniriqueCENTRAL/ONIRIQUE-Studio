@@ -86,6 +86,8 @@ impl Outbox {
 #[derive(Default)]
 pub(super) struct MixScratch {
     pub dry: Vec<f32>,
+    /// The track before its fader, for the headphone mixes.
+    pub cue: Vec<f32>,
     pub l: Vec<f32>,
     pub r: Vec<f32>,
     pub key: Vec<f32>,
@@ -132,6 +134,8 @@ pub(super) struct MixCx<'a> {
     /// Whether the master's slots and the insert tracks' run (an export's switches).
     pub master_fx: bool,
     pub insert_fx: bool,
+    /// What is heard without for now (`super::set_bypass`).
+    pub bypass: u8,
     /// The program's Auto-bypass when silent setting (`super::auto_bypass`).
     pub auto_bypass: bool,
     /// On a device: its inputs this tick (interleaved), how many, and its output pairs.

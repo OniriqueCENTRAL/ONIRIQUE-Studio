@@ -188,7 +188,15 @@ impl App {
     /// Play, with Recording precount's count-in when armed.
     pub fn play_counted_if_armed(&mut self) {
         let bars = if self.state.session.rec.armed && Opt::Precount.on(&self.state.session.settings) { precount_bars(&self.state.session.settings) } else { 0 };
-        self.start_playback_counted(bars);
+        match crate::lune::roll(&self.state) {
+            Some((from, r)) => {
+                let back = std::mem::replace(&mut self.state.session.song_pos, from);
+                self.start_playback_counted(bars);
+                self.state.session.song_pos = back;
+                self.state.session.rec.roll = Some(r).filter(|_| self.state.session.transport.playing());
+            }
+            None => self.start_playback_counted(bars),
+        }
         if bars > 0 && self.state.session.transport.playing() {
             let p = &self.state.session.project;
             let tempo = p.tick_tempo(self.state.tempo().max(1.0));

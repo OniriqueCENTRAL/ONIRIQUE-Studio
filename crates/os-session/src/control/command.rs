@@ -322,6 +322,28 @@ pub enum Command {
         #[serde(default)]
         width: Option<i32>,
     },
+    /// What the interface Lune adds to a mixer track. What it plays through before its slots: a tape machine (`tape` 0 none, 1 7.5 IPS, 2 15 IPS, 3 30 IPS) and
+    /// a console (`sum` 0 none, 1 iron, 2 punch), each with its drive 0..=100.
+    SetLune {
+        track: u32,
+        #[serde(default)]
+        tape: Option<u8>,
+        #[serde(default)]
+        tape_drive: Option<u8>,
+        #[serde(default)]
+        sum: Option<u8>,
+        #[serde(default)]
+        sum_drive: Option<u8>,
+        /// Only the fader is left of its strip: what reaches it is a render of the rest.
+        #[serde(default)]
+        frozen: Option<bool>,
+        /// A headphone mix: sends to it leave before their track's fader.
+        #[serde(default)]
+        cue: Option<bool>,
+        /// Its group, 0 none.
+        #[serde(default)]
+        group: Option<u8>,
+    },
     /// Effect `plugin` (its name as the plugin menu lists it) into the track's slot `slot`, else its first
     /// empty one. The result names the slot's id.
     AddEffect {
@@ -563,6 +585,9 @@ pub enum Command {
     DeletePlaylistTrack { track: u16 },
     /// Playlist track `track` back to a new track's settings (its clips stay).
     ResetPlaylistTrack { track: u16 },
+    /// The versions of playlist track `track` (`edit::versions`): `change` is `new` (empty), `copy`, `show`, `rename` (the
+    /// shown one) or `delete` (one that isn't shown), `name` the version's.
+    TrackVersion { track: u16, change: crate::edit::versions::Op, name: String },
 
     // ----- Controls in channel and container windows
     /// The LFO of the automation clip on `channel`, as stored: on, add (else it multiplies), amount 0..=128, speed
@@ -1512,6 +1537,8 @@ impl Command {
             Command::SetAutoBypass { .. } => "Auto-bypass for all plugins",
             Command::SetSend { .. } => "Mixer routing",
             Command::SetEq { .. } => "Mixer track equalizer",
+            Command::SetLune { .. } => "Tape and console",
+            Command::TrackVersion { .. } => "Track version",
             Command::AddEffect { .. } => "Add effect",
             Command::RemoveEffect { .. } => "Remove effect",
             Command::SetSlot { .. } => "Effect slot",
@@ -1665,7 +1692,7 @@ impl Command {
             Command::SetTrack { track, name: None, color: None, volume: None, pan: None, stereo: None, enabled: Some(_), polarity: None, swap: None, effects_enabled: None, separator: None, dock: None, threaded: None, latency_in: None, latency_out: None, audio_in: None, audio_out: None, rec_source: None, monitor: None, armed: None, mute_lock: None, delay_output: None, adjust_recorded: None } => {
                 Taken::Track(Box::new(p.mixer[track_place_muted(p, *track)?].clone()))
             }
-            Command::SetTrack { track, .. } | Command::ResetTrack { track } | Command::SetEq { track, .. } | Command::SetSlotCount { track, .. } | Command::SetSlot { track, .. } | Command::AddEffect { track, .. } | Command::RemoveEffect { track, .. } => {
+            Command::SetTrack { track, .. } | Command::ResetTrack { track } | Command::SetEq { track, .. } | Command::SetLune { track, .. } | Command::SetSlotCount { track, .. } | Command::SetSlot { track, .. } | Command::AddEffect { track, .. } | Command::RemoveEffect { track, .. } => {
                 Taken::Track(Box::new(p.mixer[track_place(p, *track)?].clone()))
             }
             Command::SetSend { from, .. } => Taken::Track(Box::new(p.mixer[track_place(p, *from)?].clone())),
@@ -1700,7 +1727,7 @@ impl Command {
             // Every arrangement's clips.
             Command::SetAutoCrossfades { .. } => Taken::Project(Box::new(Side::of(s))),
             // The arrangements' list, and which one is shown.
-            Command::AddArrangement { .. } | Command::DeleteArrangement { .. } => Taken::Project(Box::new(Side::of(s))),
+            Command::AddArrangement { .. } | Command::DeleteArrangement { .. } | Command::TrackVersion { .. } => Taken::Project(Box::new(Side::of(s))),
             Command::SetArrangement { arrangement, .. } => Taken::Arrangement(Box::new(arrangement_of(p, *arrangement)?.clone())),
             Command::SetPoints { channel, .. } => Taken::Points(*channel, auto_of(p, *channel)?.points.clone()),
             Command::SetTargets { channel, .. } => {
@@ -2594,6 +2621,26 @@ impl Command {
                 }
                 none
             }
+            Command::SetLune { track, tape, tape_drive, sum, sum_drive, frozen, cue, group } => {
+                let (tapes, consoles) = (os_dsp::analog::TAPES.len() as u8, os_dsp::analog::CONSOLES.len() as u8);
+                for (name, v, max) in [("tape", tape, tapes), ("tape_drive", tape_drive, 100), ("sum", sum, consoles), ("sum_drive", sum_drive, 100)] {
+                    if v.is_some_and(|v| v > max) {
+                        return Err(format!("{name} must be 0..={max}"));
+                    }
+                }
+                let place = track_place(&s.project, track)?;
+                let a = &mut s.project.get_mut().mixer[place].lune;
+                *a = os_model::LuneStrip {
+                    tape: tape.unwrap_or(a.tape),
+                    tape_drive: tape_drive.unwrap_or(a.tape_drive),
+                    sum: sum.unwrap_or(a.sum),
+                    sum_drive: sum_drive.unwrap_or(a.sum_drive),
+                    frozen: frozen.unwrap_or(a.frozen),
+                    cue: cue.unwrap_or(a.cue),
+                    group: group.unwrap_or(a.group),
+                };
+                none
+            }
             Command::AddEffect { track, slot, plugin } => {
                 let place = track_place(&s.project, track)?;
                 let m = &s.project.mixer[place];
@@ -3063,7 +3110,7 @@ impl Command {
                 // A copy's things are new.
                 a.clips.iter_mut().for_each(|c| c.id = Id::NONE);
                 a.markers.iter_mut().for_each(|m| m.id = Id::NONE);
-                a.tracks.iter_mut().for_each(|t| t.id = Id::NONE);
+                a.tracks.iter_mut().for_each(|t| (t.id, t.versions) = (Id::NONE, Default::default()));
                 s.project.get_mut().arrangements.push(a);
                 s.control.settle(s.project.get_mut());
                 let id = s.project.arrangements.last().map_or(Id::NONE, |a| a.id);
@@ -3178,6 +3225,10 @@ impl Command {
             Command::DeletePlaylistTrack { track } => {
                 crate::edit::playlist::delete_track_in(s, playlist_track(track)?);
                 s.touched.clips = true;
+                none
+            }
+            Command::TrackVersion { track, change, name } => {
+                crate::edit::versions::change(s, playlist_track(track)?, change, &name)?;
                 none
             }
             Command::ResetPlaylistTrack { track } => {

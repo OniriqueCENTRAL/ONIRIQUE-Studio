@@ -50,13 +50,19 @@ const CLIP_CHANNEL: u8 = 1;
 /// The features a project can use that a Lemon Studio without them cannot play: one is named here when it is added,
 /// and [`used`] names it for a project that uses it. A build that opens a file naming one it does not know says so
 /// (`unknown_features`).
-pub const FEATURES: &[&str] = &[crate::clip_reverse::FEATURE];
+pub const FEATURES: &[&str] = &[crate::clip_reverse::FEATURE, ANALOG];
+
+/// The mixer tracks' tape machines and consoles.
+const ANALOG: &str = "Tape and console";
 
 /// The features of [`FEATURES`] that `s` uses.
 fn used(s: &crate::session::Session) -> Vec<&'static str> {
     let mut v = Vec::new();
     if crate::clip_reverse::used(&s.project) {
         v.push(crate::clip_reverse::FEATURE);
+    }
+    if s.project.mixer.iter().any(|m| m.lune.tape != 0 || m.lune.sum != 0 || m.lune.frozen || m.lune.cue) {
+        v.push(ANALOG);
     }
     v
 }
@@ -126,6 +132,8 @@ pub fn events_in(s: &crate::session::Session, plugins: &Plugins, looks: &Looks) 
     v.push(track_locks(s));
     v.push(crate::clip_reverse::event(&s.project));
     v.push(note_locks(looks));
+    v.push(lune_strips(s));
+    v.push(versions(s));
     v.push(features(s));
     v.push(object_ids(s));
     v
@@ -187,6 +195,35 @@ pub fn apply_session(s: &mut crate::session::Session, file: &FlpFile) {
     }
     if let Some(d) = read(lemon::CLIP_PROPS) {
         crate::clip_reverse::read(s.project.get_mut(), &d[1..]);
+    }
+    if let Some(d) = read(lemon::LUNE_STRIPS) {
+        let mut r = Reader(&d[1..]);
+        for _ in 0..r.u32().unwrap_or(0) {
+            let (Some(t), Some(a)) = (r.u16(), r.take(6)) else { break };
+            if let Some(m) = s.project.get_mut().mixer.iter_mut().find(|m| m.index == t) {
+                // A machine this version does not know stays off.
+                let kind = |k: u8, n: usize| if usize::from(k) <= n { k } else { 0 };
+                m.lune = os_model::LuneStrip {
+                    tape: kind(a[0], os_dsp::analog::TAPES.len()),
+                    tape_drive: a[1].min(100),
+                    sum: kind(a[2], os_dsp::analog::CONSOLES.len()),
+                    sum_drive: a[3].min(100),
+                    frozen: a[4] & 1 != 0,
+                    cue: a[4] & 2 != 0,
+                    group: a[5],
+                };
+            }
+        }
+    }
+    if let Some(d) = read(lemon::VERSIONS) {
+        let mut r = Reader(&d[1..]);
+        for _ in 0..r.u32().unwrap_or(0) {
+            let (Some(a), Some(t), Some(now), Some(n)) = (r.u16(), r.u16(), r.text(), r.u16()) else { break };
+            let kept: Vec<_> = (0..n).map_while(|_| Some((r.text()?, r.u16()?, r.u16()?))).collect();
+            if let Some(tr) = s.project.get_mut().arrangements.get_mut(usize::from(a)).and_then(|a| a.tracks.get_mut(usize::from(t))) {
+                tr.versions = os_model::Versions { now, kept };
+            }
+        }
     }
     if let Some(d) = read(lemon::ICONS) {
         read_icons(s, &d[1..]);
@@ -397,6 +434,41 @@ fn track_locks(s: &crate::session::Session) -> Event {
         b.extend_from_slice(&n.to_le_bytes());
     }
     Event::new(lemon::TRACK_LOCKS, Value::var(b))
+}
+
+/// [`lemon::VERSIONS`]: a u32 count, then per playlist track that has several its arrangement and track (u16, 0-based),
+/// the shown version's name, how many others there are (u16) and for each its name, and its arrangement's number and
+/// track (u16). A name is its length (u16) and its bytes.
+fn versions(s: &crate::session::Session) -> Event {
+    let tracks = || s.project.arrangements.iter().enumerate().flat_map(|(a, arr)| arr.tracks.iter().enumerate().map(move |(t, tr)| (a as u16, t as u16, &tr.versions))).filter(|x| *x.2 != os_model::Versions::default());
+    let mut b = start(tracks().count());
+    let text = |b: &mut Vec<u8>, t: &str| {
+        b.extend_from_slice(&(t.len() as u16).to_le_bytes());
+        b.extend_from_slice(t.as_bytes());
+    };
+    for (a, t, v) in tracks() {
+        [a, t].iter().for_each(|n| b.extend_from_slice(&n.to_le_bytes()));
+        text(&mut b, &v.now);
+        b.extend_from_slice(&(v.kept.len() as u16).to_le_bytes());
+        for (name, a, row) in &v.kept {
+            text(&mut b, name);
+            [a, row].iter().for_each(|n| b.extend_from_slice(&n.to_le_bytes()));
+        }
+    }
+    Event::new(lemon::VERSIONS, Value::var(b))
+}
+
+/// [`lemon::LUNE_STRIPS`]: a u32 count, then per mixer track that has one its number (u16), tape, tape drive, console,
+/// console drive, flags (1 frozen, 2 a headphone mix) and group (u8 each).
+fn lune_strips(s: &crate::session::Session) -> Event {
+    let v: Vec<_> = s.project.mixer.iter().filter(|m| m.lune != os_model::LuneStrip::default()).collect();
+    let mut b = start(v.len());
+    for m in v {
+        let a = m.lune;
+        b.extend_from_slice(&m.index.to_le_bytes());
+        b.extend_from_slice(&[a.tape, a.tape_drive, a.sum, a.sum_drive, u8::from(a.frozen) | u8::from(a.cue) << 1, a.group]);
+    }
+    Event::new(lemon::LUNE_STRIPS, Value::var(b))
 }
 
 /// [`lemon::NOTE_LOCKS`]: a u32 count, then per locked note source its kind (u8: 0 the computer keyboard, 1 the Touch
@@ -616,6 +688,12 @@ impl<'a> Reader<'a> {
 
     pub fn u16(&mut self) -> Option<u16> {
         self.take(2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    /// A text after its length (u16).
+    fn text(&mut self) -> Option<String> {
+        let n = self.u16()?;
+        self.take(usize::from(n)).map(|t| String::from_utf8_lossy(t).into_owned())
     }
 
     pub fn u32(&mut self) -> Option<u32> {

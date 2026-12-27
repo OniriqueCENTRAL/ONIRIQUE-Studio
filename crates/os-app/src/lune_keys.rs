@@ -9,6 +9,7 @@ use crate::app::{Action, App, CloseAll, State, Win};
 use crate::keys::{Key, KeyCode, NamedKey};
 use crate::lune::LHit;
 use crate::lune_edit::{self as le, To, Trim};
+use crate::lune_tracks::{self as lt, TCmd};
 use crate::mixer::{self as mx, MCmd};
 use crate::piano_tools::NCmd;
 use crate::playlist::{self as pl, Cmd, PItem, Popup, Snap};
@@ -50,17 +51,17 @@ use On::{Any, Console, Midi, Timeline};
 
 /// The list's headings: how many of `KEYS` each takes, in order.
 const GROUPS: [(&str, usize); 12] = [
-    ("Transport", 16),
+    ("Transport", 17),
     ("Project", 9),
     ("Windows", 11),
-    ("Tracks", 11),
+    ("Tracks", 16),
     ("Zoom and scroll", 13),
     ("Selection", 23),
     ("Clips", 22),
     ("Trims and fades", 6),
     ("Grid and nudge", 11),
-    ("Render", 3),
-    ("Console", 6),
+    ("Render", 4),
+    ("Console", 7),
     ("Piano roll", 22),
 ];
 
@@ -91,6 +92,10 @@ const KEYS: &[Shortcut] = &[
     }),
     k(Any, "Metronome", "K or Num 7", |a| does(a.toggle_metronome())),
     k(Any, "Count-in", "Shift+K or Num 8", |a| does(a.toggle_record_option(Opt::Precount))),
+    k(Any, "Pre-roll", "Ctrl+K", |a| {
+        let n = u8::from(a.state.lune.roll == 0);
+        lt::run(a, TCmd::Roll(n))
+    }),
     k(Any, "Blend recorded notes", "Num 9", |a| does(a.toggle_record_option(Opt::Blend))),
     k(Any, "Follow the playhead", "Shift+A", |a| does(a.toggle_autoscroll())),
     k(Any, "Marker at the playhead", "Num Enter", |a| pl::run(a, Cmd::AddAutoMarker)),
@@ -150,6 +155,11 @@ const KEYS: &[Shortcut] = &[
     }),
     k(Any, "Find a track...", "Ctrl+Alt+F", |a| popup(a, le::track_items(&a.state))),
     k(Timeline, "Duplicate the track", "Alt+D", |a| pl::run(a, Cmd::CloneTrack(a.state.playlist.track))),
+    k(Timeline, "New version", "Alt+\\", |a| lt::run(a, TCmd::New(a.state.playlist.track, false))),
+    k(Timeline, "Duplicate the version", "Ctrl+Alt+\\", |a| lt::run(a, TCmd::New(a.state.playlist.track, true))),
+    k(Timeline, "Next version", "Shift+Down", |a| lt::run(a, TCmd::Step(a.state.playlist.track, true))),
+    k(Timeline, "Previous version", "Shift+Up", |a| lt::run(a, TCmd::Step(a.state.playlist.track, false))),
+    k(Timeline, "Freeze", "Alt+F", |a| lt::run(a, TCmd::Freeze(a.state.playlist.track))),
     k(Timeline, "Delete the track", "Ctrl+Shift+Del", |a| pl::run(a, Cmd::TrackDelete(a.state.playlist.track))),
     // Zoom and scroll
     held(Any, "Zoom in", "T or Ctrl+]", |a| zoom(a, true)),
@@ -240,6 +250,7 @@ const KEYS: &[Shortcut] = &[
     // Render
     k(Timeline, "Bounce the selection to a new clip", "Ctrl+B", |a| bounce(a, false)),
     k(Timeline, "Bounce the whole mix there", "Alt+B", |a| bounce(a, true)),
+    k(Timeline, "Export the clips", "Ctrl+Shift+K", |a| lt::run(a, TCmd::ExportClips)),
     k(Any, "Export audio...", "Ctrl+Alt+B", |a| file(a, menus::FILE_EXPORT)),
     // Console
     held(Console, "Track on the left", "Left", |a| strip(a, -1)),
@@ -248,6 +259,7 @@ const KEYS: &[Shortcut] = &[
     held(Console, "Eight tracks right", "Ctrl+Right", |a| strip(a, 8)),
     k(Console, "First track", "Ctrl+Alt+Left", |a| strip(a, -10_000)),
     k(Console, "Last track", "Ctrl+Alt+Right", |a| strip(a, 10_000)),
+    k(Console, "Group the tracks", "Ctrl+G", |a| lt::run(a, TCmd::Group)),
     // Piano roll
     k(Midi, "Select all notes", "Ctrl+A", |a| studio(a, "Ctrl+A")),
     k(Midi, "Cut notes", "Ctrl+X or X", |a| studio(a, "Ctrl+X")),
@@ -558,7 +570,7 @@ pub fn of(name: &str) -> &'static str {
 pub fn beside(app_on: Win, it: &PItem) -> &'static str {
     let on = if app_on == Win::PianoRoll { Midi } else { Timeline };
     match &it.cmd {
-        Cmd::LuneKey(_) => it.key,
+        Cmd::LuneKey(_) | Cmd::Lune(_) => it.key,
         Cmd::Piano(_) | Cmd::Rack(_) | Cmd::Events(_) => {
             let taken = combos(it.key).any(|c| KEYS.iter().any(|k| (k.on == Any || k.on == on) && combos(k.keys).any(|x| x == c)));
             if taken { "" } else { it.key }
@@ -586,6 +598,11 @@ pub fn hint(text: Cow<'static, str>) -> Cow<'static, str> {
     }
 }
 
+/// A menu's entry `name` doing `cmd`, with the key of that name.
+pub fn keyed(name: &'static str, cmd: Cmd) -> PItem {
+    PItem::new(name, cmd).key(of(name))
+}
+
 fn item(i: usize) -> PItem {
     PItem::new(KEYS[i].name, Cmd::LuneKey(i)).key(KEYS[i].keys)
 }
@@ -595,7 +612,8 @@ pub fn edit_items(clip: bool) -> Vec<PItem> {
     let of = |names: &[&str]| names.iter().filter_map(|n| KEYS.iter().position(|k| k.name == *n && k.on == Timeline)).map(item).collect::<Vec<_>>();
     let mut items = of(&["Cut", "Copy", "Paste", "Duplicate", "Delete"]);
     items.push(PItem::sep());
-    items.extend(of(&["Split", "Heal", "Trim to the selection", "Fade over the selection", "Mute", "Group", "Consolidate"]));
+    items.extend(of(&["Split", "Heal", "Trim to the selection", "Fade over the selection", "Mute", "Group", "Consolidate", "Export the clips"]));
+    items.push(PItem::sub("Strip silence", lt::FLOORS.iter().map(|&db| PItem::new(format!("Under {db} dB"), Cmd::Lune(TCmd::Strip(db)))).collect()));
     items.push(PItem::sep());
     items.extend(of(&["Insert time", "Delete and close the gap"]));
     if clip {

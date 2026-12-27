@@ -47,6 +47,10 @@ pub const OBJECT_IDS: u8 = 204;
 /// `LMex` event: the playlist audio clips' own pitch, pan and reverse (Clip Properties), where an FLP's clip record
 /// has no measured place for them.
 pub const CLIP_PROPS: u8 = 205;
+/// `LMex` event: what the interface Lune adds to the mixer tracks (`os_model::LuneStrip`).
+pub const LUNE_STRIPS: u8 = 206;
+/// `LMex` event: the playlist tracks' versions (`os_model::Versions`).
+pub const VERSIONS: u8 = 207;
 
 /// Whether `file` is a `.onir` file (its first chunk is `LMhd`).
 pub fn is_lemon(file: &FlpFile) -> bool {

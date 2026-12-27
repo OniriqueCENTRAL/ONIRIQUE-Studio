@@ -103,6 +103,7 @@ fn project_part(p: &os_model::Project) -> os_model::Project {
     for m in &mut p.mixer {
         let new = os_model::MixerTrack::new(m.index);
         (m.slot_names, m.slot_colors, m.slot_icons, m.lemon_icon) = (new.slot_names, new.slot_colors, new.slot_icons, None);
+        m.lune = new.lune;
     }
     for q in &mut p.patterns {
         (q.loops, q.loop_mode) = (Vec::new(), None);
@@ -133,6 +134,7 @@ fn project_hash(p: &os_model::Project) -> u64 {
     // The fields step 5 added for what `.onir` keeps, as `project_part` leaves them: out of the text, as before them.
     let ten = ["None"; 10].join(", ");
     let out = out.replace(&format!(", slot_names: [{ten}], slot_colors: [{ten}], slot_icons: [{ten}], lemon_icon: None"), "").replace(", lemon_icon: None", "");
+    let out = out.replace(&format!(", lune: {:?}", os_model::LuneStrip::default()), "").replace(&format!(", versions: {:?}", os_model::Versions::default()), "");
     // Step 5 renamed a pattern's `loop_off` (cleared above) to `loop_mode`: the text keeps the name it was recorded with.
     let out = out.replace(", loop_mode: None, ", ", loop_off: None, ");
     let mut h = Fnv::new();

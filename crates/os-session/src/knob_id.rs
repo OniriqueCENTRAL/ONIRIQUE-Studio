@@ -18,6 +18,8 @@ pub enum KnobId {
     MixPan(u16),
     MixSep(u16),
     SlotMix(u16, u8),
+    /// The drive of mixer track `.0`'s console (`.1`) or tape machine (model `MixerTrack::lune`).
+    Drive(u16, bool),
     /// Send level from mixer track `.0` to `.1` (model `send_levels`, fader law; spec: ui/mixer.md §5).
     Send(u16, u16),
     /// Channel rack row / plugin window (model).
@@ -277,6 +279,10 @@ impl KnobId {
             // In 64ths, as the file keeps it and FL's knob sets it (12% merged is 8, a typed 1% is 1).
             KnobId::MixSep(t) => set_track(t, None, None, Some((bipolar * 64.0).round() / 64.0)),
             KnobId::SlotMix(t, k) => Some(Command::SetSlot { track: track(t)?, slot: k, enabled: None, mix: Some(f64::from(v)), name: None, color: None, sidechain: None, auto_bypass: None, threaded: None }),
+            KnobId::Drive(t, sum) => {
+                let v = Some((v * 100.0).round() as u8);
+                Some(Command::SetLune { track: track(t)?, tape: None, tape_drive: v.filter(|_| !sum), sum: None, sum_drive: v.filter(|_| sum), frozen: None, cue: None, group: None })
+            }
             KnobId::Send(a, b) => Some(Command::SetSend { from: track(a)?, to: track(b)?, level: Some(f64::from(v)) }),
             KnobId::ChanVol(row) => set_channel(row, Some(f64::from(v)), None),
             KnobId::ChanPan(row) => set_channel(row, None, Some(bipolar)),
@@ -341,6 +347,10 @@ impl crate::session::Session {
                 (0.5 + sep as f32 / 2.0).clamp(0.0, 1.0)
             }
             KnobId::SlotMix(t, k) => self.project.mixer.iter().find(|m| m.index == t).map_or(1.0, |m| m.slot_mix.get(usize::from(k)).copied().unwrap_or(1.0) as f32),
+            KnobId::Drive(t, sum) => {
+                let a = self.project.mixer.iter().find(|m| m.index == t).map(|m| m.lune).unwrap_or_default();
+                f32::from(if sum { a.sum_drive } else { a.tape_drive }) / 100.0
+            }
             KnobId::Send(a, b) => crate::edit::mixer::send(self, a, b).unwrap_or(0.8) as f32,
             KnobId::ChanVol(i) => self.project.channels.get(i).map_or(0.8, |c| c.volume as f32).clamp(0.0, 1.0),
             KnobId::ChanPan(i) => self.project.channels.get(i).map_or(0.5, |c| 0.5 + c.pan as f32 / 2.0).clamp(0.0, 1.0),

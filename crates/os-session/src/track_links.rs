@@ -116,9 +116,14 @@ pub enum Mode {
     NewInstrument(usize),
 }
 
+/// Whether track `t` takes no audio clips: an instrument track, unless what it shows is its render.
+fn notes_only(s: &crate::session::Session, t: u16) -> bool {
+    is_instrument(s, t) && !crate::edit::playlist::track_info(s, t).is_some_and(|i| i.versions.now.starts_with(crate::edit::versions::FROZEN))
+}
+
 /// Whether a clip of `src` may sit on track `t`: an instrument track takes no audio clips.
 pub fn fits(s: &crate::session::Session, src: ClipSource, t: u16) -> bool {
-    !(is_instrument(s, t) && is_audio_source(s, src))
+    !(notes_only(s, t) && is_audio_source(s, src))
 }
 
 fn is_audio_source(s: &crate::session::Session, src: ClipSource) -> bool {
@@ -128,7 +133,7 @@ fn is_audio_source(s: &crate::session::Session, src: ClipSource) -> bool {
 /// The track an audio clip dropped on `t` over ticks `a..b` goes to: `t`, or for an instrument track the first track
 /// below it that is free over the span and not an instrument track (the original asks first, then does this).
 pub fn audio_drop_track(s: &crate::session::Session, t: u16, a: u32, b: u32) -> u16 {
-    if !is_instrument(s, t) {
+    if !notes_only(s, t) {
         return t;
     }
     (t + 1..TRACKS)

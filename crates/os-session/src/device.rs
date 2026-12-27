@@ -33,6 +33,7 @@ use crossbeam_queue::ArrayQueue;
 
 #[cfg_attr(not(feature = "device"), allow(unused_imports))]
 use crate::audio_cfg::{self, AudioCfg, BUFFERS};
+use os_dsp::correction::{Corrector, Curve};
 
 #[cfg(all(windows, feature = "device"))]
 mod asio;
@@ -271,6 +272,11 @@ struct Mix {
 /// The listening level (gain as f32 bits) and its mono sum: `set_listen`.
 static LISTEN: AtomicU32 = AtomicU32::new(1f32.to_bits());
 static LISTEN_MONO: AtomicBool = AtomicBool::new(false);
+/// The output pair the loudspeakers are on, the master's: a headphone mix on another pair keeps its own level.
+static LISTEN_PAIR: AtomicUsize = AtomicUsize::new(0);
+/// The loudspeakers' correction, and how many times it was set.
+static CORRECTION: Mutex<Option<Curve>> = Mutex::new(None);
+static CORRECTED: AtomicU32 = AtomicU32::new(0);
 
 /// What the loudspeakers get of the sound: `gain` and, for `mono`, both sides' middle on both. Recordings, exports,
 /// the audio log and `crate::stream` don't follow it.
@@ -279,14 +285,43 @@ pub fn set_listen(gain: f32, mono: bool) {
     LISTEN_MONO.store(mono, Ordering::Relaxed);
 }
 
+/// The output pair `set_listen` and `set_correction` act on.
+pub fn set_listen_pair(pair: usize) {
+    LISTEN_PAIR.store(pair, Ordering::Relaxed);
+}
+
+/// The loudspeakers' correction (none: off), of what `set_listen` acts on.
+pub fn set_correction(curve: Option<Curve>) {
+    let mut now = CORRECTION.lock().unwrap_or_else(|e| e.into_inner());
+    if *now != curve {
+        *now = curve;
+        CORRECTED.fetch_add(1, Ordering::Release);
+    }
+}
+
 /// `set_listen` as the callback has reached it: it glides there in a few ms, so nothing clicks.
 struct Listen {
     gain: f32,
     mono: f32,
+    correction: Corrector,
+    corrected: u32,
 }
 
 impl Listen {
-    fn process(&mut self, buf: &mut [f32], width: usize, gain: f32, mono: bool) {
+    /// The correction asked last: the one at work fades out first.
+    fn correct(&mut self, buf: &mut [f32], width: usize, pair: usize) {
+        let asked = CORRECTED.load(Ordering::Acquire);
+        if asked != self.corrected && self.correction.silent() {
+            // Being set right now: the next block takes it.
+            if let Ok(c) = CORRECTION.try_lock() {
+                self.correction.set(*c, rate().unwrap_or(48_000));
+                self.corrected = asked;
+            }
+        }
+        self.correction.process(buf, width, pair, asked == self.corrected);
+    }
+
+    fn process(&mut self, buf: &mut [f32], width: usize, pair: usize, gain: f32, mono: bool) {
         let mono = f32::from(u8::from(mono));
         if (self.gain, self.mono, gain, mono) == (1.0, 0.0, 1.0, 0.0) {
             return;
@@ -294,7 +329,7 @@ impl Listen {
         for frame in buf.chunks_exact_mut(width.max(1)) {
             self.gain += (gain - self.gain) * 0.005;
             self.mono += (mono - self.mono) * 0.005;
-            for pair in frame.chunks_mut(2) {
+            if let Some(pair) = frame.chunks_mut(2).nth(pair) {
                 let mid = pair.iter().sum::<f32>() / pair.len() as f32;
                 for v in pair {
                     *v = (*v + (mid - *v) * self.mono) * self.gain;
@@ -322,7 +357,7 @@ impl Mix {
             width: 2,
             guard: ListeningGuard::new(),
             copy: Default::default(),
-            listen: Listen { gain: 1.0, mono: 0.0 },
+            listen: Listen { gain: 1.0, mono: 0.0, correction: Default::default(), corrected: 0 },
         }
     }
 
@@ -373,7 +408,9 @@ impl Mix {
         self.guard.process(&mut self.sum, w);
         crate::audio_log::push(&self.sum, w);
         crate::stream::push(&mut self.copy, &self.sum, w);
-        self.listen.process(&mut self.sum, w, f32::from_bits(LISTEN.load(Ordering::Relaxed)), LISTEN_MONO.load(Ordering::Relaxed));
+        let pair = LISTEN_PAIR.load(Ordering::Relaxed);
+        self.listen.correct(&mut self.sum, w, pair);
+        self.listen.process(&mut self.sum, w, pair, f32::from_bits(LISTEN.load(Ordering::Relaxed)), LISTEN_MONO.load(Ordering::Relaxed));
         &self.sum
     }
 }
@@ -1138,18 +1175,22 @@ mod tests {
     /// The listening level: untouched at its default, glides to what is asked, sums to mono, and comes back exact.
     #[test]
     fn the_listening_level_glides() {
-        let mut l = Listen { gain: 1.0, mono: 0.0 };
+        let mut l = Listen { gain: 1.0, mono: 0.0, correction: Default::default(), corrected: 0 };
         let sound = || [0.5f32, -0.1].repeat(4096);
         let mut b = sound();
-        l.process(&mut b, 2, 1.0, false);
+        l.process(&mut b, 2, 0, 1.0, false);
         assert_eq!(b, sound());
-        l.process(&mut b, 2, 0.5, true);
+        l.process(&mut b, 2, 0, 0.5, true);
         assert!((b[0] - 0.5).abs() < 0.01, "no click");
         let end = &b[b.len() - 2..];
         assert!((end[0] - 0.1).abs() < 1e-3 && (end[1] - 0.1).abs() < 1e-3, "{end:?}");
-        l.process(&mut sound(), 2, 1.0, false);
+        // Four outputs, the loudspeakers on the second pair: the first is left alone.
+        let mut four = [0.5f32; 64];
+        l.process(&mut four, 4, 1, 0.5, true);
+        assert!(four.chunks(4).all(|f| f[..2] == [0.5, 0.5] && f[2] < 0.3));
+        l.process(&mut sound(), 2, 0, 1.0, false);
         let mut b = sound();
-        l.process(&mut b, 2, 1.0, false);
+        l.process(&mut b, 2, 0, 1.0, false);
         assert_eq!(b, sound());
     }
 

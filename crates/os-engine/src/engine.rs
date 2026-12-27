@@ -790,6 +790,33 @@ struct AutoClip {
     env: os_model::clip_lfo::EnvWalk,
 }
 
+/// `set_bypass`: every track's tape, console, slots, and sends (all its routes but its output).
+pub const BYPASS_TAPE: u8 = 1;
+pub const BYPASS_SUM: u8 = 2;
+pub const BYPASS_INSERTS: u8 = 4;
+pub const BYPASS_SENDS: u8 = 8;
+
+#[cfg(not(test))]
+static BYPASS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+// Each test bypasses its own engines only.
+#[cfg(test)]
+thread_local!(static BYPASS: std::sync::atomic::AtomicU8 = const { std::sync::atomic::AtomicU8::new(0) });
+
+/// The song is heard without the parts named (`BYPASS_TAPE`, ...), to compare. An export has them all.
+pub fn set_bypass(parts: u8) {
+    #[cfg(not(test))]
+    BYPASS.store(parts, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BYPASS.with(|b| b.store(parts, std::sync::atomic::Ordering::Relaxed));
+}
+
+fn bypassed() -> u8 {
+    #[cfg(not(test))]
+    return BYPASS.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BYPASS.with(|b| b.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 struct MixTrack {
     /// Fader (0..16000, 12800 = unity), pan (-6400..6400) and stereo separation (-64..64, positive merges) as stored;
     /// automation rewrites them, then the matrix (spec: audio/mixer.md).
@@ -807,6 +834,11 @@ struct MixTrack {
     /// Allow threaded processing: off, the track renders on the rendering thread even on several cores (spec:
     /// audio/multicore.md §5).
     threaded: bool,
+    /// The console it sums through, then its tape, both before the slots.
+    sum: os_dsp::analog::Analog,
+    tape: os_dsp::analog::Analog,
+    /// Only its fader is left of its strip (`os_model::LuneStrip::frozen`).
+    frozen: bool,
     /// The three-band equaliser, after the slots and before the fader.
     eq: os_dsp::mixer::TrackEq,
     /// Insert effects in slot order (applied before the fader).
@@ -890,6 +922,8 @@ struct Stored {
 /// A send to another track: its gain and the gain as it glides there (spec: audio/mixer.md "Sends", "Gains ramp").
 struct Route {
     dest: usize,
+    /// To a headphone mix (`os_model::LuneStrip::cue`): before the fader, and silent only with the track.
+    cue: bool,
     gain: f32,
     glide: Glide,
     /// Delay compensation: the send, after its level, waits here for the latest path into `dest`.
@@ -988,6 +1022,9 @@ impl MixTrack {
             polarity: false,
             slots_enabled: true,
             threaded: true,
+            sum: Default::default(),
+            tape: Default::default(),
+            frozen: false,
             eq: os_dsp::mixer::TrackEq::default(),
             effects: Vec::new(),
             slot_on: [true; SLOTS],
@@ -1015,6 +1052,12 @@ impl MixTrack {
             rec: None,
             rec_late: 0,
         }
+    }
+
+    fn set_lune(&mut self, a: os_model::LuneStrip, rate: u32) {
+        self.sum.set_console(a.sum, a.sum_drive, rate);
+        self.tape.set_tape(a.tape, a.tape_drive, rate);
+        self.frozen = a.frozen;
     }
 
     /// The settings as they are now, kept to be put back by [`MixTrack::restore`].
@@ -1297,6 +1340,8 @@ pub struct Engine {
     /// effects switches; spec: audio/export.md §3).
     insert_fx: bool,
     master_fx: bool,
+    /// What `set_bypass` asked, as the last tick took it.
+    bypass: u8,
     /// Every mixer track's post-fader output, tick after tick, while capturing (`set_track_capture`; an export's Split
     /// mixer tracks).
     capture: Option<Vec<Vec<f32>>>,
@@ -1531,7 +1576,7 @@ impl Engine {
                                 // A route without a level record is at unity (spec: flp/engine-events.md "The mixer").
                                 let level = m.send_levels.iter().find(|(d, _)| *d == r).map(|&(_, l)| l);
                                 let gain = level.map_or(1.0, |l| os_dsp::mixer::send_gain((l * 16000.0).round() as i32));
-                                Route { dest: usize::from(r), gain, glide: Glide::new(gain), pad: pdc::Pad::default() }
+                                Route { dest: usize::from(r), cue: project.mixer.iter().any(|d| d.index == r && d.lune.cue), gain, glide: Glide::new(gain), pad: pdc::Pad::default() }
                             })
                             .collect()
                     };
@@ -1561,6 +1606,11 @@ impl Engine {
                     // At the start of the song every gain is at its target.
                     t.matrix = t.compute_matrix();
                     t.gains = t.matrix.map(|r| r.map(Glide::new));
+                    t.set_lune(m.lune, rate);
+                    // A frozen track's render went through them already.
+                    if !m.lune.frozen {
+                        (t.sum.settle(), t.tape.settle());
+                    }
                     t.store();
                     t
                 })
@@ -1842,6 +1892,7 @@ impl Engine {
             sinc_w: SINC_W,
             insert_fx: true,
             master_fx: true,
+            bypass: 0,
             capture: None,
             record: None,
             pdc,
@@ -3254,6 +3305,12 @@ impl Engine {
                     m.matrix = m.compute_matrix();
                 }
             }
+            LiveEdit::Lune(t, a) => {
+                if let Some(m) = self.tracks.get_mut(t) {
+                    m.set_lune(a, self.rate);
+                    self.pdc.switched = true;
+                }
+            }
             LiveEdit::MixerEnabled(t, on) => {
                 if let Some(m) = self.tracks.get_mut(t) {
                     m.on = on;
@@ -4057,6 +4114,15 @@ impl Engine {
                 i.read(&mut io.inputs);
             }
         }
+        let bypass = if self.exporting { 0 } else { bypassed() };
+        if bypass != self.bypass {
+            if (bypass ^ self.bypass) & BYPASS_INSERTS != 0 {
+                let on = bypass & BYPASS_INSERTS == 0;
+                self.set_effects(on, on);
+                self.pdc.switched = true;
+            }
+            self.bypass = bypass;
+        }
         // On the first tick the slot values arrived before delay compensation was worked out.
         if !self.pdc.delivered {
             for &t in &self.order {
@@ -4074,6 +4140,7 @@ impl Engine {
             frames,
             master_fx: self.master_fx,
             insert_fx: self.insert_fx,
+            bypass: self.bypass,
             auto_bypass: auto_bypass::enabled(),
             io,
             keys: multicore::Keys::of(&mut self.key_out),
@@ -4472,8 +4539,10 @@ fn mix_track(lane: Lane, cx: &multicore::MixCx, s: &mut multicore::MixScratch) {
     if let Some((r, at, arm)) = tap.filter(|(_, _, a)| matches!(a.point, RecordPoint::External | RecordPoint::WithMixer)) {
         rec_input(r, t, at, arm, track.input, cx.io, buf, &mut s.rec);
     }
+    track.sum.process(buf, cx.rate, track.frozen || cx.bypass & BYPASS_SUM != 0);
+    track.tape.process(buf, cx.rate, track.frozen || cx.bypass & BYPASS_TAPE != 0);
     // A slot runs when its own switch is on and the track's slots are enabled (spec: audio/mixer.md).
-    if track.slots_enabled && if t == 0 { cx.master_fx } else { cx.insert_fx } {
+    if track.slots_enabled && !track.frozen && if t == 0 { cx.master_fx } else { cx.insert_fx } {
         let (dry, l, r, key_buf, main_buf) = (&mut s.dry, &mut s.l, &mut s.r, &mut s.key, &mut s.main);
         for fx in &mut track.effects {
             // SAFETY: the tracks a slot listens to do not run meanwhile (`multicore`).
@@ -4487,9 +4556,17 @@ fn mix_track(lane: Lane, cx: &multicore::MixCx, s: &mut multicore::MixScratch) {
     if let Some((r, at, rec::Arm { point: RecordPoint::PostFx, .. })) = tap {
         r.push(t, at, buf);
     }
-    track.eq.process(buf);
+    if !track.frozen {
+        track.eq.process(buf);
+    }
     if let Some((r, at, rec::Arm { point: RecordPoint::PostEq, .. })) = tap {
         r.push(t, at, buf);
+    }
+    // What headphone mixes get leaves before the fader.
+    let cued = track.routes.iter().any(|r| r.cue);
+    if cued {
+        s.cue.clear();
+        s.cue.extend_from_slice(buf);
     }
     // The four gains glide to their targets: a per-sample step for this tick, at most `limit`, applied as a running
     // sum (spec: audio/mixer.md "Gains ramp").
@@ -4545,9 +4622,13 @@ fn mix_track(lane: Lane, cx: &multicore::MixCx, s: &mut multicore::MixScratch) {
         });
         c.extend_from_slice(&buf[skip * 2..frames * 2]);
     }
-    // Sends glide like the matrix gains; a route at 0 passes nothing.
+    // Sends glide like the matrix gains; a route at 0 passes nothing. With the sends bypassed only the output is left:
+    // the master, else the first route.
+    let main = if track.routes.iter().any(|r| r.dest == 0) { 0 } else { track.routes.first().map_or(0, |r| r.dest) };
     for route in &mut track.routes {
-        let mut ramp = route.glide.block(route.gain, frames, limit);
+        let gain = if if route.cue { !track.on } else { cx.bypass & BYPASS_SENDS != 0 && route.dest != main } { 0.0 } else { route.gain };
+        let mut ramp = route.glide.block(gain, frames, limit);
+        let buf: &[f32] = if route.cue { &s.cue } else { buf };
         if route.pad.len() > 0 {
             // Delay compensation: the send's level, then its pad, which runs every tick (also at level 0).
             let padded = out.put(multicore::Dest::Track(route.dest));
@@ -5122,6 +5203,8 @@ pub enum LiveEdit {
     SlotMix(usize, usize, f64),
     /// Track, the track number it sends to (a route both projects have), level 0..1.
     Send(usize, u16, f64),
+    /// Track, its tape, its console, whether it is frozen.
+    Lune(usize, os_model::LuneStrip),
 }
 
 impl LiveEdit {
@@ -5137,6 +5220,11 @@ impl LiveEdit {
             LiveEdit::ChannelPan(c, p) => channel(project, c, &mut |ch| ch.pan = p),
             LiveEdit::ChannelPitch(c, cents) => channel(project, c, &mut |ch| ch.pitch_cents = cents),
             LiveEdit::ChannelEnabled(c, on) => channel(project, c, &mut |ch| ch.enabled = on),
+            LiveEdit::Lune(t, a) => {
+                if let Some(m) = project.mixer.get_mut(t) {
+                    m.lune = a;
+                }
+            }
             LiveEdit::MixerEnabled(t, on) => {
                 if let Some(m) = project.mixer.get_mut(t) {
                     m.enabled = on;
@@ -5218,6 +5306,9 @@ pub fn live_edits(sent: &mut Project, new: &Project) -> Option<Vec<LiveEdit>> {
         }
         if a.enabled != b.enabled {
             edits.push(LiveEdit::MixerEnabled(t, b.enabled));
+        }
+        if a.lune != b.lune {
+            edits.push(LiveEdit::Lune(t, b.lune));
         }
         if a.slots_enabled != b.slots_enabled {
             edits.push(LiveEdit::MixerSlots(t, b.slots_enabled));
@@ -8681,6 +8772,67 @@ mod tests {
         }
     }
 
+    /// A track's tape and console change its sound and nothing else does while they are off; put on as it plays they
+    /// come to what a new engine has; each part bypassed is heard as if it was not there, and never leaves an export.
+    #[test]
+    fn a_tape_a_console_and_what_is_bypassed() {
+        use os_model::LuneStrip as Analog;
+        let halve = |p: &Project| {
+            let mut e = Engine::new(p, &mut SampleLibrary::new(None), 44100, PlayMode::Pattern(1));
+            e.set_effect(1, 0, std::sync::Arc::new(std::sync::Mutex::new(Halve)));
+            e
+        };
+        // Two seconds, the last half second of it: past every fade.
+        let heard = |mut e: Engine| {
+            let mut v = vec![0f32; 2 * 88200];
+            v.chunks_mut(1024).for_each(|b| e.process(b));
+            v.split_off(2 * 66150)
+        };
+        let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+        let tone = Sines::new("tape", &[(220.0, 3.0)]);
+        let mut plain = project(vec![long_note(0, 96 * 8, 0)], vec![]);
+        plain.channels[0].sample_path = tone.path();
+        plain.channels[0].mixer_track = 1;
+        plain.mixer = (0..3).map(os_model::MixerTrack::new).collect();
+        plain.mixer[1].routes = vec![0, 2];
+        plain.mixer[1].send_levels = vec![(0, 0.8), (2, 0.8)];
+        plain.mixer[2].routes = vec![0];
+        let dry = heard(halve(&plain));
+        assert!(peak(&dry, 0) > 0.01);
+        let mut off = plain.clone();
+        off.mixer[1].lune = Analog { tape_drive: 100, sum_drive: 0, ..Analog::default() };
+        assert_eq!(heard(halve(&off)), dry, "a drive alone");
+
+        for (a, part) in [(Analog { tape: 2, tape_drive: 70, ..Analog::default() }, BYPASS_TAPE), (Analog { sum: 1, sum_drive: 70, ..Analog::default() }, BYPASS_SUM)] {
+            let mut on = plain.clone();
+            on.mixer[1].lune = a;
+            let wet = heard(halve(&on));
+            assert!(far(&wet, &dry) > 0.001 && peak(&wet, 0) < 2.0 * peak(&dry, 0), "{a:?}");
+            assert_eq!(live_edits(&mut plain.clone(), &on), Some(vec![LiveEdit::Lune(1, a)]));
+            let mut e = halve(&plain);
+            e.process(&mut [0f32; 1024]);
+            e.apply_edit(LiveEdit::Lune(1, a));
+            let mut v = vec![0f32; 2 * 88200 - 1024];
+            v.chunks_mut(1024).for_each(|b| e.process(b));
+            assert!(far(&v[2 * 66150 - 1024..], &wet) < 1e-3, "{a:?} put on while it plays");
+            set_bypass(part);
+            assert_eq!(heard(halve(&on)), dry, "{a:?} bypassed");
+            assert_eq!(halve(&on).render_all(512), { set_bypass(0); halve(&on).render_all(512) }, "an export has it");
+        }
+        set_bypass(BYPASS_INSERTS);
+        let mut bare = plain.clone();
+        bare.mixer[1].slot_on[0] = false;
+        let without = heard(halve(&plain));
+        set_bypass(BYPASS_SENDS);
+        let mut alone = plain.clone();
+        alone.mixer[1].send_levels = vec![(0, 0.8), (2, 0.0)];
+        let sendless = heard(halve(&plain));
+        set_bypass(0);
+        assert!(far(&without, &heard(halve(&bare))) < 1e-6 && far(&without, &dry) > 0.01, "inserts");
+        assert!(far(&sendless, &heard(halve(&alone))) < 1e-6 && far(&sendless, &dry) > 0.01, "sends");
+        assert_eq!(heard(halve(&plain)), dry, "all back");
+    }
+
     /// Knobs and switches moved while a note plays: the engine that takes them in place renders what a new engine takes
     /// over with, and keeps them when playback starts again from the top.
     #[test]
@@ -10021,7 +10173,7 @@ mod tests {
     #[test]
     fn a_tracks_inputs_count_in_track_order() {
         let mut tracks: Vec<MixTrack> = (0..5).map(|_| MixTrack::unity()).collect();
-        let route = |dest| Route { dest, gain: 0.0, glide: Glide::new(0.0), pad: pdc::Pad::default() };
+        let route = |dest| Route { dest, cue: false, gain: 0.0, glide: Glide::new(0.0), pad: pdc::Pad::default() };
         tracks[4].routes = vec![route(1)];
         tracks[2].routes = vec![route(0), route(1)];
         assert_eq!([1, 2, 3].map(|k| input(&tracks, 1, k)), [Some(2), Some(4), Some(4)]);

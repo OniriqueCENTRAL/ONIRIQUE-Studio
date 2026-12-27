@@ -1692,8 +1692,10 @@ pub struct LuneStrip {
     pub tape_drive: u8,
     pub sum: u8,
     pub sum_drive: u8,
-    /// What reaches the track has been through its machines, slots and equaliser already (Freeze): only its fader is left.
-    pub frozen: bool,
+    /// What reaches the track is a render of what played there (Freeze) and has been through this much of it already
+    /// ([`LuneStrip::done`]): 0 nothing, it is live; [`LuneStrip::ALL`]; [`LuneStrip::INSTRUMENT`]; `3 + k` its machines
+    /// and its first `k` slots.
+    pub frozen: u8,
     /// A headphone mix: what other tracks send here leaves them before their faders.
     pub cue: bool,
     /// Its group, whose faders and keys move together: 0 none.
@@ -1702,7 +1704,23 @@ pub struct LuneStrip {
 
 impl Default for LuneStrip {
     fn default() -> LuneStrip {
-        LuneStrip { tape: 0, tape_drive: 40, sum: 0, sum_drive: 40, frozen: false, cue: false, group: 0 }
+        LuneStrip { tape: 0, tape_drive: 40, sum: 0, sum_drive: 40, frozen: 0, cue: false, group: 0 }
+    }
+}
+
+impl LuneStrip {
+    /// Only its fader is left.
+    pub const ALL: u8 = 1;
+    /// Its instrument alone.
+    pub const INSTRUMENT: u8 = 2;
+
+    /// What it has no more to play: its machines, so many of its slots, its equaliser.
+    pub fn done(&self) -> (bool, usize, bool) {
+        match self.frozen {
+            0 | LuneStrip::INSTRUMENT => (false, 0, false),
+            LuneStrip::ALL => (true, SLOTS, true),
+            n => (true, usize::from(n) - 3, false),
+        }
     }
 }
 

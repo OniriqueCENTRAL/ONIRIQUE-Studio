@@ -138,7 +138,8 @@ pub fn store_hosted(proj: &mut Project, plugins: &Plugins) {
 fn plays_fl_slot(proj: &Project, key: usize, d: &Descriptor) -> bool {
     let Some((t, k)) = fx_of(key) else { return false };
     let slot = proj.mixer.iter().find(|m| m.index == t).and_then(|m| m.slots[usize::from(k)].as_ref());
-    is_builtin(d) && slot.and_then(|s| crate::plugins::recreation_of(&s.name)) == Some(d.name.as_str())
+    let tesla = |s: &SlotPlugin| s.name == crate::plugins::EDISON_FILE_NAME && d.name == crate::plugins::TESLA;
+    is_builtin(d) && slot.is_some_and(|s| crate::plugins::recreation_of(&s.name) == Some(d.name.as_str()) || tesla(s))
 }
 
 /// Whether the instance under `key` (descriptor `d`) is a copy in another format standing in for the wrapped plugin its

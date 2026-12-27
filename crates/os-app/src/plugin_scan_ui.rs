@@ -60,6 +60,9 @@ impl App {
         if first {
             self.state.message = Some("Looking for plugins...".into());
         }
+        if mode == Mode::Failed {
+            self.state.plugdb.cache.second_tries_made().save();
+        }
         self.sweep = Some(start(&self.state.plugdb.prefs, self.state.plugdb.cache.clone(), mode, crate::fl_import::plugin_database()));
         self.invalidate();
     }

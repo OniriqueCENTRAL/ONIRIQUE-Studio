@@ -837,8 +837,9 @@ struct MixTrack {
     /// The console it sums through, then its tape, both before the slots.
     sum: os_dsp::analog::Analog,
     tape: os_dsp::analog::Analog,
-    /// Only its fader is left of its strip (`os_model::LuneStrip::frozen`).
-    frozen: bool,
+    /// What of its strip a freeze has done already (`os_model::LuneStrip::done`): its machines, its first slots, its
+    /// equaliser.
+    done: (bool, usize, bool),
     /// The three-band equaliser, after the slots and before the fader.
     eq: os_dsp::mixer::TrackEq,
     /// Insert effects in slot order (applied before the fader).
@@ -1024,7 +1025,7 @@ impl MixTrack {
             threaded: true,
             sum: Default::default(),
             tape: Default::default(),
-            frozen: false,
+            done: (false, 0, false),
             eq: os_dsp::mixer::TrackEq::default(),
             effects: Vec::new(),
             slot_on: [true; SLOTS],
@@ -1057,7 +1058,7 @@ impl MixTrack {
     fn set_lune(&mut self, a: os_model::LuneStrip, rate: u32) {
         self.sum.set_console(a.sum, a.sum_drive, rate);
         self.tape.set_tape(a.tape, a.tape_drive, rate);
-        self.frozen = a.frozen;
+        self.done = a.done();
     }
 
     /// The settings as they are now, kept to be put back by [`MixTrack::restore`].
@@ -1608,7 +1609,7 @@ impl Engine {
                     t.gains = t.matrix.map(|r| r.map(Glide::new));
                     t.set_lune(m.lune, rate);
                     // A frozen track's render went through them already.
-                    if !m.lune.frozen {
+                    if !m.lune.done().0 {
                         (t.sum.settle(), t.tape.settle());
                     }
                     t.store();
@@ -4539,12 +4540,12 @@ fn mix_track(lane: Lane, cx: &multicore::MixCx, s: &mut multicore::MixScratch) {
     if let Some((r, at, arm)) = tap.filter(|(_, _, a)| matches!(a.point, RecordPoint::External | RecordPoint::WithMixer)) {
         rec_input(r, t, at, arm, track.input, cx.io, buf, &mut s.rec);
     }
-    track.sum.process(buf, cx.rate, track.frozen || cx.bypass & BYPASS_SUM != 0);
-    track.tape.process(buf, cx.rate, track.frozen || cx.bypass & BYPASS_TAPE != 0);
+    track.sum.process(buf, cx.rate, track.done.0 || cx.bypass & BYPASS_SUM != 0);
+    track.tape.process(buf, cx.rate, track.done.0 || cx.bypass & BYPASS_TAPE != 0);
     // A slot runs when its own switch is on and the track's slots are enabled (spec: audio/mixer.md).
-    if track.slots_enabled && !track.frozen && if t == 0 { cx.master_fx } else { cx.insert_fx } {
+    if track.slots_enabled && if t == 0 { cx.master_fx } else { cx.insert_fx } {
         let (dry, l, r, key_buf, main_buf) = (&mut s.dry, &mut s.l, &mut s.r, &mut s.key, &mut s.main);
-        for fx in &mut track.effects {
+        for fx in track.effects.iter_mut().filter(|f| f.slot >= track.done.1) {
             // SAFETY: the tracks a slot listens to do not run meanwhile (`multicore`).
             let feed = |s: Option<usize>| s.and_then(|s| unsafe { cx.keys.get(s) }).filter(|k| k.len() == buf.len());
             let key = feed(fx.key).map(|k| (k, &mut *key_buf));
@@ -4556,7 +4557,7 @@ fn mix_track(lane: Lane, cx: &multicore::MixCx, s: &mut multicore::MixScratch) {
     if let Some((r, at, rec::Arm { point: RecordPoint::PostFx, .. })) = tap {
         r.push(t, at, buf);
     }
-    if !track.frozen {
+    if !track.done.2 {
         track.eq.process(buf);
     }
     if let Some((r, at, rec::Arm { point: RecordPoint::PostEq, .. })) = tap {
@@ -5203,7 +5204,7 @@ pub enum LiveEdit {
     SlotMix(usize, usize, f64),
     /// Track, the track number it sends to (a route both projects have), level 0..1.
     Send(usize, u16, f64),
-    /// Track, its tape, its console, whether it is frozen.
+    /// Track, its tape, its console, how far it is frozen.
     Lune(usize, os_model::LuneStrip),
 }
 
@@ -8819,6 +8820,22 @@ mod tests {
             assert_eq!(heard(halve(&on)), dry, "{a:?} bypassed");
             assert_eq!(halve(&on).render_all(512), { set_bypass(0); halve(&on).render_all(512) }, "an export has it");
         }
+        // Frozen up to a slot, it leaves out that one, not those after.
+        let frozen = |k: u8| {
+            let mut p = plain.clone();
+            p.mixer[1].lune = Analog { tape: 2, frozen: k, ..Analog::default() };
+            p.mixer[1].eq[1] = [1200, 20000, 20000];
+            heard(halve(&p))
+        };
+        let mut eq = plain.clone();
+        eq.mixer[1].eq[1] = [1200, 20000, 20000];
+        let half = heard(halve(&eq));
+        eq.mixer[1].slot_on[0] = false;
+        assert_eq!([frozen(3), frozen(4)], [half, heard(halve(&eq))], "the machines alone, then the first slot too");
+        assert!(frozen(Analog::INSTRUMENT) != frozen(3), "its machines are live");
+        eq.mixer[1].eq = plain.mixer[1].eq;
+        assert_eq!(frozen(Analog::ALL), heard(halve(&eq)));
+
         set_bypass(BYPASS_INSERTS);
         let mut bare = plain.clone();
         bare.mixer[1].slot_on[0] = false;

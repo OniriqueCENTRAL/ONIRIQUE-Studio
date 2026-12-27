@@ -278,6 +278,10 @@ pub enum MCmd {
     SaveState(u16),
     OpenState(u16, std::path::PathBuf),
     InsertState(u16, std::path::PathBuf),
+    /// File ▸ FL Studio preset (.fst)...: a preset for track `n`, asked for.
+    OpenFst(u16),
+    /// This FL Studio preset, on track `n`.
+    PutFst(u16, std::path::PathBuf),
 }
 
 pub const LAYOUTS: [&str; 8] = ["Compact", "Compact 2", "Compact alt", "Wide", "Wide 2", "Wide 3", "Wide alt", "Extra large"];
@@ -1365,6 +1369,7 @@ fn track_items(s: &State, n: u16) -> Vec<PItem> {
             "File",
             vec![
                 PItem::sub("Open mixer track state", state_items(|p| mx(MCmd::OpenState(n, p)))),
+                PItem::new(crate::fst_ui::LABEL, mx(MCmd::OpenFst(n))),
                 PItem::new("Save mixer track state", mx(MCmd::SaveState(n))),
                 PItem::sep(),
                 PItem::new("Render to wave file...", mx(MCmd::RenderWave(n))),
@@ -1748,7 +1753,7 @@ fn add_effect_on(s: &mut State, t: u16, k: u8, index: usize, state: Option<Vec<u
 
 /// The plugin of slot `k` of track `t`, just added by a command: made by the interface (plugin list `index`, with
 /// `state`) rather than by the control host.
-fn effect_made(s: &mut State, t: u16, k: u8, index: usize, state: Option<Vec<u8>>) {
+pub(crate) fn effect_made(s: &mut State, t: u16, k: u8, index: usize, state: Option<Vec<u8>>) {
     let id = track(&s.session, t).and_then(|m| m.slots[usize::from(k)].as_ref()).map(|p| p.id);
     s.session.control.host.retain(|r| !matches!(r, crate::control::HostReq::Effect { slot, .. } if Some(*slot) == id));
     s.session.fx_requests.push(FxReq::Create { track: t, slot: k, index, state });
@@ -1972,6 +1977,11 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
                 e.sel = true;
             }
             Some("How many tracks to insert: type a number, Enter inserts them".into())
+        }
+        MCmd::PutFst(n, p) => return crate::fst_ui::chosen(app, n, p),
+        MCmd::OpenFst(n) => {
+            crate::fst_ui::dialog(app, n);
+            return None;
         }
         MCmd::RenderWave(n) => {
             let tracks = targets(s, n);
@@ -3545,7 +3555,7 @@ mod tests {
         a.state.session.project.get_mut().patterns[0].notes.push(os_model::Note::step(0, 0));
         a.state.set_song_mode(false);
         let file = track_items(&a.state, 2).into_iter().find(|i| i.label == "File").unwrap();
-        assert_eq!(file.children[3].cmd, Cmd::Mixer(MCmd::RenderWave(2)));
+        assert_eq!(file.children[4].cmd, Cmd::Mixer(MCmd::RenderWave(2)));
         track_mut(&mut a.state.session, 2).unwrap().name = Some("Bass: sub".into());
         run(&mut a, MCmd::RenderWave(2));
         let form = |a: &App| match &a.state.dialogs.last().expect("the form").body {

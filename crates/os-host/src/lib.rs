@@ -18,6 +18,7 @@
 //! guard ([`guard`]). A plugin whose code crashes is stopped and Lemon Studio keeps running.
 // spec: plugins/plugin-formats.md (hosting inside Lemon Studio), plugins/vst3-hosting.md
 
+pub mod ara;
 #[cfg(target_os = "macos")]
 pub mod bundle;
 pub mod guard;
@@ -177,6 +178,11 @@ pub trait Library: Send + Sync {
     fn plugins(&self) -> &[Descriptor];
     /// Creates and initialises plugin `id` (UI thread). Not active yet: call [`Plugin::activate`].
     fn create(self: Arc<Self>, id: &str) -> Result<SharedPlugin, String>;
+    /// [`Library::create`], the instance bound to a document of its own through ARA ([`Plugin::ara_sync`]).
+    fn create_ara(self: Arc<Self>, id: &str) -> Result<SharedPlugin, String> {
+        let _ = id;
+        Err("it does not work through ARA".into())
+    }
 }
 
 /// The names of the parameters through which the built-in Lemon instruments take a note's mod X as per-note
@@ -376,6 +382,19 @@ pub trait Plugin: Instrument + HostedEffect + Send {
     }
     /// The notes put out during the `process` calls since the last call, oldest first, while capturing.
     fn take_notes_out(&mut self) -> Vec<NoteOut> {
+        Vec::new()
+    }
+
+    /// The clips an instance made with [`Library::create_ara`] plays now (UI thread).
+    fn ara_sync(&mut self, doc: &ara::Doc) {
+        let _ = doc;
+    }
+    /// Shows clip `key` ([`ara::Region::key`]) in its editor (UI thread).
+    fn ara_select(&mut self, key: u64) {
+        let _ = key;
+    }
+    /// What it asked for since the last call (UI thread).
+    fn ara_requests(&mut self) -> Vec<ara::Request> {
         Vec::new()
     }
 }

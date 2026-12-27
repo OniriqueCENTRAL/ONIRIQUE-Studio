@@ -458,7 +458,7 @@ pub fn reset_track(s: &mut crate::session::Session, n: u16) {
 /// Puts the saved state in `path` on track `n` (`named`: with its name and colour); the track's old effects go.
 pub fn open_state(s: &mut crate::session::Session, n: u16, path: &std::path::Path, named: bool) -> Option<String> {
     let Some(st) = crate::mixer_state::load(path) else { return Some(format!("Couldn't read the mixer track state {}", path.display())) };
-    for k in 0..10u8 {
+    for k in 0..os_model::SLOTS as u8 {
         if track(s, n).is_some_and(|m| m.slots[usize::from(k)].is_some()) {
             clear_slot(s, n, k);
         }

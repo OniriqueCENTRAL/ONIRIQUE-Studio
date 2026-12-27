@@ -765,7 +765,7 @@ fn ids_fault(p: &os_model::Project) -> Option<String> {
 }
 
 /// A second app with `path` opened, as the rig opens (builtin plugins only), loading waited for.
-fn open_app(path: &Path) -> App {
+pub fn open_app(path: &Path) -> App {
     let mut a = App::new(None);
     a.state.session.plugins = crate::plugins::Plugins::default();
     a.state.session.plugins.available = crate::plugins::builtin();
@@ -842,7 +842,7 @@ fn engine_findings(diff: &[String]) -> Vec<String> {
     groups.into_iter().map(|(_, d, n)| format!("engine-behind({d}(+{n}))")).collect()
 }
 
-fn differences(a: &impl fmt::Debug, b: &impl fmt::Debug, rounding: bool) -> Vec<String> {
+pub fn differences(a: &impl fmt::Debug, b: &impl fmt::Debug, rounding: bool) -> Vec<String> {
     let kept = |l: Vec<(String, String)>| -> Vec<(String, String)> { l.into_iter().filter(|(k, _)| !(k.ends_with(".id") || k.contains(".id["))).collect() };
     let (a, b) = (kept(leaves(&format!("{a:#?}"))), kept(leaves(&format!("{b:#?}"))));
     let same = |x: &str, y: &str| {

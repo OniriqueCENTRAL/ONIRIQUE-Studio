@@ -37,7 +37,11 @@ merci à eux. L'historique complet de leur travail est conservé dans ce dépôt
   casque, silences retirés, export clip par clip, pré-roll, correction des enceintes depuis un fichier de filtres.
 - Dans Studio, raccourcis clavier de FL Studio, valeur affichée quand on tourne un potard, souris plus réactive.
 - Jusqu'à 64 effets par piste de mixeur.
-- Import depuis FL Studio : modèles, préréglages de mixeur, thèmes, dossiers et projets récents.
+- ARA 2 pour les plugins VST3 (Melodyne, VocAlign...) : menu d'un clip audio, « Edit with ARA ».
+- Playlist de Studio : zoom jusqu'à l'échantillon, Ctrl + clic gauche pour la zone à boucler, aimantation de FL Studio.
+- Import depuis FL Studio : modèles, préréglages de mixeur, thèmes, dossiers et projets récents, et n'importe quel `.fst` (tranche
+  de mixeur, effet, instrument). Export d'un projet en `.flp` pour FL Studio.
+- Sessions de LUNA, exportées en AAF par LUNA.
 - Une page « Stream » pour garder [ONIRIQUE STREAM](https://onirique.store/boutique) actif dans tous les projets.
 - Un installeur et des mises à jour signées, publiés sur onirique.store.
 
@@ -72,4 +76,5 @@ Une copie compilée soi-même ne se met pas à jour toute seule. L'installeur et
 [GPL-3.0-or-later](LICENSE), comme Lemon Studio. Les licences des bibliothèques et des polices utilisées sont dans
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-FL Studio est une marque d'Image-Line, VST une marque de Steinberg. ONIRIQUE Studio n'est lié ni à l'un ni à l'autre.
+FL Studio est une marque d'Image-Line, VST de Steinberg, ARA et Melodyne de Celemony, VocAlign de Synchro Arts, LUNA d'Universal
+Audio. ONIRIQUE Studio n'est lié à aucun d'eux.

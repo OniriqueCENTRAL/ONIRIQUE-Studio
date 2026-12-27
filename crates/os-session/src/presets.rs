@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// File extension of a preset.
 pub const EXT: &str = "ospreset";
 /// The preset files Import preset... and drops take: Lemon Studio's own, VST 3's and VST 2's (program and bank).
-pub const IMPORT_EXTS: &[&str] = &[EXT, "vstpreset", "fxp", "fxb"];
+pub const IMPORT_EXTS: &[&str] = &[EXT, "vstpreset", "fxp", "fxb", crate::fst::EXT];
 /// First line of every preset file.
 const MAGIC: &[u8] = b"OSPRESET 1\n";
 /// The `body` header value of a preset that lists parameter values instead of holding the plugin's state.
@@ -355,6 +355,7 @@ pub fn read_any(path: &Path, d: &os_host::Descriptor) -> Result<Vec<(String, Bod
                 })
                 .collect())
         }
+        crate::fst::EXT => crate::fst::state_for(path, d).map(|s| vec![(stem.clone(), Body::State(s))]).map_err(|e| format!("{stem}: {e}")),
         _ => load(path, &d.uid()).map(|(_, b)| vec![(stem, b)]),
     }
 }
@@ -488,7 +489,7 @@ pub fn window_edit_in(ses: &mut crate::session::Session, key: usize, edit: Windo
 /// the step that made it).
 pub fn load_with(ses: &mut crate::session::Session, key: usize, path: &Path, step: bool) -> Option<String> {
     let d = ses.plugins.descriptor(key)?;
-    let first = match crate::smith::fst_state(path, &d.name).or_else(|| crate::citrus::fst_state(path)) {
+    let first = match crate::smith::fst_state(path, &d.name).or_else(|| (d.name == crate::citrus::CITRUS).then(|| crate::citrus::fst_state(path))?) {
         // An FL preset file (Citrus's and Smith's lists of an FL install's presets) holds the original's state.
         Some(state) => state.map(|s| (shown_name(path), Body::State(s))),
         None => read_any(path, &d).and_then(|v| v.into_iter().next().ok_or_else(|| format!("{} holds no preset", shown_name(path)))),

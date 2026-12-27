@@ -443,6 +443,8 @@ pub enum LHit {
     Correct,
     /// The versions of a playlist track, and its freeze: their menu.
     Version(u16),
+    /// A playlist track frozen, or live again (right-click: how far).
+    Freeze(u16),
 }
 
 /// Where a playlist track's clips are heard.
@@ -531,6 +533,7 @@ impl App {
         settings::write(KEY, name);
         s.lune = Lune { on, ..Lune::load() };
         s.lune.listen();
+        crate::snap::apply(s, crate::snap::load(on));
         let dy = crate::views::work_y(s) - top;
         if dy != 0.0 {
             crate::app::lift_windows(s, dy);
@@ -702,6 +705,16 @@ impl App {
                     _ => os_model::MONITOR_OFF,
                 };
                 mx::run(self, MCmd::Monitor(n, next))
+            }
+            LHit::Freeze(t) => {
+                self.state.playlist.track = t;
+                if right {
+                    let items = crate::lune_tracks::freeze_items(&self.state, t);
+                    crate::lune_tracks::popup(self, items);
+                    None
+                } else {
+                    crate::lune_tracks::run(self, TCmd::Freeze(t, crate::lune_tracks::ALL))
+                }
             }
             LHit::Version(t) => {
                 self.state.playlist.track = t;

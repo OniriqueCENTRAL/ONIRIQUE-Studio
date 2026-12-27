@@ -173,12 +173,30 @@ pub fn text(s: &Saved) -> String {
     format!("global={}\nlast={}\npiano={}\nplaylist={}\n", s.global.now.label(), s.global.last.label(), s.piano.label(), s.playlist.label())
 }
 
-/// The saved settings (tests: the defaults).
-pub fn load() -> Saved {
+/// Studio and Lune each keep their own.
+#[cfg(not(test))]
+fn file(lune: bool) -> &'static str {
+    if lune { "snap-lune.txt" } else { "snap.txt" }
+}
+
+/// The saved settings of Studio or Lune; Studio's are FL Studio's, when it is on this computer, until one is changed
+/// here (tests: the defaults).
+pub fn load(lune: bool) -> Saved {
     #[cfg(test)]
-    return Saved::default();
+    return if lune { parse("") } else { Saved::default() };
     #[cfg(not(test))]
-    os_paths::user_file("snap.txt").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse(&t)).unwrap_or_default()
+    match os_paths::user_file(file(lune)).and_then(|f| std::fs::read_to_string(f).ok()) {
+        Some(t) => parse(&t),
+        None if lune => Saved::default(),
+        None => crate::fl_import::snaps().unwrap_or_default(),
+    }
+}
+
+/// Puts `new` in place; how many of the three settings it changed.
+pub fn apply(s: &mut State, new: Saved) -> usize {
+    let old = Saved::of(s);
+    (s.global_snap, s.piano.snap, s.playlist.snap) = (new.global, new.piano, new.playlist);
+    usize::from(old.global.now != new.global.now) + usize::from(old.piano != new.piano) + usize::from(old.playlist != new.playlist)
 }
 
 /// Keeps the three settings for the next run (tests: nothing is written).
@@ -187,7 +205,7 @@ pub fn save(s: &State) {
     #[cfg(not(test))]
     if let Some(dir) = os_paths::user_dir() {
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("snap.txt"), t);
+        let _ = std::fs::write(dir.join(file(s.lune.on)), t);
     }
     #[cfg(test)]
     let _ = t;

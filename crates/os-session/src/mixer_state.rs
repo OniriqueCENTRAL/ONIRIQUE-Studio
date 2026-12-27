@@ -185,8 +185,11 @@ pub fn save(st: &TrackState, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Reads the state in `path`.
+/// Reads the state in `path`, Lemon Studio's or FL Studio's mixer track preset.
 pub fn load(path: &Path) -> Option<TrackState> {
+    if crate::fst::is_fst(path) {
+        return os_flp::project::mixer_preset(&std::fs::read(path).ok()?).map(|m| TrackState::of(&m));
+    }
     TrackState::from_json(&std::fs::read_to_string(path).ok()?)
 }
 

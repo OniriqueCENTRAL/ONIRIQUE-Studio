@@ -57,6 +57,8 @@ pub struct Hosted {
     pub spare: Option<Vec<u8>>,
     /// "Display preset name in preset selector" unticked: its window's Presets box shows no preset name.
     pub hide_preset: bool,
+    /// It works through ARA: the clips it was told of (`crate::ara`).
+    pub ara: Option<crate::ara::Told>,
 }
 
 /// When the UI last locked an instance for one of its per-tick jobs: the attention count it acted on, and when.
@@ -142,6 +144,7 @@ impl Hosted {
             seen: Look::never(),
             spare: None,
             hide_preset: false,
+            ara: None,
         }
     }
 
@@ -309,6 +312,9 @@ impl Plugins {
                 stopped = Some(stopped_message(&p.desc().name, code, row >= FX_KEY));
             }
             p.idle();
+            if let Some(told) = &mut h.ara {
+                told.asked(p.ara_requests());
+            }
             // A menu the plugin asked to pop up over its editor: at its point on the screen, or closed at once
             // without a window to show it over (spec: plugins/vst3-hosting.md §9).
             if let Some(m) = p.take_menu() {
@@ -498,11 +504,22 @@ impl Library for LazyLibrary {
     }
 
     fn create(self: Arc<Self>, id: &str) -> Result<SharedPlugin, String> {
+        self.loaded(id)?.create(id)
+    }
+
+    fn create_ara(self: Arc<Self>, id: &str) -> Result<SharedPlugin, String> {
+        self.loaded(id)?.create_ara(id)
+    }
+}
+
+impl LazyLibrary {
+    /// The file loaded, which still offers plugin `id`.
+    fn loaded(&self, id: &str) -> Result<Arc<dyn Library>, String> {
         let real = self.real.get_or_init(|| load_file(&self.path, self.format)).clone()?;
         if !real.plugins().iter().any(|d| d.id == id) {
             return Err(format!("{} no longer offers this plugin: scan for plugins again", self.path.display()));
         }
-        real.create(id)
+        Ok(real)
     }
 }
 
@@ -688,7 +705,9 @@ impl Plugins {
     pub fn create_effect(&mut self, track: u16, slot: u8, index: usize, state: Option<&[u8]>) -> Result<String, String> {
         self.drop_key(fx_key(track, slot));
         let (plugin, name) = self.instantiate_effect(index, state)?;
-        self.hosted.insert(fx_key(track, slot), Hosted::new(plugin));
+        let mut h = Hosted::new(plugin);
+        h.ara = state.is_some_and(os_host::ara::State::is).then(Default::default);
+        self.hosted.insert(fx_key(track, slot), h);
         Ok(name)
     }
 
@@ -697,7 +716,7 @@ impl Plugins {
     pub fn instantiate_effect(&mut self, index: usize, state: Option<&[u8]>) -> Result<(SharedPlugin, String), String> {
         let a = self.effects.get(index).ok_or("no such effect")?.clone();
         self.native_check(&a.desc)?;
-        let plugin = a.lib.clone().create(&a.desc.id)?;
+        let plugin = if state.is_some_and(os_host::ara::State::is) { a.lib.clone().create_ara(&a.desc.id)? } else { a.lib.clone().create(&a.desc.id)? };
         let mut p = plugin.lock().map_err(|_| "plugin busy")?;
         self.start(&mut *p, &a.desc.name, state)?;
         drop(p);

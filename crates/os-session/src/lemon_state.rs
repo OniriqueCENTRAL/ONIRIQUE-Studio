@@ -61,7 +61,7 @@ fn used(s: &crate::session::Session) -> Vec<&'static str> {
     if crate::clip_reverse::used(&s.project) {
         v.push(crate::clip_reverse::FEATURE);
     }
-    if s.project.mixer.iter().any(|m| m.lune.tape != 0 || m.lune.sum != 0 || m.lune.frozen || m.lune.cue) {
+    if s.project.mixer.iter().any(|m| m.lune.tape != 0 || m.lune.sum != 0 || m.lune.frozen != 0 || m.lune.cue) {
         v.push(ANALOG);
     }
     v
@@ -208,7 +208,8 @@ pub fn apply_session(s: &mut crate::session::Session, file: &FlpFile) {
                     tape_drive: a[1].min(100),
                     sum: kind(a[2], os_dsp::analog::CONSOLES.len()),
                     sum_drive: a[3].min(100),
-                    frozen: a[4] & 1 != 0,
+                    // Bit 0, and in the six highest how far; none there in a file of before the freeze points.
+                    frozen: if a[4] & 1 != 0 { (a[4] >> 2) + 1 } else { 0 },
                     cue: a[4] & 2 != 0,
                     group: a[5],
                 };
@@ -459,14 +460,14 @@ fn versions(s: &crate::session::Session) -> Event {
 }
 
 /// [`lemon::LUNE_STRIPS`]: a u32 count, then per mixer track that has one its number (u16), tape, tape drive, console,
-/// console drive, flags (1 frozen, 2 a headphone mix) and group (u8 each).
+/// console drive, flags (1 frozen, 2 a headphone mix, from bit 2 how far it is frozen: `LuneStrip::frozen` - 1) and group (u8 each).
 fn lune_strips(s: &crate::session::Session) -> Event {
     let v: Vec<_> = s.project.mixer.iter().filter(|m| m.lune != os_model::LuneStrip::default()).collect();
     let mut b = start(v.len());
     for m in v {
         let a = m.lune;
         b.extend_from_slice(&m.index.to_le_bytes());
-        b.extend_from_slice(&[a.tape, a.tape_drive, a.sum, a.sum_drive, u8::from(a.frozen) | u8::from(a.cue) << 1, a.group]);
+        b.extend_from_slice(&[a.tape, a.tape_drive, a.sum, a.sum_drive, u8::from(a.frozen != 0) | u8::from(a.cue) << 1 | a.frozen.saturating_sub(1) << 2, a.group]);
     }
     Event::new(lemon::LUNE_STRIPS, Value::var(b))
 }

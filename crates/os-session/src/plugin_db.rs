@@ -315,10 +315,11 @@ pub struct FileScan {
 }
 
 impl FileScan {
-    /// A file that failed is tried once more by each version of the program, alone and with more time: on a slow or
-    /// busy computer a good plugin may not load in time, or not next to others.
+    /// A file that failed is tried once more, alone and with more time: on a slow or busy computer a good plugin may
+    /// not load in time, or not next to others. Once only, whatever the version: a plugin without its licence opens a
+    /// window each time it is tried.
     pub fn second_try(&self) -> bool {
-        self.status.failed() && self.retried != env!("CARGO_PKG_VERSION")
+        self.status.failed() && self.retried.is_empty()
     }
 }
 
@@ -334,6 +335,16 @@ pub struct Cache {
 impl Cache {
     pub fn load() -> Option<Cache> {
         read_json(CACHE_FILE)
+    }
+
+    /// This cache with its second tries noted as made: saved before they start, so that closing the program meanwhile
+    /// does not make the next start try the same files again.
+    pub fn second_tries_made(&self) -> Cache {
+        let mut c = self.clone();
+        for f in c.files.iter_mut().filter(|f| f.second_try()) {
+            f.retried = env!("CARGO_PKG_VERSION").into();
+        }
+        c
     }
 
     pub fn save(&self) {
@@ -1389,8 +1400,11 @@ mod tests {
         assert_eq!(s, vec!["B", "Bad"]);
         assert_eq!(next.files.len(), 2);
         assert_eq!(compare(&first, &next).gone, 1);
-        // The second try: the failed file only, once for this version of the program.
+        // The second try: the failed file only, once, noted before it starts.
         assert!(next.files[1].second_try());
+        assert!(!next.second_tries_made().files.iter().any(FileScan::second_try));
+        let older = FileScan { retried: "0.2.1".into(), ..next.files[1].clone() };
+        assert!(older.status.failed() && !older.second_try(), "tried again by an earlier version: not tried a third time");
         let tried = sweep(&found(&["B.clap", "Bad.clap"]), &next, Mode::Failed, false, 1, &scan, &progress);
         assert_eq!(take(), vec!["Bad"]);
         assert!(!tried.files.iter().any(FileScan::second_try));

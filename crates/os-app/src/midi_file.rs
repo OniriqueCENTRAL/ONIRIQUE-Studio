@@ -611,6 +611,40 @@ fn stem(path: &Path) -> String {
 /// the playlist; the new channels into a filter group named after the file, which the rack then shows (spec §3, §7).
 /// One undo step `IMPORT_STEP`, or (`step` false: a new project's first content) none.
 /// `states`: each part's channel's saved plugin state (Lemon SoundFont Player's), else none.
+/// A session's MIDI file, track by track, at `ppq` ticks per quarter note.
+pub struct Tracks {
+    pub tempo: Option<f64>,
+    /// It has more tempos than that one.
+    pub changes: bool,
+    pub tracks: Vec<(String, Imported)>,
+}
+
+/// The tracks of `f` that have notes. Tempo changes are left out: a session's audio keeps to seconds.
+pub fn per_track(f: &Smf, ppq: u16) -> Tracks {
+    let of = |track: Option<usize>| convert(f, &Options { track, signatures: false, ..Options::default() }, ppq);
+    let all = of(None);
+    let tracks = (0..f.tracks.len()).map(|t| (track_name(f, t), Imported { tempos: Vec::new(), ..of(Some(t)) })).filter(|t| !t.1.parts.is_empty()).collect();
+    Tracks { tempo: all.tempo, changes: all.tempos.len() > 1, tracks }
+}
+
+/// One of [`per_track`]'s as pattern `n`, on mixer track `mixer`.
+pub fn place_track(s: &mut State, imp: Imported, name: &str, n: u16, mixer: u16) {
+    let from = s.session.project.channels.len();
+    place(s, imp, &Options { mixer: false, ..Options::default() }, Vec::new(), name, n, false);
+    let to = crate::mixer::id_of(s, mixer);
+    let route = |c: &os_model::Channel| {
+        let mut set = crate::control::command::Command::set_channel(c.id.0);
+        if let crate::control::command::Command::SetChannel { track, .. } = &mut set {
+            *track = to;
+        }
+        set
+    };
+    let list = s.session.project.channels[from..].iter().map(route).collect();
+    if let Err(e) = crate::control_ui::command(s, "Import MIDI", None, list) {
+        s.message = Some(e);
+    }
+}
+
 fn place(s: &mut State, imp: Imported, o: &Options, states: Vec<Vec<u8>>, name: &str, n: u16, step: bool) {
     use crate::control::command::Command;
     crate::control_ui::settle_ids(s);

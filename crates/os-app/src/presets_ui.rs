@@ -315,6 +315,9 @@ pub fn dropped(app: &mut App, path: &Path) -> Option<String> {
         }
         _ => {}
     }
+    if crate::fst::is_fst(path) {
+        return crate::fst_ui::dropped(app, path);
+    }
     let name = shown_name(path);
     let Some(uid) = uid_of(path) else { return Some(format!("{name}: drop it on a plugin window, a channel or a mixer slot")) };
     let same = |d: &os_host::Descriptor| crate::plugins::same_uid(&d.uid(), &uid);

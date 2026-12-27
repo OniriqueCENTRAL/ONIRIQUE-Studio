@@ -483,6 +483,12 @@ pub fn remove_last(s: &mut crate::session::Session) {
 /// `push_channel` in the session; the rack's height follows.
 /// The channel a channel state file holds.
 pub fn read_channel_state(path: &std::path::Path) -> Result<os_model::Channel, String> {
+    if crate::fst::is_fst(path) {
+        return match crate::fst::read(path)? {
+            crate::fst::Fst::Channel(c) => Ok(*c),
+            _ => Err("it holds no channel".into()),
+        };
+    }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let file = os_flp::FlpFile::parse(&bytes).map_err(|e| e.to_string())?;
     let p = os_flp::project::load(&file).map_err(|e| e.to_string())?;

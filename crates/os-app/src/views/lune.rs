@@ -1665,7 +1665,7 @@ fn inserts(ui: &mut Ui, s: &State, n: u16, b: Rect, seen: usize, wide: bool) {
             empty(ui, r, hov);
             continue;
         };
-        let on = m.slot_on.get(k).copied().unwrap_or(true) && m.slots_enabled && !m.lune.frozen;
+        let on = m.slot_on.get(k).copied().unwrap_or(true) && m.slots_enabled && k >= m.lune.done().1;
         let own = mx::slot_color(ses, n, slot).map(super::rgb).unwrap_or(ui.t.tone(Color::rgb(0x6c6d6f)));
         let face = if on { own } else { ui.t.tone(Color::rgb(0x3b3d3f)) };
         let face = if hov { face.shade(0.06) } else { face };
@@ -1892,6 +1892,9 @@ pub fn row_color(s: &State, row: u16) -> Color {
     })
 }
 
+/// The freeze key's sign.
+const SNOW: &str = "\u{2744}";
+
 /// A line of a header's dark box: its name in grey, its value in white.
 fn line(ui: &mut Ui, b: Rect, label: &str, value: &str, ink: Color) {
     ui.c.fill_rect(b, ui.t.tone(WELL));
@@ -1946,9 +1949,10 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
     if let Some((n, m)) = track {
         let listen = listening(m);
         keys.insert(0, ("I", listen, Action::Lune(LHit::Listen(n)), LISTEN_HINT));
+        keys.insert(0, (SNOW, crate::lune_tracks::frozen(s, row).then_some(BLUE), Action::Lune(LHit::Freeze(row)), "Freeze the track, or play it live again (right-click: up to which effect, bounce)"));
         keys.insert(0, ("\u{25cf}", m.armed.then_some(RED), Action::Mix(MHit::Arm(n)), ARM_HINT));
     }
-    let kw = bw / 4.0;
+    let kw = bw / 5.0;
     let kx = bx + bw - kw * keys.len() as f32;
     let b = Rect::new(kx, ky, bx + bw - kx, kh);
     ui.c.fill_rrect(b, 2.0, ui.t.tone(WELL));
@@ -1962,6 +1966,8 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
         }
         if *l == "\u{25cf}" {
             ui.c.fill_circle(k.cx(), k.cy(), 4.2, if lit.is_some() { WHITE } else { Color::rgb(0xa63b42) });
+        } else if *l == SNOW {
+            icons::draw(ui.c, Icon::Snow, Rect::new(k.cx() - 6.5, k.cy() - 6.5, 13.0, 13.0), if lit.is_some() || hov { WHITE } else { ui.t.tone(Color::rgb(0xc4cacd)) });
         } else {
             center(ui, bold(13), k, lit.map_or(if hov { WHITE } else { ui.t.tone(Color::rgb(0xc4cacd)) }, ink_on), l);
         }
@@ -2028,10 +2034,11 @@ pub fn head(ui: &mut Ui, s: &State, row: u16, r: Rect, on: bool, editing: bool, 
     }
     let b = right_at(2);
     if fits(b) {
-        let names: Vec<String> = (0..m.slot_rows() as u8).filter_map(|k| mx::slot_name(ses, n, k)).collect();
+        let live = m.lune.done().1;
+        let names: Vec<String> = (live.min(m.slot_rows()) as u8..m.slot_rows() as u8).filter_map(|k| mx::slot_name(ses, n, k)).collect();
         ui.hit(b, Action::Lune(LHit::Focus(n)), "Its effects: in focus on the left (right-click: in the console)");
-        let text = if m.lune.frozen { "FROZEN".to_string() } else if names.is_empty() { "NONE".to_string() } else { names.join(", ") };
-        line(ui, b, "FX", &text, if m.lune.frozen { BLUE } else { WHITE });
+        let text = if live != 0 && names.is_empty() { "FROZEN".to_string() } else if names.is_empty() { "NONE".to_string() } else { names.join(", ") };
+        line(ui, b, "FX", &text, if live != 0 { BLUE } else { WHITE });
     }
 }
 

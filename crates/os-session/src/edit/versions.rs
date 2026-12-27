@@ -104,6 +104,25 @@ pub fn change(s: &mut crate::session::Session, t: u16, op: Op, name: &str) -> Re
     Ok(())
 }
 
+/// `p` for a program that knows no versions: each frozen track plays its own clips again, the versions not shown go.
+pub fn without(p: &mut Project) {
+    for i in 0..p.arrangements.len() {
+        let number = p.arrangements[i].number;
+        for t in 0..p.arrangements[i].tracks.len() as u16 {
+            let v = std::mem::take(&mut p.arrangements[i].tracks[usize::from(t)].versions);
+            let own = v.now.strip_prefix(FROZEN).and_then(|n| n.split_once(": "));
+            let Some(k) = own.and_then(|(_, own)| v.kept.iter().find(|k| k.0 == own)) else { continue };
+            take(p, number, t);
+            let back = take(p, k.1, k.2);
+            put(p, number, t, back);
+        }
+    }
+    p.arrangements.retain(|a| a.name.as_deref() != Some(STORE));
+    if !p.arrangements.iter().any(|a| Some(a.number) == p.current_arrangement) {
+        p.current_arrangement = p.arrangements.first().map(|a| a.number);
+    }
+}
+
 /// The clips of track `t` of arrangement `number`, off it.
 fn take(p: &mut Project, number: u16, t: u16) -> Vec<Clip> {
     let Some(a) = p.arrangements.iter_mut().find(|a| a.number == number) else { return Vec::new() };

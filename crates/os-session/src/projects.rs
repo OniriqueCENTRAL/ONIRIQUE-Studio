@@ -65,11 +65,16 @@ pub fn add_plugin_channel(p: &mut Project, name: &str) -> usize {
     row
 }
 
+/// The insert after the highest one in use: where a new channel plays.
+pub fn next_insert(p: &Project) -> u16 {
+    (p.channels.iter().map(|c| c.mixer_track).max().unwrap_or(0) + 1).min(crate::edit::mixer::max_insert(p))
+}
+
 /// Add-channel button (spec: ui/channel-rack.md §5): an empty sampler routed to the next insert
 /// after the highest one in use. Returns its rack row.
 pub fn add_channel(p: &mut Project) -> usize {
     let index = p.channels.iter().map(|c| c.index + 1).max().unwrap_or(0);
-    let track = (p.channels.iter().map(|c| c.mixer_track).max().unwrap_or(0) + 1).min(crate::edit::mixer::max_insert(p));
+    let track = next_insert(p);
     p.channels.push(sampler_channel(index, crate::plugins::LEMON_SAMPLER, track));
     p.channels.len() - 1
 }

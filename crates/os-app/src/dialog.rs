@@ -80,6 +80,10 @@ pub enum Then {
     SampleFolder,
     /// FILE ▸ Export ▸ Zipped loop package...: the zip file (`crate::zipped`).
     ExportZip,
+    /// FILE ▸ Export FL Studio project...: the .flp (`crate::flp_export`).
+    ExportFlp,
+    /// An FL Studio preset for this mixer track (`crate::fst_ui`).
+    OpenFst(u16),
     /// Save preset as... for the plugin with this key (`plugins::Plugins::hosted`).
     SavePreset(usize),
     /// Save channel state as... for this rack row (`crate::channel_states`).
@@ -167,6 +171,8 @@ pub enum Next {
     NewProject,
     /// FILE > Open: the open dialog.
     OpenDialog,
+    /// FILE ▸ Import ▸ a session exported as AAF: its open dialog.
+    AafDialog,
     /// A project dropped on the window.
     Open(PathBuf),
     /// FILE ▸ Import ▸ MIDI file with Start new project: the import of this file (`crate::midi_file`).

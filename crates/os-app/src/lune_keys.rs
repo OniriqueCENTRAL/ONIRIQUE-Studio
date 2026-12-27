@@ -159,7 +159,7 @@ const KEYS: &[Shortcut] = &[
     k(Timeline, "Duplicate the version", "Ctrl+Alt+\\", |a| lt::run(a, TCmd::New(a.state.playlist.track, true))),
     k(Timeline, "Next version", "Shift+Down", |a| lt::run(a, TCmd::Step(a.state.playlist.track, true))),
     k(Timeline, "Previous version", "Shift+Up", |a| lt::run(a, TCmd::Step(a.state.playlist.track, false))),
-    k(Timeline, "Freeze", "Alt+F", |a| lt::run(a, TCmd::Freeze(a.state.playlist.track))),
+    k(Timeline, "Freeze", "Alt+F", |a| lt::run(a, TCmd::Freeze(a.state.playlist.track, lt::ALL))),
     k(Timeline, "Delete the track", "Ctrl+Shift+Del", |a| pl::run(a, Cmd::TrackDelete(a.state.playlist.track))),
     // Zoom and scroll
     held(Any, "Zoom in", "T or Ctrl+]", |a| zoom(a, true)),

@@ -363,7 +363,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("os_state_sel_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut a = app();
-        let path = dir.join("Lead.fst");
+        let path = dir.join("Lead.lemontrack");
         {
             let m = track_mut(&mut a.state.session, 2).unwrap();
             m.volume = Some(0.25);

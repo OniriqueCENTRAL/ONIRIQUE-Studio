@@ -42,6 +42,8 @@ pub enum Icon {
     Plug,
     Kick,
     Lock,
+    /// Freeze (Lune).
+    Snow,
     Touch,
     ArrowRight,
     ArrowLeft,

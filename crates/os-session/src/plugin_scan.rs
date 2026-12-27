@@ -24,6 +24,10 @@ const TAG: &str = "OSSCAN ";
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// The time of a second try (`Mode::Failed`), one file at a time.
 const LONG_TIMEOUT: Duration = Duration::from_secs(60);
+/// A scanner whose plugin shows a window for this long is ended: the plugin asks for its licence, and would wait for
+/// an answer until the time is up.
+#[cfg(windows)]
+const ASKING: Duration = Duration::from_secs(6);
 /// Scanners running at the same time.
 pub const WORKERS: usize = 4;
 
@@ -116,14 +120,33 @@ pub fn scan_in_child(path: &Path, format: Format, time: Duration) -> Scanned {
             }
         });
     }
-    let line = match rx.recv_timeout(time) {
-        Ok(l) => Some(l),
-        Err(mpsc::RecvTimeoutError::Timeout) => {
+    let start = Instant::now();
+    // Since when a window of the plugin has been on the screen.
+    #[cfg(windows)]
+    let mut asking: Option<Instant> = None;
+    let line = loop {
+        match rx.recv_timeout(time.saturating_sub(start.elapsed()).min(Duration::from_millis(500))) {
+            Ok(l) => break Some(l),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        #[cfg(windows)]
+        {
+            let family = win::family(child.id());
+            asking = win::shows_a_window(&family).then(|| asking.unwrap_or_else(Instant::now));
+            if asking.is_some_and(|t| t.elapsed() >= ASKING) {
+                let _ = child.kill();
+                win::end(&family[1..]);
+                let _ = child.wait();
+                // Not a failure to try again: listed with the reason, scanned again when its file changes or on demand.
+                return Scanned::failed(Status::Unsupported, "it opened a window while loading (its licence?): not listed until it is scanned again");
+            }
+        }
+        if start.elapsed() >= time {
             let _ = child.kill();
             let _ = child.wait();
             return Scanned::failed(Status::Timeout, format!("still loading after {} s", time.as_secs()));
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => None,
     };
     // The scanner ends itself after its line; one that does not is ended.
     let end = Instant::now() + Duration::from_secs(5);
@@ -142,6 +165,75 @@ pub fn scan_in_child(path: &Path, format: Format, time: Duration) -> Scanned {
         None => {
             let code = status.and_then(|s| s.code()).map_or(0, |c| c as u32);
             Scanned::failed(Status::Crashed, format!("the scanner ended with {} while loading it", os_host::guard::describe(code)))
+        }
+    }
+}
+
+/// The windows a scanner's plugin puts on the screen, from its process or from one it started (a licence manager).
+#[cfg(windows)]
+mod win {
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible};
+
+    /// `pid`, then the running processes it started, at any depth.
+    pub fn family(pid: u32) -> Vec<u32> {
+        let mut all = Vec::new();
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap != INVALID_HANDLE_VALUE {
+                let mut e: PROCESSENTRY32W = std::mem::zeroed();
+                e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+                let mut more = Process32FirstW(snap, &mut e);
+                while more != 0 {
+                    all.push((e.th32ProcessID, e.th32ParentProcessID));
+                    more = Process32NextW(snap, &mut e);
+                }
+                CloseHandle(snap);
+            }
+        }
+        let mut out = vec![pid];
+        let mut i = 0;
+        while i < out.len() {
+            let children: Vec<u32> = all.iter().filter(|&&(p, parent)| parent == out[i] && !out.contains(&p)).map(|&(p, _)| p).collect();
+            out.extend(children);
+            i += 1;
+        }
+        out
+    }
+
+    /// Whether one of `pids` shows a window someone could see.
+    pub fn shows_a_window(pids: &[u32]) -> bool {
+        struct Look<'a>(&'a [u32], bool);
+        unsafe extern "system" fn look(w: HWND, l: LPARAM) -> i32 {
+            unsafe {
+                let look = &mut *(l as *mut Look);
+                let mut pid = 0;
+                GetWindowThreadProcessId(w, &mut pid);
+                let mut r: RECT = std::mem::zeroed();
+                if look.0.contains(&pid) && IsWindowVisible(w) != 0 && GetWindowRect(w, &mut r) != 0 && r.right - r.left > 80 && r.bottom - r.top > 40 {
+                    look.1 = true;
+                    return 0;
+                }
+                1
+            }
+        }
+        let mut l = Look(pids, false);
+        unsafe { EnumWindows(Some(look), &mut l as *mut Look as LPARAM) };
+        l.1
+    }
+
+    /// Ends the processes `pids`.
+    pub fn end(pids: &[u32]) {
+        for &p in pids {
+            unsafe {
+                let h = OpenProcess(PROCESS_TERMINATE, 0, p);
+                if !h.is_null() {
+                    TerminateProcess(h, 1);
+                    CloseHandle(h);
+                }
+            }
         }
     }
 }
@@ -307,6 +399,22 @@ mod tests {
             assert_ne!(r.status, Status::Unsupported);
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The processes a process started are found, and none of them shows a window (a console-less one here).
+    #[cfg(windows)]
+    #[test]
+    fn a_scanner_s_family_is_found() {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("cmd").args(["/c", "ping -n 4 127.0.0.1 >nul"]).creation_flags(0x0800_0000).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        let f = win::family(c.id());
+        assert!(f[0] == c.id() && f.len() >= 2, "{f:?}");
+        assert!(!win::shows_a_window(&f));
+        win::end(&f[1..]);
+        let t = Instant::now();
+        c.wait().unwrap();
+        assert!(t.elapsed() < Duration::from_secs(2), "the child it waited for was ended");
     }
 
     /// A file that is not a plugin fails in this process without harm.

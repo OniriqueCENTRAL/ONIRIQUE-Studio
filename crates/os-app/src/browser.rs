@@ -1224,6 +1224,9 @@ pub fn row_menu(s: &crate::app::State, row: &view::Row) -> Vec<PItem> {
         Item::Preset(ref p) if crate::channel_states::is_state_file(std::path::Path::new(p)) => {
             items.push(PItem::new("Add to channel rack", Cmd::ChannelState(crate::channel_states::CsCmd::Add(p.into()))));
         }
+        Item::Preset(ref p) if crate::fst::is_fst(std::path::Path::new(p)) => {
+            items.push(PItem::new("Open on selected mixer track", Cmd::Mixer(crate::mixer::MCmd::PutFst(s.selected_mixer, p.into()))));
+        }
         Item::Preset(ref p) => {
             let key = s.selected_channel;
             let it = PItem::new("Load into selected channel", Cmd::Preset(crate::presets::PCmd::Load(key, p.into())));

@@ -778,13 +778,28 @@ fn clip_len(events: &[Event], version: Option<usize>) -> usize {
 }
 
 /// The mixer track of an FL mixer track preset (`.fst`): the file holds a project's version events, then one track's
-/// events and parameter records as a project's mixer section has them, numbered as the track it was saved from.
+/// events and parameter records as a project's mixer section has them, numbered as the track it was saved from. The
+/// ones FL still ships from its versions 3 to 8 have no slot markers: each plugin's record holds its slot.
 pub fn mixer_preset(bytes: &[u8]) -> Option<MixerTrack> {
     let file = FlpFile::parse(bytes).ok()?;
     let mut events: Vec<Event> = file.events().cloned().collect();
+    if !events.iter().any(|e| e.id == id::MX_SLOT) {
+        let of_plugin = |e: &Event| matches!(e.id, id::PLUGIN_NAME | id::PLUGIN_REC | id::PLUGIN_STATE);
+        let (plugins, mut rest): (Vec<Event>, Vec<Event>) = events.into_iter().partition(of_plugin);
+        let at = rest.iter().position(|e| e.id == id::MX_PARAMS)?;
+        let mut slots = Vec::new();
+        for run in plugins.chunk_by(|_, next| next.id != id::PLUGIN_NAME) {
+            let rec = run.iter().find(|e| e.id == id::PLUGIN_REC).and_then(Event::data);
+            let slot = rec.and_then(|r| Some(u16::from_le_bytes([*r.get(4)?, *r.get(5)?])))?;
+            slots.extend_from_slice(run);
+            slots.push(Event::new(id::MX_SLOT, Value::U16(slot)));
+        }
+        rest.splice(at..at, slots);
+        events = rest;
+    }
     let find = |want: u8| events.iter().position(|e| e.id == want);
     let version = find(id::VERSION);
-    let m = MixerLoc { color: find(id::MX_COLOR), color_flag: Some(find(id::MX_COLOR_FLAG)?), icon: find(id::MX_ICON), name: find(id::MX_NAME), flags: Some(find(id::MX_FLAGS)?), ..MixerLoc::default() };
+    let m = MixerLoc { color: find(id::MX_COLOR), color_flag: find(id::MX_COLOR_FLAG), icon: find(id::MX_ICON), name: find(id::MX_NAME), flags: find(id::MX_FLAGS), ..MixerLoc::default() };
     let params = find(id::MX_PARAMS)?;
     // Its records as the master's, the track read below.
     let mut data = events[params].data()?.to_vec();
@@ -796,6 +811,23 @@ pub fn mixer_preset(bytes: &[u8]) -> Option<MixerTrack> {
     let enc = text_enc(&events, version);
     let l = Layout { enc: Some(enc), version, mixer: vec![m], mixer_params: Some(params), ..Layout::default() };
     load_mixer(&events, &l, enc).pop()
+}
+
+/// What an FL plugin preset (`.fst`) holds: the plugin as a slot or a channel of a project names it, its state, and
+/// whether it is an instrument. None for the other kinds of preset, which have a mixer track's or a channel's events.
+pub fn plugin_preset(bytes: &[u8]) -> Option<(String, Vec<u8>, bool)> {
+    /// In the plugin's record (event 212), the flags' bit of an instrument.
+    const INSTRUMENT: u8 = 0x10;
+    let file = FlpFile::parse(bytes).ok()?;
+    let events: Vec<Event> = file.events().cloned().collect();
+    let find = |want: u8| events.iter().find(|e| e.id == want).and_then(Event::data);
+    if events.iter().any(|e| matches!(e.id, id::CH_START | id::CH_TYPE | id::MX_PARAMS)) {
+        return None;
+    }
+    let enc = text_enc(&events, events.iter().position(|e| e.id == id::VERSION));
+    let name = decode_text(find(id::PLUGIN_NAME)?, enc);
+    let instrument = find(id::PLUGIN_REC).and_then(|r| r.get(16)).is_some_and(|f| f & INSTRUMENT != 0);
+    (!name.is_empty()).then(|| (name, find(id::PLUGIN_STATE).unwrap_or_default().to_vec(), instrument))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -4489,7 +4521,18 @@ mod tests {
         assert_eq!(t.slots[0].as_ref().map(|s| (s.name.as_str(), &s.state[..])), Some(("Fruity Wrapper", &[7u8, 8][..])));
         assert!(t.slots[1].is_none());
         assert_eq!(mixer_preset(b"FLhd"), None);
+        // As FL 5 saved them: the plugins first, each with its slot in its record.
+        let plugin = |name: &[u8], slot: u8, state: u8| [Event::new(id::PLUGIN_NAME, Value::var(name.to_vec())), Event::new(id::PLUGIN_REC, Value::var([[0; 4], [slot, 0, 0, 0]].concat())), Event::new(id::PLUGIN_STATE, Value::var(vec![state]))];
+        let mut events = vec![Event::new(id::VERSION, Value::var(b"5.3.3\0".to_vec()))];
+        events.extend(plugin(b"Fruity Vocoder\0", 1, 4).into_iter().chain(plugin(b"Fruity Reeverb\0", 3, 5)));
+        events.extend([Event::new(id::MX_NAME, Value::var(b"Tape\0".to_vec())), Event::new(id::MX_PARAMS, Value::var(rec(MX_VOLUME, 0, 8000)))]);
+        let file = FlpFile { chunks: vec![crate::Chunk { tag: crate::Tag::DATA, body: crate::ChunkBody::Events(events) }], trailing: vec![] };
+        let t = mixer_preset(&file.to_bytes().unwrap()).unwrap();
+        assert_eq!((t.name.as_deref(), t.volume), (Some("Tape"), Some(0.5)));
+        let slots: Vec<_> = t.slots.iter().enumerate().filter_map(|(k, s)| s.as_ref().map(|s| (k, s.name.as_str(), &s.state[..]))).collect();
+        assert_eq!(slots, [(1, "Fruity Vocoder", &[4u8][..]), (3, "Fruity Reeverb", &[5][..])]);
     }
+
     fn sampler(index: u16, name: &str, track: u16) -> Channel {
         Channel {
             id: os_model::Id::NONE,

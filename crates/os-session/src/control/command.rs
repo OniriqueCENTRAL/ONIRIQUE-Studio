@@ -336,7 +336,7 @@ pub enum Command {
         sum_drive: Option<u8>,
         /// Only the fader is left of its strip: what reaches it is a render of the rest.
         #[serde(default)]
-        frozen: Option<bool>,
+        frozen: Option<u8>,
         /// A headphone mix: sends to it leave before their track's fader.
         #[serde(default)]
         cue: Option<bool>,
@@ -2545,6 +2545,10 @@ impl Command {
                 let path = std::path::PathBuf::from(path);
                 let mut ch = crate::edit::rack::read_channel_state(&path).map_err(|e| format!("couldn't read the channel state {}: {e}", path.display()))?;
                 ch.id = os_model::Id::NONE;
+                // An FL Studio preset names no track of this project.
+                if crate::fst::is_fst(&path) {
+                    ch.mixer_track = crate::projects::next_insert(&s.project);
+                }
                 if let Some(n) = name {
                     ch.name = text(&n);
                 }

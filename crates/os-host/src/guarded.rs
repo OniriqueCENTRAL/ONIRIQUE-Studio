@@ -350,6 +350,15 @@ impl<P: Plugin> Plugin for Guarded<P> {
     fn menu_done(&mut self, id: u64, pick: Option<usize>) {
         self.run((), |p| p.menu_done(id, pick))
     }
+    fn ara_sync(&mut self, doc: &crate::ara::Doc) {
+        self.run((), |p| p.ara_sync(doc))
+    }
+    fn ara_select(&mut self, key: u64) {
+        self.run((), |p| p.ara_select(key))
+    }
+    fn ara_requests(&mut self) -> Vec<crate::ara::Request> {
+        self.run(Vec::new(), |p| p.ara_requests())
+    }
     /// Its module's crash, else a stop the instance reports itself (a native plugin stops one instance when it raises
     /// an error it does not handle: spec plugins/fruity-abi.md, "Crash containment").
     fn stopped(&self) -> Option<u32> {

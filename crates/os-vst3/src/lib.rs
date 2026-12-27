@@ -10,6 +10,7 @@
 //! methods, under the instance's mutex.
 // spec: plugins/vst3-hosting.md
 
+mod ara;
 mod context_menu;
 pub mod fl_state;
 mod host;
@@ -231,6 +232,8 @@ pub struct Module {
     code: usize,
     /// The factory's URL (the plug-ins' help page; `os_host::Plugin::help_url`).
     url: String,
+    /// ARA, once an instance works through it.
+    ara: std::sync::OnceLock<ara::Started>,
 }
 
 // SAFETY: the factory and host objects are only used from the UI thread (creating instances); VST 3 factories may be
@@ -260,7 +263,7 @@ impl Module {
         unsafe {
             let code = if factory.is_null() { 0 } else { *(factory as *const usize) };
             let factory = owned::<dyn IPluginFactory>(factory);
-            let mut m = Module { path: path.to_path_buf(), plugins: Vec::new(), classes: Vec::new(), factory: None, host: HostApp::create(), lib, code, url: String::new() };
+            let mut m = Module { path: path.to_path_buf(), plugins: Vec::new(), classes: Vec::new(), factory: None, host: HostApp::create(), lib, code, url: String::new(), ara: Default::default() };
             let Some(factory) = factory else { return Err(format!("{}: no plug-in factory", file.display())) };
             if let Some(f3) = factory.cast::<dyn IPluginFactory3>() {
                 f3.set_host_context(m.host.raw());
@@ -270,9 +273,16 @@ impl Module {
             m.url = c_arr(&finfo.url);
             let f2 = factory.cast::<dyn IPluginFactory2>();
             let f3 = factory.cast::<dyn IPluginFactory3>();
+            let mut through_ara = Vec::new();
             for i in 0..factory.count_classes() {
                 let mut ci: PClassInfo = std::mem::zeroed();
-                if factory.get_class_info(i, &mut ci) != kResultOk || c_arr(&ci.category) != "Audio Module Class" {
+                if factory.get_class_info(i, &mut ci) != kResultOk {
+                    continue;
+                }
+                if c_arr(&ci.category) == ara::FACTORY_CATEGORY {
+                    through_ara.push(c_arr(&ci.name));
+                }
+                if c_arr(&ci.category) != "Audio Module Class" {
                     continue;
                 }
                 let (mut name, mut vendor, mut version, mut subcats) = (c_arr(&ci.name), fvendor.clone(), String::new(), String::new());
@@ -312,6 +322,9 @@ impl Module {
                 });
                 m.classes.push(ci.cid);
             }
+            for d in m.plugins.iter_mut().filter(|d| through_ara.contains(&d.name)) {
+                d.features.push(os_host::ara::FEATURE.into());
+            }
             m.factory = Some(factory);
             Ok(Arc::new(m))
         }
@@ -346,8 +359,9 @@ impl Drop for Module {
         // module clean up before it is unloaded. A module whose code crashed is left loaded, as the crash left it.
         let guard = os_host::guard::module_of(self.code as *const c_void);
         if guard.crashed().is_none() {
-            let (factory, lib) = (&mut self.factory, &self.lib);
+            let (factory, lib, ara) = (&mut self.factory, &self.lib, &mut self.ara);
             let _ = os_host::guard::call(&guard, || {
+                ara.take();
                 *factory = None;
                 if let Some(lib) = lib {
                     unsafe { module_exit(lib) };
@@ -355,6 +369,7 @@ impl Drop for Module {
             });
         }
         if guard.crashed().is_some() {
+            std::mem::forget(self.ara.take());
             std::mem::forget(self.factory.take());
             std::mem::forget(self.lib.take());
         }
@@ -432,9 +447,19 @@ impl os_host::Library for Module {
     }
 
     fn create(self: Arc<Self>, id: &str) -> Result<os_host::SharedPlugin, String> {
+        self.shared(id, false)
+    }
+
+    fn create_ara(self: Arc<Self>, id: &str) -> Result<os_host::SharedPlugin, String> {
+        self.shared(id, true)
+    }
+}
+
+impl Module {
+    fn shared(self: Arc<Self>, id: &str, ara: bool) -> Result<os_host::SharedPlugin, String> {
         let guard = os_host::guard::module_of(self.code as *const c_void);
         let name = self.plugins.iter().find(|d| d.id.eq_ignore_ascii_case(id)).map_or(id, |d| d.name.as_str());
-        let plugin = os_host::guard::call(&guard, || Plugin::with_guard(&self, id, guard.clone())).map_err(|c| os_host::guard::stopped_text(name, c))??;
+        let plugin = os_host::guard::call(&guard, || Plugin::with_guard(&self, id, ara, guard.clone())).map_err(|c| os_host::guard::stopped_text(name, c))??;
         Ok(os_host::share(plugin, guard))
     }
 }
@@ -474,6 +499,11 @@ pub struct Plugin {
     controller: Option<VstPtr<dyn IEditController>>,
     processor: VstPtr<dyn IAudioProcessor>,
     component: VstPtr<dyn IComponent>,
+    /// The clips it plays, when it works through ARA, and what came in during its latency.
+    ara: Option<ara::Document>,
+    /// It renders for an export: one that works through ARA then waits for what it has not worked out yet.
+    offline: bool,
+    dry: std::collections::VecDeque<[f32; 2]>,
     /// The controller is its own object (initialised and terminated by the host).
     separate: bool,
     handler: Com<Handler>,
@@ -558,12 +588,12 @@ unsafe impl Send for Plugin {}
 impl Plugin {
     /// Creates and initialises class `id` of `module` (spec §4.1-4.4); buses are set up, not active yet.
     pub fn new(module: &Arc<Module>, id: &str) -> Result<Plugin, String> {
-        Self::with_guard(module, id, os_host::guard::module_of(module.code as *const c_void))
+        Self::with_guard(module, id, false, os_host::guard::module_of(module.code as *const c_void))
     }
 
     /// [`Plugin::new`] for an instance called under `guard` ([`Module::create`]): its editor's run loop callbacks run
     /// under the same guard (Linux).
-    fn with_guard(module: &Arc<Module>, id: &str, guard: Arc<os_host::guard::Module>) -> Result<Plugin, String> {
+    fn with_guard(module: &Arc<Module>, id: &str, through_ara: bool, guard: Arc<os_host::guard::Module>) -> Result<Plugin, String> {
         let i = module.plugins.iter().position(|d| d.id.eq_ignore_ascii_case(id)).ok_or_else(|| format!("no plug-in {id} in {}", module.path.display()))?;
         let desc = module.plugins[i].clone();
         let cid = module.classes[i];
@@ -577,6 +607,29 @@ impl Plugin {
                 component.terminate();
                 return Err(format!("{}: no audio processor", desc.name));
             };
+            #[cfg(target_os = "linux")]
+            let shared = Arc::new(Shared { guard, ..Shared::default() });
+            #[cfg(not(target_os = "linux"))]
+            let shared = {
+                drop(guard);
+                Arc::new(Shared::default())
+            };
+            // Before the plug-in is asked for anything else.
+            let ara = if through_ara {
+                let bound = match (component.cast::<dyn ara::IPlugInEntryPoint>(), component.cast::<dyn ara::IPlugInEntryPoint2>()) {
+                    (Some(a), Some(b)) => ara::Document::bind(&a, &b, &module.ara, shared.attention.clone()),
+                    _ => Err("it does not work through ARA".into()),
+                };
+                match bound {
+                    Ok(d) => Some(d),
+                    Err(e) => {
+                        component.terminate();
+                        return Err(format!("{}: {e}", desc.name));
+                    }
+                }
+            } else {
+                None
+            };
             // Single-component plug-ins implement the controller on the component; others name a controller class.
             let (controller, separate) = match component.cast::<dyn IEditController>() {
                 Some(c) => (Some(c), false),
@@ -589,19 +642,15 @@ impl Plugin {
                     }
                 }
             };
-            #[cfg(target_os = "linux")]
-            let shared = Arc::new(Shared { guard, ..Shared::default() });
-            #[cfg(not(target_os = "linux"))]
-            let shared = {
-                drop(guard);
-                Arc::new(Shared::default())
-            };
             let mut p = Plugin {
                 view: None,
                 points: None,
                 controller,
                 processor,
                 component,
+                ara,
+                offline: false,
+                dry: Default::default(),
                 separate,
                 handler: Handler::create(shared.clone()),
                 frame: Frame::create(shared.clone()),
@@ -832,7 +881,7 @@ impl Plugin {
             return true;
         }
         self.deactivate();
-        let setup = ProcessSetup { process_mode: 0, symbolic_sample_size: 0, max_samples_per_block: self.max_frames as i32, sample_rate: f64::from(rate) };
+        let setup = ProcessSetup { process_mode: self.process_mode(), symbolic_sample_size: 0, max_samples_per_block: self.max_frames as i32, sample_rate: f64::from(rate) };
         unsafe {
             if self.processor.setup_processing(&setup) != kResultOk {
                 if debug() {
@@ -868,6 +917,11 @@ impl Plugin {
             eprintln!("[os-vst3] {} active at {rate} Hz (latency {}, ins {:?}, outs {:?})", self.desc.name, self.latency, self.ins, self.outs);
         }
         true
+    }
+
+    /// `kRealtime`, `kOffline`.
+    fn process_mode(&self) -> i32 {
+        if self.offline { 2 } else { 0 }
     }
 
     fn deactivate(&mut self) {
@@ -915,6 +969,9 @@ impl Plugin {
         }
         if flags & (RELOAD_COMPONENT | PARAM_TITLES_CHANGED) != 0 {
             self.refresh_param_ids();
+        }
+        if let Some(d) = &self.ara {
+            d.idle();
         }
         if let Some(c) = &self.controller {
             for (id, v) in self.from_processor.drain(..) {
@@ -970,7 +1027,7 @@ impl Plugin {
         self.auto.clear();
         self.params_out.get().clear();
         let mut data = ProcessData {
-            process_mode: 0,
+            process_mode: self.process_mode(),
             symbolic_sample_size: 0,
             num_samples: 0,
             num_inputs: 0,
@@ -1128,7 +1185,8 @@ impl Plugin {
     pub fn save_state(&self) -> Option<Vec<u8>> {
         unsafe {
             let s = Stream::create(Vec::new());
-            if self.component.get_state(s.shared()) != kResultOk {
+            // One that works through ARA can have nothing to keep but its edits.
+            if self.component.get_state(s.shared()) != kResultOk && self.ara.is_none() {
                 return None;
             }
             let mut st = fl_state::FlState { component: s.get().bytes(), controller: None, params: Vec::new() };
@@ -1145,13 +1203,25 @@ impl Plugin {
                     })
                     .collect();
             }
-            Some(st.to_bytes())
+            Some(match &self.ara {
+                Some(d) => d.save(st.to_bytes()).to_bytes(),
+                None => st.to_bytes(),
+            })
         }
     }
 
     /// Restores `save_state` bytes; also a `.vstpreset` (what Lemon Studio saved before, and preset files; one of
     /// another class is refused) and a bare component state (imports, other hosts' chunks).
     pub fn load_state(&mut self, data: &[u8]) -> bool {
+        let ara = os_host::ara::State::parse(data);
+        let data = ara.as_ref().map_or(data, |s| &s.plugin);
+        if let (Some(s), Some(d)) = (&ara, &mut self.ara) {
+            d.load(s.archives.clone());
+            // A new one.
+            if s.plugin.is_empty() {
+                return true;
+            }
+        }
         let p = if data.starts_with(b"VST3") {
             match preset::Preset::parse(data) {
                 Some(p) if p.class_id.eq_ignore_ascii_case(&self.desc.id) => p,
@@ -1165,7 +1235,7 @@ impl Plugin {
         unsafe {
             let s = Stream::create(p.component.clone());
             if self.component.set_state(s.shared()) != kResultOk {
-                return false;
+                return self.ara.is_some();
             }
             if let (Some(c), true) = (&self.controller, self.separate) {
                 let s = Stream::create(p.component);
@@ -1305,7 +1375,7 @@ impl Plugin {
             self.bus_out.push(AudioBusBuffers { num_channels: ch as i32, silence_flags: 0, buffers: unsafe { self.ptrs.as_mut_ptr().add(start) } });
         }
         let mut data = ProcessData {
-            process_mode: 0,
+            process_mode: self.process_mode(),
             symbolic_sample_size: 0,
             num_samples: n as i32,
             num_inputs: self.bus_in.len() as i32,
@@ -1463,6 +1533,42 @@ impl os_host::Plugin for Plugin {
 
     fn take_notes_out(&mut self) -> Vec<os_host::NoteOut> {
         std::mem::take(&mut self.notes_out)
+    }
+
+    /// shortcut: only for those that work through ARA; the others render exports as they play.
+    fn set_offline(&mut self, offline: bool) {
+        let rate = self.rate;
+        if self.ara.is_none() || self.offline == offline {
+            return;
+        }
+        self.deactivate();
+        self.offline = offline;
+        if rate != 0 {
+            self.activate(rate);
+        }
+    }
+
+    fn ara_sync(&mut self, doc: &os_host::ara::Doc) {
+        let rate = self.rate;
+        if self.ara.as_ref().is_some_and(|d| d.plays_others(doc)) {
+            self.deactivate();
+        }
+        if let Some(d) = &mut self.ara {
+            d.sync(doc);
+        }
+        if self.rate != rate {
+            self.activate(rate);
+        }
+    }
+
+    fn ara_select(&mut self, key: u64) {
+        if let Some(d) = &self.ara {
+            d.select(key);
+        }
+    }
+
+    fn ara_requests(&mut self) -> Vec<os_host::ara::Request> {
+        self.ara.as_ref().map(ara::Document::take_requests).unwrap_or_default()
     }
 
     fn puts_out_notes(&self) -> bool {
@@ -1822,6 +1928,19 @@ impl Plugin {
             ir.extend_from_slice(&right[at..at + n]);
             let key = key.map(|(a, b)| (&a[at..at + n], &b[at..at + n]));
             self.process_chunk(&mut left[at..at + n], &mut right[at..at + n], Some((&mut il[..], &mut ir[..])), key);
+            if let Some(d) = &self.ara {
+                self.dry.extend(il.iter().zip(&ir).map(|(&l, &r)| [l, r]));
+                let late = self.latency as usize;
+                let (over, short) = (self.dry.len().saturating_sub(late + n), (late + n).saturating_sub(self.dry.len()));
+                self.dry.drain(..over);
+                (0..short).for_each(|_| self.dry.push_front([0.0; 2]));
+                // What comes out now is what the plug-in was asked for its latency ago.
+                let playing = song.filter(|s| s.playing);
+                let from = playing.map_or(0.0, |s| (s.frame as f64 + at as f64 - late as f64) / f64::from(rate));
+                let regions = if playing.is_some() { &d.doc.regions[..] } else { &[] };
+                os_host::ara::mix(regions, from, rate, &self.dry.make_contiguous()[..n], &mut left[at..at + n], &mut right[at..at + n]);
+                self.dry.drain(..n);
+            }
             at += n;
         }
         self.fx_in = (il, ir);
@@ -1834,6 +1953,7 @@ impl Drop for Plugin {
     fn drop(&mut self) {
         self.close_editor();
         self.deactivate();
+        self.ara = None;
         unsafe {
             if let Some((a, b)) = self.points.take() {
                 a.disconnect(shared_of(&b));

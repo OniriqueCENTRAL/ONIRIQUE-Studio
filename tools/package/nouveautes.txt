@@ -1,8 +1,7 @@
-Dans Lune, la console a ses machines : une bande par piste (7,5, 15 ou 30 IPS) et une console de sommation par bus (IRON ou PUNCH), chacune avec son drive. Les touches BYPASS coupent d'un coup la bande, la sommation, les effets ou les envois, pour comparer.
-Lune, versions de piste : plusieurs prises ou arrangements sur la même piste, on passe de l'un à l'autre d'un clic sur « VER ».
-Lune, gel : une piste est rendue avec ses instruments et ses effets pour soulager l'ordinateur ; on la dégèle quand on veut.
-Lune, groupes : Ctrl+G sur les tranches choisies, elles bougent ensuite ensemble.
-Lune, retours casque : un mix à part pour la personne qui chante, avec sa propre sortie de carte son.
-Lune, clips : silences retirés d'un coup, et chaque clip exporté dans son fichier (Ctrl+Maj+K).
-Lune, enregistrement : pré-roll et post-roll (Ctrl+K), seul le passage choisi est gardé.
-Lune, écoute : correction des enceintes ou du casque depuis un fichier de filtres (Room EQ Wizard, AutoEq). Elle n'est jamais dans l'export.
+ARA dans Studio et dans Lune : dans le menu d'un clip audio (Studio : la petite icône en haut à gauche du clip ; Lune : clic droit), « Edit with ARA ». Un plugin ARA (Melodyne, VocAlign, RePitch...) lit alors les clips de la piste sans les enregistrer en temps réel, et ses retouches sont gardées dans le projet. Tout nouveau : essayé pour l'instant avec le plugin de test officiel de Celemony seulement.
+Playlist de Studio : zoom jusqu'à l'échantillon, Ctrl + clic gauche sur la règle pour choisir la zone à boucler, et les clips se déplacent pas à pas sur la grille, comme dans FL Studio.
+Vers FL Studio : File ▸ Export FL Studio project enregistre un .flp à partir d'un projet .onir. Les effets propres à ONIRIQUE Studio qui n'ont pas d'équivalent sont signalés.
+Presets .fst : on les ouvre ou on les glisse sur une piste (tranche de mixer entière, effet ou instrument).
+Lune, gel : comme dans LUNA, on choisit jusqu'où la piste est gelée (l'instrument, un effet précis ou tout), et la touche flocon est dans l'en-tête de piste.
+Lune, sessions LUNA : un export AAF de LUNA (File ▸ Export Session) s'ouvre avec ses pistes, ses clips, ses fondus et ses notes. Les fichiers .luna eux-mêmes sont chiffrés par Universal Audio.
+Scan des plugins : ceux qui ouvrent une fenêtre de licence ne sont plus relancés à chaque démarrage.

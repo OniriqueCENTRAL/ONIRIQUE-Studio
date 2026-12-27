@@ -1307,3 +1307,89 @@ fn note_ids_past_the_per_key_store() {
     assert_eq!(offs.pop(), Some(-1));
     assert_eq!(offs, ons[1..]);
 }
+
+/// ARA's own test plug-in (<https://github.com/Celemony/ARA_Examples>, `ARATestPlugInVST3`; `ONIRIQUE_ARA` = the built
+/// `.vst3`) plays the clips it is given at their places and levels, lets the rest of the track through, and takes its
+/// saved edits back.
+#[test]
+#[ignore = "needs ONIRIQUE_ARA"]
+fn plays_clips_through_ara() {
+    use os_host::ara::{Doc, Region, Shape, Source, State};
+    const RATE: u32 = 48000;
+    let path = PathBuf::from(std::env::var("ONIRIQUE_ARA").expect("ONIRIQUE_ARA"));
+    let m = Module::load(&path).unwrap();
+    let d = m.plugins()[0].clone();
+    assert!(d.features.iter().any(|f| f == os_host::ara::FEATURE), "{:?}", d.features);
+    let audio = |f: f32| {
+        let v: Vec<f32> = (0..RATE as usize).map(|i| (i as f32 * f).sin() * 0.5).collect();
+        Arc::new(Source::new(format!("Voix {f}"), Arc::new(os_engine::Sample { rate: RATE, right: v.clone(), left: v })))
+    };
+    let (a, b) = (audio(0.05), audio(0.11));
+    let region = |key, source: &Arc<Source>, start, from| Region { key, source: source.clone(), start, len: 0.5, from, shape: Shape { gain: [0.5, 1.0], fade_in: (0.0, 0.0), fade_out: (0.0, 0.0) } };
+    let doc = |regions: Vec<Region>| {
+        let mut sources: Vec<Arc<Source>> = Vec::new();
+        regions.iter().for_each(|r| if !sources.contains(&r.source) { sources.push(r.source.clone()) });
+        Doc { name: "Voix".into(), tempo: 140.0, signature: (3, 4), sources, regions, missing: false }
+    };
+    let play = |p: &os_host::SharedPlugin| {
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        let mut p = p.lock().unwrap();
+        for k in 0..200u64 {
+            let (mut bl, mut br) = ([0.1f32; 512], [0.1f32; 512]);
+            p.transport_fx(&os_engine::TransportInfo { playing: true, tempo: 140.0, numerator: 3, denominator: 4, frame: k * 512, beats: (k * 512) as f64 / f64::from(RATE) * 140.0 / 60.0, bar_start: 0.0, bar: 0, looping: None });
+            p.process_fx(RATE, &mut bl, &mut br);
+            l.extend(bl);
+            r.extend(br);
+        }
+        let late = p.latency() as usize;
+        (l.split_off(late), r.split_off(late))
+    };
+    // Frame `i` of the song where a clip plays `s` from `from` frames on, at `start`.
+    let right = |(l, r): &(Vec<f32>, Vec<f32>), s: &Source, start: usize, from: usize| {
+        (0..RATE as usize / 2).step_by(37).all(|i| {
+            let v = s.audio.left[from + i];
+            (l[start + i] - v * 0.5).abs() < 1e-3 && (r[start + i] - v).abs() < 1e-3
+        })
+    };
+    let new = |state: &[u8]| {
+        let p = m.clone().create_ara(&d.id).unwrap();
+        let mut q = p.lock().unwrap();
+        assert!(q.activate(RATE) && q.load_state(state));
+        drop(q);
+        p
+    };
+    let p = new(&State::default().to_bytes());
+    p.lock().unwrap().ara_sync(&doc(vec![region(1, &a, 0.25, 0.0), region(2, &b, 1.0, 0.25)]));
+    // The plug-in reads the files and works on them in the background.
+    let settle = |p: &os_host::SharedPlugin| (0..60).for_each(|_| { std::thread::sleep(std::time::Duration::from_millis(20)); p.lock().unwrap().idle() });
+    settle(&p);
+    let out = play(&p);
+    assert!(right(&out, &a, 12000, 0), "first clip: {:?}", &out.0[12000..12010]);
+    assert!(right(&out, &b, 48000, 12000), "second clip: {:?}", &out.0[48000..48010]);
+    assert!([0, 11990, 36010, 47990, 72010].iter().all(|&i| (out.0[i] - 0.1).abs() < 1e-4), "the track's own sound");
+    // A clip moved, one gone, then back.
+    p.lock().unwrap().ara_sync(&doc(vec![region(1, &a, 1.0, 0.0)]));
+    let out = play(&p);
+    assert!(right(&out, &a, 48000, 0) && (out.0[12100] - 0.1).abs() < 1e-4);
+    p.lock().unwrap().ara_sync(&doc(vec![region(3, &b, 0.0, 0.0), region(1, &a, 1.0, 0.0)]));
+    settle(&p);
+    assert!(right(&play(&p), &b, 0, 0));
+    p.lock().unwrap().ara_select(3);
+    let _ = p.lock().unwrap().ara_requests();
+    // No clip plays the second file now: what is known of it stays.
+    p.lock().unwrap().ara_sync(&Doc { sources: vec![a.clone(), b.clone()], ..doc(vec![region(1, &a, 1.0, 0.0)]) });
+    // Saved and opened again.
+    let bytes = p.lock().unwrap().save_state().unwrap();
+    let s = State::parse(&bytes).unwrap();
+    assert!(s.archives.len() == 1 && s.archives[0].bytes.len() > 20 && !s.plugin.is_empty(), "{s:?}");
+    drop(p);
+    let p = new(&bytes);
+    assert_eq!(State::parse(&p.lock().unwrap().save_state().unwrap()).unwrap().archives, s.archives, "kept before the clips are there");
+    p.lock().unwrap().ara_sync(&doc(vec![region(3, &b, 0.0, 0.0), region(1, &a, 1.0, 0.0)]));
+    settle(&p);
+    for offline in [true, false] {
+        p.lock().unwrap().set_offline(offline);
+        assert!(right(&play(&p), &a, 48000, 0), "offline: {offline}");
+    }
+    assert_eq!(State::parse(&p.lock().unwrap().save_state().unwrap()).unwrap().archives[0].bytes.len(), s.archives[0].bytes.len());
+}

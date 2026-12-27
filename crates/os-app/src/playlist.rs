@@ -325,16 +325,47 @@ impl Snap {
     }
 }
 
-/// Ticks between the drawn grid lines: steps when a beat is wide, beats normally, bars when zoomed far out.
+/// Ticks between the drawn grid lines: bars when zoomed far out, beats normally, steps when a beat is wide, then finer
+/// and finer parts of a step down to the tick, as FL's grid.
 pub fn grid_ticks(ppq: u32, bar_w: f32) -> u32 {
     let beat_px = bar_w / 4.0;
     if beat_px >= 64.0 {
-        ppq / 4
+        finest(ppq, bar_w, 20.0).min(ppq / 4).max(1)
     } else if beat_px >= 6.0 {
         ppq
     } else {
         ppq * 4
     }
+}
+
+/// The finest of a beat, a step, half a step and so on to the tick that is `room` px wide at the zoom `bar_w` (a beat
+/// when none is). Each divides the one before.
+pub fn finest(ppq: u32, bar_w: f32, room: f32) -> u32 {
+    let px = |t: u32| t as f32 * bar_w / (ppq * 4) as f32;
+    let mut unit = ppq.max(1);
+    loop {
+        let next = match unit {
+            u if u == ppq && u % 4 == 0 => u / 4,
+            u if u % 2 == 0 => u / 2,
+            u => (3..=u).find(|d| u % d == 0).map_or(1, |d| u / d),
+        };
+        if next >= unit || px(next) < room {
+            return unit;
+        }
+        unit = next;
+    }
+}
+
+/// The playlist's time zoom (px a bar): from the whole song in view to single samples a few pixels apart (a bar at
+/// 150 BPM is 70 560 samples).
+pub fn zoom(bar_w: f32) -> f32 {
+    bar_w.clamp(4.0, 400_000.0)
+}
+
+/// What a notch of the wheel or a zoom button multiplies the zoom `bar_w` by: larger steps past the beats, where there
+/// is a long way to go.
+pub fn zoom_step(bar_w: f32) -> f32 {
+    if bar_w >= 600.0 { 1.5 } else { 1.25 }
 }
 
 /// What a tool drag draws over the grid.
@@ -473,6 +504,8 @@ pub enum Cmd {
     ClipUnique(usize),
     /// An audio clip as heard (trims, fades, gain, the channel's settings) rendered to a new sample, which it then plays.
     ClipUniqueSample(usize),
+    /// Audio clip ▸ Edit with ARA ▸ effect `.1` (`crate::ara_ui`).
+    ClipAra(usize, usize),
     /// Audio clip ▸ Automate ▸ Volume (false) / Panning (true): an automation clip over it (`crate::auto_targets`).
     ClipAutomate(usize, bool),
     ClipEditSource(usize),
@@ -584,6 +617,8 @@ pub enum Cmd {
     /// FILE ▸ Import ▸ MIDI file... and the piano roll's Import MIDI file... (true), Export MIDI... and Export as MIDI
     /// file... (spec: ui/midi-files.md §1).
     MidiImport(bool),
+    /// FILE ▸ Import ▸ a session exported as AAF (`crate::aaf_ui`).
+    AafImport,
     MidiExport(bool),
     /// The Arpeggiate dialog's menus (spec: ui/piano-arpeggiate.md §1).
     Arp(crate::arpeggiate::ACmd),
@@ -1093,7 +1128,12 @@ impl PGeom {
 
     /// Screen x of `tick`, unrounded to f32 (see [`PGeom::xs64`]).
     pub fn x64(&self, tick: f64) -> f64 {
-        self.xs64(tick * f64::from(self.ppt))
+        self.xs64(tick * self.ppt64())
+    }
+
+    /// Pixels per tick, unrounded: far into a song at a deep zoom, `ppt` would be pixels off.
+    pub fn ppt64(&self) -> f64 {
+        f64::from(self.bar_w) / f64::from(self.ppq * 4)
     }
 
     pub fn x_of(&self, tick: f32) -> f32 {
@@ -1436,7 +1476,7 @@ pub fn load_view(s: &mut State) {
     s.playlist.row_h = crate::lune::row_h(s.lune.on, (v.row_px() as f32).clamp(ROW_MIN, ROW_MAX));
     let tpp = v.ticks_per_px();
     if tpp.is_finite() && tpp > 0.0 {
-        s.playlist_bar_w = (f64::from(ref_bar(&s.session)) / tpp).clamp(4.0, 600.0) as f32;
+        s.playlist_bar_w = zoom((f64::from(ref_bar(&s.session)) / tpp) as f32);
         let left = v.left();
         let tpp = f64::from(ref_bar(&s.session)) / f64::from(s.playlist_bar_w);
         s.playlist_scroll.0 = if left.is_finite() { (left / tpp).max(0.0) as f32 } else { 0.0 };
@@ -1485,12 +1525,6 @@ pub fn stretch_clip(s: &mut State, i: usize, orig: &Clip, pos: u32, len: u32) ->
     }
     s.session.dirty = true;
     true
-}
-
-/// What clip `i` of `count` is known by as it glides (`Motion::clip_glide`). Clips deleted or added change the count,
-/// so a glide doesn't pass to the clip that takes the index.
-pub fn glide_key(i: usize, count: usize) -> u64 {
-    crate::motion::key(("clip glide", i, count))
 }
 
 /// Ctrl+B: duplicate the selection (or all clips) right after itself, or by the time selection's length.
@@ -2458,6 +2492,9 @@ pub fn track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
         PItem::sep(),
         PItem::sub("Performance settings", perf_items(&s.session, t)),
     ];
+    if let crate::lune::Heard::On(n) = crate::lune::heard(s, &[t])[0] {
+        items.insert(4, PItem::new(crate::fst_ui::LABEL, Cmd::Mixer(crate::mixer::MCmd::OpenFst(n))));
+    }
     if crate::lune_tracks::in_menu(s, t) {
         items.insert(4, PItem::sub("Version", crate::lune_tracks::version_items(s, t).split_off(1)));
     }
@@ -3122,13 +3159,6 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
     let shift = app.shift;
     let s = &mut app.state;
     let g = PGeom::new(s, grid);
-    // Where what the magnet may move was: it is drawn on its way from there (spec: ui/animations.md §4.10).
-    let glide_from: Vec<(usize, Rect)> = match &d {
-        PlDrag::Move { .. } | PlDrag::ResizeL { .. } | PlDrag::ResizeR { .. } => {
-            moved.iter().flatten().filter_map(|&i| clips(&s.session).get(i).map(|c| (i, g.clip_rect(c)))).collect()
-        }
-        _ => Vec::new(),
-    };
     match d {
         PlDrag::Move { x0, y0, orig, .. } => {
             let skip: Vec<usize> = orig.iter().map(|&(i, _)| i).collect();
@@ -3247,6 +3277,11 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
         PlDrag::TimeSel { t0 } => {
             let t = snap_round(s, &g, g.tick_at(x), alt);
             s.playlist.range = (t != t0).then(|| (t0.min(t), t0.max(t)));
+            // Ctrl's selection is of the clips it touches too, as FL's: Ctrl+B then repeats the part.
+            if app.ctrl {
+                let (a, b) = s.playlist.range.unwrap_or_default();
+                s.playlist.sel = clips(&s.session).iter().enumerate().filter(|(_, c)| c.position < b && c.end() > a).map(|(i, _)| i).collect();
+            }
         }
         PlDrag::Marker { i, t0, .. } => {
             let t = snap_round(s, &g, g.tick_at(x), alt);
@@ -3340,11 +3375,9 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             }
         }
     }
-    let glided = clips_jumped(&app.state, &g, grid, alt, glide_from);
     match (moved, before) {
         (Some(idx), Some(mut dirty)) => {
             dirty.extend(rects(&app.state, &idx));
-            dirty.extend(glided);
             if !handle {
                 dirty.push(crate::views::playlist::overview_rect(&app.state, grid).outset(1.0));
             }
@@ -3358,32 +3391,6 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
         _ if inside || stretching => app.damage_win(crate::app::Win::Playlist),
         _ => app.invalidate(),
     }
-}
-
-/// A drag moved the clips of `from` (each with where it was): those the magnet moved are drawn on their way. With no
-/// magnet (Alt, or a step too small to see) a clip stays with the mouse sideways; a track is always a step. Returns
-/// what to paint for their drawings.
-fn clips_jumped(s: &State, g: &PGeom, grid: Rect, alt: bool, from: Vec<(usize, Rect)>) -> Vec<Rect> {
-    /// A magnet's step this small (px) is no step.
-    const NO_STEP: f32 = 3.0;
-    let stepped = !alt && snap_unit(s, g.bar_w) as f32 * g.ppt >= NO_STEP;
-    let count = clips(&s.session).len();
-    let mut dirty = Vec::new();
-    for (i, r0) in from {
-        let Some(c) = clips(&s.session).get(i) else { continue };
-        let r1 = g.clip_rect(c);
-        let (left, right, down) = (r0.x - r1.x, r0.right() - r1.right(), r0.y - r1.y);
-        let (left, right) = if stepped { (left, right) } else { (0.0, 0.0) };
-        if left == 0.0 && right == 0.0 && down == 0.0 {
-            continue;
-        }
-        let far = s.motion.borrow_mut().clip_jumped(glide_key(i, count), left, right, down);
-        if let Some((l, r, d)) = far {
-            let drawn = Rect::span(r1.x + l, r1.right() + r, r1.y + d, r1.bottom() + d);
-            dirty.push(drawn.union(&r1).outset(6.0).intersect(&grid));
-        }
-    }
-    dirty
 }
 
 /// Button released.
@@ -3501,11 +3508,11 @@ fn zoom_to(app: &mut App, grid: Rect, x0: f32, y0: f32) {
     let bar = (g.ppq * 4) as f32;
     if (x1 - x0).abs() < 4.0 {
         let t = g.tick_at(x1);
-        s.playlist_bar_w = (s.playlist_bar_w * 2.0).min(600.0);
+        s.playlist_bar_w = zoom(s.playlist_bar_w * 2.0);
         s.playlist_scroll.0 = (t / bar * s.playlist_bar_w - (x1 - grid.x)).max(0.0);
     } else {
         let (t0, t1) = (g.tick_at(x0.min(x1)).max(0.0), g.tick_at(x0.max(x1)).max(0.0));
-        s.playlist_bar_w = (grid.w / ((t1 - t0).max(1.0) / bar)).clamp(4.0, 600.0);
+        s.playlist_bar_w = zoom(grid.w / ((t1 - t0).max(1.0) / bar));
         s.playlist_scroll.0 = t0 / bar * s.playlist_bar_w;
         s.playlist_scroll.1 = (s.playlist_scroll.1 + y0.min(y1) - grid.y).max(0.0);
     }
@@ -3532,8 +3539,7 @@ pub fn zoom_on(s: &mut State, grid: (f32, f32), idx: &[usize]) {
     let cs: Vec<Clip> = idx.iter().filter_map(|&i| clips(&s.session).get(i).copied()).collect();
     let (Some(a), Some(b)) = (cs.iter().map(|c| c.position).min(), cs.iter().map(|c| c.end()).max()) else { return };
     let bar = ref_bar(&s.session) as f32;
-    let span = ((b - a) as f32 / bar).max(1.0);
-    s.playlist_bar_w = (grid.0 / span).clamp(4.0, 600.0);
+    s.playlist_bar_w = zoom(grid.0 * bar / (b - a).max(1) as f32);
     s.playlist_scroll.0 = a as f32 / bar * s.playlist_bar_w;
     let top = cs.iter().map(|c| c.track).min().unwrap_or(0);
     // The selected tracks fill the view's height, on FL's 2 px height steps (§5; FL measured only at the maximum).
@@ -3585,9 +3591,11 @@ pub fn arrangement_menu(s: &State, x: f32, y: f32) -> Popup {
     Popup { x, y, items, sub: None, scroll: [0; 2] }
 }
 
-/// Ruler press: left moves the song position (playback follows), right starts a time selection (§7).
+/// Ruler press: left moves the song position (playback follows), Ctrl+left or right starts a time selection (§7), what
+/// playback loops over; a click with them clears it.
 pub fn press_ruler(app: &mut App, grid: Rect, right: bool) {
     let x = app.mouse.0;
+    let right = right || app.ctrl;
     let alt = app.alt;
     let s = &mut app.state;
     s.playlist.popup = None;
@@ -3947,6 +3955,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         }
         Cmd::Plugin(c) => return crate::plugin_menu::run(app, c),
         Cmd::MergeAutomation => return crate::playlist_merge::merge_automation(app),
+        Cmd::ClipAra(i, plugin) => return crate::ara_ui::edit(app, i, plugin),
         Cmd::Project(c) => return crate::project_picker::run(app, c),
         Cmd::Rack(c) => return crate::rack::run(app, c),
         Cmd::Tempo(c) => return crate::tempo_menu::run(app, c),
@@ -4085,6 +4094,10 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         }
         Cmd::Web(url) => {
             app.open_web(url);
+            return None;
+        }
+        Cmd::AafImport => {
+            app.ask_discard("opening a session", crate::dialog::Next::AafDialog);
             return None;
         }
         Cmd::MidiImport(piano) => {
@@ -4383,9 +4396,10 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::ZoomIn | Cmd::ZoomOut => {
-            let k = if cmd == Cmd::ZoomIn { 1.25 } else { 0.8 };
+            let k = zoom_step(s.playlist_bar_w);
+            let k = if cmd == Cmd::ZoomIn { k } else { 1.0 / k };
             let center = (s.playlist_scroll.0 + grid_w / 2.0) / s.playlist_bar_w;
-            s.playlist_bar_w = (s.playlist_bar_w * k).clamp(4.0, 600.0);
+            s.playlist_bar_w = zoom(s.playlist_bar_w * k);
             s.playlist_scroll.0 = (center * s.playlist_bar_w - grid_w / 2.0).max(0.0);
             None
         }
@@ -4570,6 +4584,8 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             make_unique(s, &[i]).first().map(|n| format!("Made unique: pattern {n}"))
         }
         Cmd::ClipUniqueSample(i) => Some(make_unique_sample(s, i)),
+        // Run with the app above.
+        Cmd::ClipAra(..) => None,
         Cmd::ClipAutomate(i, pan) => crate::auto_targets::automate_clip(s, i, pan),
         Cmd::ClipEditSource(i) => {
             if let Some(ClipSource::Pattern(n)) = clips(&s.session).get(i).map(|c| c.source) {
@@ -4872,7 +4888,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::Genre(_) => None,
         Cmd::Theme(_) => None,
         Cmd::Template(_) | Cmd::NewTemplate(_) => None,
-        Cmd::Arp(_) | Cmd::MidiImport(_) | Cmd::MidiExport(_) | Cmd::OpenRecent(_) | Cmd::Web(_) => None,
+        Cmd::Arp(_) | Cmd::AafImport | Cmd::MidiImport(_) | Cmd::MidiExport(_) | Cmd::OpenRecent(_) | Cmd::Web(_) => None,
         Cmd::FlamPreset(_) => None,
         Cmd::Limit(_) => None,
         Cmd::Claw(_) => None,
@@ -4942,8 +4958,9 @@ pub enum Render {
     Tracks { todo: Vec<Part>, audible: Vec<Clip>, dir: PathBuf, written: usize },
     /// Disk recording ▸ Render armed tracks: the files go on the playlist at `at` (`crate::disk_rec_menu::place`).
     Armed { at: u32 },
-    /// Freeze: what playlist tracks `rows` play through mixer track `mixer` (`crate::lune_tracks`).
-    Freeze { rows: Vec<u16>, mixer: u16, file: PathBuf },
+    /// Freeze or, `to` 0, bounce: what playlist tracks `rows` play through mixer track `mixer`, up to `to`
+    /// (`crate::lune_tracks`).
+    Freeze { rows: Vec<u16>, mixer: u16, file: PathBuf, to: u8 },
 }
 
 /// One file of a track export: the clips of `tracks`, ticks `0..end` (and what rings on past it with `ring`),
@@ -5180,7 +5197,8 @@ impl App {
                 let _ = std::fs::remove_file(file);
                 format!("Freeze: {e}")
             }
-            (Render::Freeze { rows, mixer, file }, Ok(_)) => crate::lune_tracks::freeze_place(&mut self.state, &rows, mixer, &file),
+            (Render::Freeze { rows, mixer, file, to: 0 }, Ok(_)) => crate::lune_tracks::bounce_place(&mut self.state, &rows, mixer, &file),
+            (Render::Freeze { rows, mixer, file, to }, Ok(_)) => crate::lune_tracks::freeze_place(&mut self.state, &rows, mixer, &file, to),
             (Render::Tracks { .. }, Err(e)) => format!("Export tracks: {e}"),
             (Render::Armed { .. }, Err(e)) => format!("Render armed tracks: {e}"),
             (Render::Armed { at }, Ok((_, files))) => crate::disk_rec_menu::place(&mut self.state, at, &files),
@@ -5545,25 +5563,6 @@ pub fn clip_at(s: &crate::session::Session, g: &PGeom, x: f32, y: f32) -> Option
     clips(s).iter().enumerate().rev().find(|(_, c)| g.clip_rect(c).contains(x, y)).map(|(i, _)| i)
 }
 
-/// `c` as drawn with its edges `left` and `right` px from where they are, for a resize on its way
-/// (spec: ui/animations.md §4.10). The window goes with the edges, as in [`resize_left`] and [`resize_right`], so that
-/// the content stays put.
-pub fn with_edges(s: &crate::session::Session, g: &PGeom, c: &Clip, left: f32, right: f32) -> Clip {
-    let dl = f64::from(left / g.ppt).round() as i64;
-    let dr = f64::from(right / g.ppt).round() as i64;
-    let end = (i64::from(c.end()) + dr).max(1);
-    let pos = (i64::from(c.position) + dl).clamp(0, end - 1);
-    let mut drawn = *c;
-    drawn.position = pos as u32;
-    drawn.length = (end - pos) as u32;
-    if c.window.is_some() || dl != 0 {
-        let (w0, w1) = window(s, c);
-        let from = (w0 + to_src(s, c.source, (pos - i64::from(c.position)) as f64)).max(0.0);
-        drawn.window = Some((from, w1 + to_src(s, c.source, dr as f64)));
-    }
-    drawn
-}
-
 /// Screen x of an automation point of clip `c`.
 pub fn point_x(s: &crate::session::Session, g: &PGeom, c: &Clip, beat: f64) -> f32 {
     let (w0, _) = window(s, c);
@@ -5643,6 +5642,7 @@ pub fn clip_menu(s: &crate::session::Session, i: usize, x: f32, y: f32) -> Popup
         PickKind::Audio => {
             items.push(PItem::new("Make unique", Cmd::ClipUnique(i)));
             items.push(PItem::new("Make unique as sample", Cmd::ClipUniqueSample(i)));
+            items.push(crate::ara_ui::menu_item(s, i));
             items.extend(crate::clip_props::menu_items(&c, i));
             items.extend(crate::clip_chop::menu_items(s, i));
             items.push(crate::auto_targets::automate_item(i));

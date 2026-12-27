@@ -40,6 +40,7 @@ pub enum MenuCmd {
     SaveAsTemplate,
     DeleteUnused,
     ExportZip,
+    ExportFlp,
     /// FILE ▸ ONIRIQUE Session... (`crate::session_app`).
     SessionApp,
     /// FILE ▸ Export all playlist track groups... (`crate::group_export`).
@@ -196,7 +197,7 @@ pub const FILE_EXPORT_MP3: usize = 14;
 pub const FILE_EXPORT_MIDI: usize = 15;
 /// FILE > Export zipped project...: the project and its samples in one .zip (`crate::zipped`).
 pub const EXPORT_ZIP_LABEL: &str = "Export zipped project...";
-pub const FILE_EXIT: usize = 21;
+pub const FILE_EXIT: usize = 22;
 /// OPTIONS > Theme settings (flat index: header counts).
 #[cfg(test)]
 pub const OPT_THEME: usize = 5;
@@ -262,6 +263,7 @@ const FILE: &[Item] = &[
     it("Export MIDI...", "Shift+Ctrl+M").on(),
     it("Export all playlist track groups...", "").on().cmd(MenuCmd::ExportGroups),
     it(EXPORT_ZIP_LABEL, "").on().cmd(MenuCmd::ExportZip),
+    it(crate::flp_export::LABEL, "").on().cmd(MenuCmd::ExportFlp),
     SEP,
     it("Restore backup...", "").on().cmd(MenuCmd::RestoreBackup),
     SEP,
@@ -613,7 +615,7 @@ pub fn sub_items(cmd: MenuCmd) -> Option<fn(&State) -> Vec<crate::playlist::PIte
     let MenuCmd::Sub(sub) = cmd else { return None };
     Some(match sub {
         // spec: ui/midi-files.md §1: FL's Import holds only MIDI file...
-        Sub::Import => |_| vec![crate::playlist::PItem::new("MIDI file...", crate::playlist::Cmd::MidiImport(false))],
+        Sub::Import => |_| vec![crate::playlist::PItem::new("MIDI file...", crate::playlist::Cmd::MidiImport(false)), crate::playlist::PItem::new(crate::aaf_ui::LABEL, crate::playlist::Cmd::AafImport)],
         // spec: ui/project-templates.md
         Sub::Templates => crate::project_files_ui::template_items,
         // spec: ui/plugin-menu.md §1: the effects, a pick into the selected mixer track's first empty slot as from F8.

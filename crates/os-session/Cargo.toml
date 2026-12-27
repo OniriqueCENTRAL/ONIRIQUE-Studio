@@ -116,7 +116,12 @@ serde = { version = "1", features = ["derive"] }
 flacenc = { version = "0.5", optional = true }
 mp3lame-encoder = { version = "0.3", optional = true }
 vorbis_rs = { version = "0.5", optional = true }
+# Compound files: sessions exported as AAF (`aaf`). Pure Rust.
+cfb = "0.17"
 zip = { version = "9.1.2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+uuid = "1"
 
 [target.'cfg(windows)'.dependencies]
 # ASIO output (`device::asio`), built from the ASIO SDK's host files in `asiosdk` (`.cargo/config.toml`).

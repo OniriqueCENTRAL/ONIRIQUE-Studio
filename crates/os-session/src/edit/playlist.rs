@@ -14,6 +14,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use os_model::{
     target, AutoMode, AutoPoint, Arrangement, Automation, Channel, ChannelKind, Clip, ClipSource, PlaylistTrack, Rgb, TimeMarker,
 };
@@ -881,6 +882,8 @@ pub struct Samples {
     pub waves: RefCell<HashMap<String, Option<Rc<Wave>>>>,
     /// Tones of the same samples for colourful waveforms, analysed when first needed (`tones`).
     pub tones: RefCell<HashMap<String, Option<Rc<os_dsp::tone::Tones>>>>,
+    /// The samples drawn closer than their peaks tell, as decoded (shared with the samplers playing them).
+    close: RefCell<HashMap<String, Arc<os_engine::sample::Sample>>>,
     /// A project is loading and its files decode off the UI thread: waveforms wait (spec: ui/project-loading.md).
     pub wait: bool,
 }
@@ -917,6 +920,24 @@ impl Samples {
         });
         self.waves.borrow_mut().insert(path.to_string(), w.clone());
         w
+    }
+
+    /// The decoded sample at `path`, for a waveform drawn closer than its peaks tell.
+    pub fn close(&self, st: &crate::settings_file::SettingsStore, path: &str) -> Option<Arc<os_engine::sample::Sample>> {
+        if let Some(s) = self.close.borrow().get(path) {
+            return Some(s.clone());
+        }
+        if self.wait {
+            return None;
+        }
+        let s = os_engine::sample::load_shared(std::path::Path::new(&crate::plugins::resolve_sample(st, path))).ok()?;
+        let mut close = self.close.borrow_mut();
+        // Few are in view at that zoom: the ones left behind aren't kept from being freed.
+        if close.len() >= 64 {
+            close.clear();
+        }
+        close.insert(path.to_string(), s.clone());
+        Some(s)
     }
 
     /// The tones of a sample path, block by block (spec: ui/settings-choices.md "Display: Colorful waveforms

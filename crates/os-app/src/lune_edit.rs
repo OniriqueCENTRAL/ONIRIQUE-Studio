@@ -731,7 +731,7 @@ fn fit(app: &mut App, a: u32, b: u32) {
     let Some(w) = app.pl_grid().map(|g| g.w) else { return };
     let s = &mut app.state;
     let bar = bar_ticks(s);
-    s.playlist_bar_w = (w * 0.94 / ((b.max(a + 1) - a) as f32 / bar)).clamp(4.0, 600.0);
+    s.playlist_bar_w = pl::zoom(w * 0.94 / ((b.max(a + 1) - a) as f32 / bar));
     s.playlist_scroll.0 = (a as f32 / bar * s.playlist_bar_w - w * 0.03).max(0.0);
 }
 

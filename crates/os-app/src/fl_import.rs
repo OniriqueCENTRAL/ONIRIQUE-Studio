@@ -95,6 +95,33 @@ pub fn user_folder() -> Option<PathBuf> {
     set.or_else(usual).map(|d| d.join("FL Studio")).filter(|d| d.is_dir())
 }
 
+/// FL's three snap settings, from the newest FL used here: the global one by its place in the menu, the editors' by FL's
+/// own numbers (its `midi.py`: -2 Main, 0 Line, 1 Cell, 3 (none) to 14 Bar, 16 Events, 17 Markers).
+pub fn snaps() -> Option<crate::snap::Saved> {
+    use crate::{playlist::Snap, snap::EditorSnap};
+    let of = |v: u32, name: &str| value(&format!(r"FL Studio {v}\{name}"), "Snap").and_then(|t| t.parse::<i32>().ok());
+    let v = (20..60).rev().find(|&v| of(v, "General").is_some())?;
+    let editor = |name: &str| match of(v, name) {
+        Some(16) => EditorSnap::Events,
+        Some(17) => EditorSnap::Markers,
+        Some(n @ (0 | 1)) => EditorSnap::Grid(Snap::MENU[n as usize]),
+        Some(n @ 3..=14) => EditorSnap::Grid(Snap::MENU[n as usize - 1]),
+        _ => EditorSnap::Main,
+    };
+    let mut out = crate::snap::Saved { piano: editor(r"Windows\PRForm"), playlist: editor(r"Windows\PLForm"), ..Default::default() };
+    if let Some(&sn) = of(v, "General").and_then(|n| Snap::MENU.get(usize::try_from(n).ok()?)) {
+        out.global.set(sn);
+    }
+    Some(out)
+}
+
+/// FL Studio's folder of the user's own presets, else its factory ones.
+pub fn presets() -> Option<PathBuf> {
+    let path = |name: &str| value(r"Shared\Paths", name).map(PathBuf::from);
+    let own = path("Shared data").map(|d| d.join(r"FL Studio\Presets\Mixer presets"));
+    own.into_iter().chain(path("Install path").map(|d| d.join(r"Data\Patches"))).find(|d| d.is_dir())
+}
+
 /// Reads what FL Studio holds; `None` when it was never used here.
 pub fn look() -> Option<Found> {
     let version = (20..60).rev().map(|n| format!("FL Studio {n}")).find(|v| value(&format!(r"{v}\MRU"), "0").is_some() || value(&format!(r"{v}\Search paths"), "0").is_some())?;
@@ -214,6 +241,12 @@ impl App {
         }
         say(recent.len() - had, "recent project");
 
+        if let Some(snaps) = snaps().filter(|_| !self.state.lune.on) {
+            let new = crate::snap::apply(&mut self.state, snaps);
+            crate::snap::save(&self.state);
+            say(new, "snap setting");
+        }
+
         let mut text = if said.is_empty() { format!("Everything from {} is here already", f.version) } else { format!("Imported from {}: {}", f.version, said.join(", ")) };
         if errors > 0 {
             text += &format!(" ({errors} could not be read)");
@@ -280,6 +313,14 @@ mod tests {
         assert!(theme.contains(&text(r"Docs\FL Studio\Settings\Themes\Night\bg.png")), "{theme}");
         a.fl_import();
         assert_eq!(a.state.message.as_deref(), Some("Everything from FL Studio 26 is here already"));
+        // The magnet's settings, as this FL has them: Main (none), the playlist's Bar, the piano roll's Main.
+        put(r"FL Studio 26\General", "Snap", "2");
+        put(r"FL Studio 26\Windows\PLForm", "Snap", "14");
+        put(r"FL Studio 26\Windows\PRForm", "Snap", "-2");
+        a.fl_import();
+        assert_eq!(a.state.message.as_deref(), Some("Imported from FL Studio 26: 2 snap settings"));
+        use crate::{playlist::Snap, snap::EditorSnap};
+        assert_eq!((a.state.global_snap.now, a.state.playlist.snap, a.state.piano.snap), (Snap::None, EditorSnap::Grid(Snap::Bar), EditorSnap::Main));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

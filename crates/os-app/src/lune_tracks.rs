@@ -13,7 +13,9 @@ use crate::knobs::KnobId;
 use crate::lune_edit as le;
 use crate::mixer as mx;
 use crate::playlist::{self as pl, clips, track_name, track_on, Cmd, EditTarget, Mark, PItem, Part, Popup, Render};
-use os_model::{ChannelKind, Clip, ClipSource, MixerTrack, Versions};
+use os_model::{ChannelKind, Clip, ClipSource, LuneStrip, MixerTrack, Versions};
+/// `TCmd::Freeze`: the whole of the track.
+pub const ALL: u8 = LuneStrip::ALL;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,8 +27,10 @@ pub enum TCmd {
     Step(u16, bool),
     Rename(u16),
     Delete(u16),
-    /// Its mixer track rendered, or live again.
-    Freeze(u16),
+    /// Its mixer track rendered up to there (`LuneStrip::frozen`), or live again.
+    Freeze(u16, u8),
+    /// Its mixer track rendered to a new track, for good.
+    Bounce(u16),
     /// The selected strips in a group of their own, or out of it.
     Group,
     /// A new headphone mix; the levels of the mix copied to the one on track `.0`; the device's output pair for it.
@@ -77,7 +81,8 @@ pub fn run(app: &mut App, c: TCmd) -> Option<String> {
             };
             version(s, t, vec![(Op::Show, to.clone()), (Op::Delete, now)])
         }
-        TCmd::Freeze(t) => Some(if frozen(s, t) { thaw(s, t) } else { freeze(app, t) }),
+        TCmd::Freeze(t, to) => Some(if frozen(s, t) { thaw(s, t) } else { freeze(app, t, to) }),
+        TCmd::Bounce(t) => Some(freeze(app, t, 0)),
         TCmd::Group => group(s),
         TCmd::NewCue => Some(new_cue(s)),
         TCmd::CopyToCue(n) => copy_to_cue(s, n),
@@ -183,9 +188,35 @@ pub fn version_items(s: &State, t: u16) -> Vec<PItem> {
     ];
     items.extend(more.into_iter().map(|i| if still { i.off() } else { i }));
     items.push(PItem::sep());
-    items.push(PItem::new(if still { "Unfreeze" } else { "Freeze" }, of(TCmd::Freeze(t))).key(crate::lune_keys::of("Freeze")));
+    items.extend(freeze_items(s, t).split_off(1));
     items
 }
+
+/// How far track `t` can be frozen: its instrument alone, up to one of its effects, all of it; and its bounce.
+pub fn freeze_items(s: &State, t: u16) -> Vec<PItem> {
+    let still = frozen(s, t);
+    let of = |to: u8| Cmd::Lune(TCmd::Freeze(t, to));
+    let mut items = vec![PItem::head("Freeze"), PItem::new(if still { "Unfreeze" } else { "Freeze" }, of(ALL)).key(crate::lune_keys::of("Freeze"))];
+    if let (false, crate::lune::Heard::On(n)) = (still, crate::lune::heard(s, &[t])[0]) {
+        let mut to = Vec::new();
+        if clips(&s.session).iter().any(|c| c.track == t && matches!(c.source, ClipSource::Pattern(_))) {
+            to.push(PItem::new("The instrument only", of(LuneStrip::INSTRUMENT)));
+        }
+        if mx::track(&s.session, n).is_some_and(|m| m.lune.tape != 0 || m.lune.sum != 0) {
+            to.push(PItem::new("Its tape and console", of(3)));
+        }
+        // shortcut: up to slot 61, the most the project's file has room for.
+        to.extend((0..61u8).filter_map(|k| Some(PItem::new(format!("{}. {}", k + 1, mx::slot_name(&s.session, n, k)?), of(4 + k)))));
+        if !to.is_empty() {
+            items.push(PItem::sub("Freeze up to", to));
+        }
+    }
+    items.push(PItem::new("Bounce to a new track", Cmd::Lune(TCmd::Bounce(t))));
+    items
+}
+
+/// Under it, a render is silent.
+const QUIET: i32 = -96;
 
 // ---- freeze ---------------------------------------------------------------------------------------------------
 
@@ -215,8 +246,9 @@ fn is_automation(p: &os_model::Project, c: &Clip) -> bool {
 }
 
 /// The mixer track of playlist track `t` rendered with its instruments, machines and effects, from every playlist track
-/// it plays: the render goes on `t` as a version of its own, the mixer track keeps its fader and its sends.
-fn freeze(app: &mut App, t: u16) -> String {
+/// it plays: the render goes on `t` as a version of its own, the mixer track keeps its fader, its sends and what comes
+/// after `depth` (`LuneStrip::frozen`). With `depth` 0 it goes on a track of its own ([`bounce_place`]).
+fn freeze(app: &mut App, t: u16, depth: u8) -> String {
     if app.state.session.export.is_some() {
         return "Freeze: another render is running".into();
     }
@@ -251,7 +283,20 @@ fn freeze(app: &mut App, t: u16) -> String {
     }
     let end = clips(ses).iter().filter(|c| rows.contains(&c.track)).map(Clip::end).max().unwrap_or(1);
 
-    let own: Vec<u32> = [Action::Fader(n), Action::Knob(KnobId::MixPan(n)), Action::Knob(KnobId::MixSep(n))].iter().filter_map(|a| app.automation_target(a)).map(|x| x.0).collect();
+    let mut own: Vec<u32> = [Action::Fader(n), Action::Knob(KnobId::MixPan(n)), Action::Knob(KnobId::MixSep(n))].iter().filter_map(|a| app.automation_target(a)).map(|x| x.0).collect();
+    // What stays live is not in the render, nor what moves it.
+    let (machines, slots, eq) = LuneStrip { frozen: if depth == 0 { ALL } else { depth }, ..LuneStrip::default() }.done();
+    // A plugin that plays the clips itself (ARA) is in the render: it reads their files, not what comes in.
+    if ses.plugins.hosted.iter().any(|(&k, h)| h.ara.is_some() && crate::plugins::fx_of(k).is_some_and(|(m, k)| m == n && usize::from(k) >= slots)) {
+        return format!("Freeze: an ARA plugin plays the clips of {name}: freeze through it");
+    }
+    {
+        use os_model::target;
+        own.extend((slots..os_model::SLOTS).flat_map(|k| [target::SLOT_ON, target::SLOT_MIX].map(|id| target::slot(n, k as u8, id))));
+        if !eq {
+            own.extend((0..3).flat_map(|b| [target::EQ_GAIN, target::EQ_FREQ, target::EQ_WIDTH].map(|id| target::mixer(n, id + b))));
+        }
+    }
     let mut p = crate::rack::play_project(s);
     for a in &mut p.automations {
         a.targets.retain(|t| !own.contains(t));
@@ -270,37 +315,90 @@ fn freeze(app: &mut App, t: u16) -> String {
         } else if m.index == n {
             (m.enabled, m.volume, m.pan, m.stereo_separation, m.polarity, m.swap) = (true, None, None, None, false, false);
             (m.routes, m.send_levels, m.audio_in, m.audio_out) = (vec![0], Vec::new(), -1, -1);
+            m.slot_on[slots..].fill(false);
+            if !machines {
+                (m.lune.tape, m.lune.sum) = (0, 0);
+            }
+            if !eq {
+                m.eq = os_model::EQ_DEFAULT;
+            }
         } else {
             m.routes.retain(|&r| r != 0);
         }
     }
     let dir = pl::render_dir(s);
-    let file = match std::fs::create_dir_all(&dir).and_then(|()| pl::claim_render(&dir, "Frozen")) {
+    let file = match std::fs::create_dir_all(&dir).and_then(|()| pl::claim_render(&dir, if depth == 0 { "Bounce" } else { "Frozen" })) {
         Ok(f) => f,
         Err(e) => return format!("Freeze: {e}"),
     };
     let stem = file.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let job = pl::render_job(s, &dir, &stem, end, true);
-    app.playlist_render = Some(Render::Freeze { rows, mixer: n, file });
+    app.playlist_render = Some(Render::Freeze { rows, mixer: n, file, to: depth });
     app.start_export_of(job, p, true);
-    format!("Freezing {name}...")
+    format!("{} {name}...", if depth == 0 { "Bouncing" } else { "Freezing" })
 }
 
-/// The render of mixer track `n` is done: it takes the place of what `rows` played.
-pub fn freeze_place(s: &mut State, rows: &[u16], n: u16, file: &std::path::Path) -> String {
+/// The render of mixer track `n` is done: it takes the place of what `rows` played, in clips around its silences.
+pub fn freeze_place(s: &mut State, rows: &[u16], n: u16, file: &std::path::Path, to: u8) -> String {
     let path = file.to_string_lossy().into_owned();
     if s.session.samples.wave(&s.session.settings, &path).is_none() {
         return format!("Freeze: could not read back {}", file.display());
     }
-    mx::track_ids(s);
-    let Some(id) = mx::id_of(s, n) else { return "Freeze: its mixer track is gone".into() };
+    if mx::track(&s.session, n).is_none() {
+        return "Freeze: its mixer track is gone".into();
+    }
     let k = (1..).find(|k| !(0..pl::TRACKS).any(|t| versions(s, t).now.starts_with(&format!("{FROZEN}{k}: ")))).unwrap_or(1);
-    let mut c: Vec<Command> = rows.iter().map(|&t| Command::TrackVersion { track: t + 1, change: Op::New, name: format!("{FROZEN}{k}: {}", shown(versions(s, t))) }).collect();
-    c.push(Command::AddAudioClip { path, track: rows[0] + 1, position: 0, mixer: Some(id) });
-    c.push(lune_of(id, |l| l.frozen = Some(true)));
-    match crate::control_ui::command(s, "Freeze", None, c) {
-        Ok(_) => format!("{} is frozen", mx::name(&s.session, n)),
-        Err(e) => format!("Freeze: {e}"),
+    let now: Vec<(u16, String)> = rows.iter().map(|&t| (t, format!("{FROZEN}{k}: {}", shown(versions(s, t))))).collect();
+    crate::control_ui::edit(s, "Freeze", crate::control::command::Region::Project, |s| {
+        for (t, name) in &now {
+            if let Err(e) = crate::edit::versions::change(&mut s.session, *t, Op::New, name) {
+                return format!("Freeze: {e}");
+            }
+        }
+        if let Some(i) = ed::add_audio_clip_on(&mut s.session, &path, rows[0], 0, Some(n), None) {
+            let c = clips(&s.session)[i];
+            if let Some(parts) = loud(s, &c, QUIET) {
+                cut(s, c, &parts);
+            }
+        }
+        if let Some(m) = crate::edit::mixer::track_mut(&mut s.session, n) {
+            m.lune.frozen = to;
+        }
+        crate::edit::mixer::changed(&mut s.session);
+        format!("{} is frozen", mx::name(&s.session, n))
+    })
+}
+
+/// The render of all of mixer track `n` but its fader is done: it goes on a playlist track and a mixer track of its own,
+/// with the same fader and the same ways out, and `rows` are muted.
+pub fn bounce_place(s: &mut State, rows: &[u16], n: u16, file: &std::path::Path) -> String {
+    let path = file.to_string_lossy().into_owned();
+    if s.session.samples.wave(&s.session.settings, &path).is_none() {
+        return format!("Bounce: could not read back {}", file.display());
+    }
+    let Some(row) = crate::track_links::new_track(&s.session) else { return "Bounce: no free track in the arranger".into() };
+    mx::track_ids(s);
+    let Some(m) = mx::track(&s.session, n).cloned() else { return "Bounce: its mixer track is gone".into() };
+    let name = format!("{} bounce", mx::name(&s.session, n));
+    let level = |d: u16| m.send_levels.iter().find(|l| l.0 == d).map_or(0.8, |l| l.1);
+    let sends: Vec<(u32, f64)> = m.routes.iter().filter_map(|&d| Some((mx::id_of(s, d)?, level(d)))).collect();
+    let master = mx::id_of(s, 0);
+    let (title, muted) = (name.clone(), rows.to_vec());
+    let then = move |_: &State, r: &[serde_json::Value]| {
+        let id = r.first().and_then(|v| v["track"].as_u64()).unwrap_or(0) as u32;
+        let mut set = Command::set_track(id);
+        if let Command::SetTrack { name, volume, pan, stereo, audio_out, .. } = &mut set {
+            (*name, *volume, *pan, *stereo, *audio_out) = (Some(title.clone()), m.volume, m.pan, m.stereo_separation, Some(m.audio_out));
+        }
+        let mut c = vec![set, Command::AddAudioClip { path, track: row + 1, position: 0, mixer: Some(id) }, row_of(row, Some(title), None)];
+        c.extend(master.filter(|d| !sends.iter().any(|s| s.0 == *d)).map(|to| Command::SetSend { from: id, to, level: None }));
+        c.extend(sends.into_iter().map(|(to, v)| Command::SetSend { from: id, to, level: Some(v) }));
+        c.extend(muted.into_iter().map(|t| row_of(t, None, Some(false))));
+        c
+    };
+    match crate::control_ui::command_then(s, "Bounce", vec![Command::AddTrack { at: None }], then) {
+        Ok(_) => format!("{name}: on track {}, what it was made from is muted", row + 1),
+        Err(e) => format!("Bounce: {e}"),
     }
 }
 
@@ -321,21 +419,33 @@ fn thaw(s: &mut State, t: u16) -> String {
         ClipSource::Channel(n) => p.channel(n).filter(|c| c.kind == ChannelKind::AudioClip),
         ClipSource::Pattern(_) => None,
     };
-    c.extend(clips(&s.session).iter().filter(|c| rows.contains(&c.track)).filter_map(audio).map(|ch| Command::DeleteChannel { channel: ch.id.0 }));
+    let mut renders: Vec<u32> = clips(&s.session).iter().filter(|c| rows.contains(&c.track)).filter_map(audio).map(|ch| ch.id.0).collect();
+    renders.sort_unstable();
+    renders.dedup();
+    c.extend(renders.into_iter().map(|channel| Command::DeleteChannel { channel }));
     let still: Vec<u16> = clips(&s.session).iter().filter(|c| !rows.contains(&c.track) && frozen(s, c.track)).filter_map(audio).map(|ch| ch.mixer_track).collect();
-    let live: Vec<&MixerTrack> = p.mixer.iter().filter(|m| m.lune.frozen && !still.contains(&m.index)).collect();
+    let live: Vec<&MixerTrack> = p.mixer.iter().filter(|m| m.lune.frozen != 0 && !still.contains(&m.index)).collect();
     let name = live.first().map_or_else(|| track_name(&s.session, t), |m| mx::name(&s.session, m.index));
-    c.extend(live.iter().map(|m| lune_of(m.id.0, |l| l.frozen = Some(false))));
+    c.extend(live.iter().map(|m| lune_of(m.id.0, |l| l.frozen = Some(0))));
     match crate::control_ui::command(s, "Unfreeze", None, c) {
         Ok(_) => format!("{name} plays live again"),
         Err(e) => format!("Unfreeze: {e}"),
     }
 }
 
+/// Playlist track `t` named `name`, and on or off.
+fn row_of(t: u16, title: Option<String>, on: Option<bool>) -> Command {
+    let mut c = Command::set_playlist_track(t + 1);
+    if let Command::SetPlaylistTrack { name, enabled, .. } = &mut c {
+        (*name, *enabled) = (title, on);
+    }
+    c
+}
+
 /// What of a `Command::SetLune` this file sets.
 #[derive(Default)]
 struct Set {
-    frozen: Option<bool>,
+    frozen: Option<u8>,
     cue: Option<bool>,
     group: Option<u8>,
 }
@@ -460,18 +570,7 @@ fn strip_silence(app: &mut App, db: i32) -> Option<String> {
     pl::arr_edit(s, "Strip silence", |s| {
         for (id, parts) in found {
             let Some(c) = clips(&s.session).iter().find(|c| c.id.0 == id).copied() else { continue };
-            for t in parts.iter().flat_map(|p| [p.0, p.1]).filter(|&t| t > c.position && t < c.end()) {
-                ed::slice(&mut s.session, t, c.track, c.track);
-            }
-            let all = clips(&s.session);
-            let quiet: Vec<usize> = (0..all.len())
-                .filter(|&i| {
-                    let p = &all[i];
-                    p.track == c.track && p.source == c.source && p.position >= c.position && p.end() <= c.end() && !parts.iter().any(|x| p.position < x.1 && p.end() > x.0)
-                })
-                .collect();
-            gone += quiet.len();
-            pl::remove(s, quiet);
+            gone += cut(s, c, &parts);
         }
     });
     app.state.playlist.sel.clear();
@@ -482,6 +581,23 @@ fn strip_silence(app: &mut App, db: i32) -> Option<String> {
         return Some(format!("Strip silence: nothing under {db} dB there"));
     }
     Some(format!("Strip silence: {gone} silence{} taken out", if gone == 1 { "" } else { "s" }))
+}
+
+/// Clip `c` cut around `parts`, the rest gone: how many pieces.
+fn cut(s: &mut State, c: Clip, parts: &[(u32, u32)]) -> usize {
+    for t in parts.iter().flat_map(|p| [p.0, p.1]).filter(|&t| t > c.position && t < c.end()) {
+        ed::slice(&mut s.session, t, c.track, c.track);
+    }
+    let all = clips(&s.session);
+    let quiet: Vec<usize> = (0..all.len())
+        .filter(|&i| {
+            let p = &all[i];
+            p.track == c.track && p.source == c.source && p.position >= c.position && p.end() <= c.end() && !parts.iter().any(|x| p.position < x.1 && p.end() > x.0)
+        })
+        .collect();
+    let gone = quiet.len();
+    pl::remove(s, quiet);
+    gone
 }
 
 /// Where audio clip `c` plays above `db`, in ticks. None: not an audio clip played forwards.
@@ -673,11 +789,11 @@ mod tests {
         m.eq[1] = [900, 30000, 20000];
         (m.lune.tape, m.lune.tape_drive) = (2, 80);
         let (before, was) = (heard(&a), a.state.session.project.clone());
-        let said = run(&mut a, TCmd::Freeze(1)).unwrap();
+        let said = run(&mut a, TCmd::Freeze(1, ALL)).unwrap();
         assert!(said.starts_with("Freezing"), "{said}");
         let said = done(&mut a);
         assert!(said.ends_with("is frozen"), "{said}");
-        assert!(frozen(&a.state, 0) && frozen(&a.state, 1) && !frozen(&a.state, 2) && a.state.session.project.mixer[1].lune.frozen);
+        assert!(frozen(&a.state, 0) && frozen(&a.state, 1) && !frozen(&a.state, 2) && a.state.session.project.mixer[1].lune.frozen == ALL);
         assert_eq!((at(&a, 0).len() + at(&a, 1).len(), at(&a, 2).len()), (1, 1), "one render");
         let after = heard(&a);
         let n = before.len().min(after.len());
@@ -686,12 +802,46 @@ mod tests {
         assert!(top > 0.05 && off < top * 0.02, "{off} of {top}");
         assert_eq!(run(&mut a, TCmd::New(0, false)).as_deref(), Some(FROZEN_FIRST));
 
-        let said = run(&mut a, TCmd::Freeze(0)).unwrap();
+        let said = run(&mut a, TCmd::Freeze(0, ALL)).unwrap();
         assert!(said.ends_with("plays live again"), "{said}");
         assert_eq!((at(&a, 0).len(), at(&a, 1).len()), (1, 1));
-        assert!(!a.state.session.project.mixer.iter().any(|m| m.lune.frozen));
+        assert!(!a.state.session.project.mixer.iter().any(|m| m.lune.frozen != 0));
         assert_eq!(a.state.session.project.channels.len(), was.channels.len(), "the render's channel is gone");
         assert_eq!(heard(&a), before);
+
+        // Up to its tape, its equaliser still live; then bounced, with what it was made from muted: the same sound.
+        let same = |a: &App, what: &str| {
+            let after = heard(a);
+            let off = before.iter().zip(&after).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+            assert!(off < top * 0.02, "{what}: {off} of {top}");
+        };
+        run(&mut a, TCmd::Freeze(0, 3));
+        assert!(done(&mut a).ends_with("is frozen"));
+        assert_eq!(a.state.session.project.mixer[1].lune.done(), (true, 0, false));
+        same(&a, "frozen up to its tape");
+        a.undo_key(false);
+        assert!(!frozen(&a.state, 0) && heard(&a) == before, "one step");
+        run(&mut a, TCmd::Bounce(0));
+        let said = done(&mut a);
+        assert!(said.starts_with("Bus 1 bounce"), "{said}");
+        let ses = &a.state.session;
+        assert_eq!([0, 1, 2, 3].map(|t| track_on(ses, t)), [false, false, true, true]);
+        let to = ses.project.channels.last().unwrap().mixer_track;
+        assert_eq!((at(&a, 3).len(), mx::name(ses, to), mx::track(ses, to).unwrap().volume), (1, "Bus 1 bounce".to_string(), Some(0.6)));
+        same(&a, "bounced");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A render is cut around its silences, and its pieces go together when it plays live again.
+    #[test]
+    fn a_frozen_track_is_cut_around_its_silences() {
+        let (mut a, dir) = app("gel-coupe", |d| vec![(tone(d, "Un.wav", &[(0.5, 0.3), (3.0, 0.0), (0.5, 0.3)]), 0, 0, 1)]);
+        let (before, channels) = (heard(&a), a.state.session.project.channels.len());
+        run(&mut a, TCmd::Freeze(0, ALL));
+        let said = done(&mut a);
+        assert_eq!(at(&a, 0).len(), 2, "{said} {:?}", clips(&a.state.session));
+        run(&mut a, TCmd::Freeze(0, ALL));
+        assert_eq!((heard(&a), a.state.session.project.channels.len()), (before, channels));
         let _ = std::fs::remove_dir_all(dir);
     }
 

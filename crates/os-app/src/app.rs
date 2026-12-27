@@ -1279,6 +1279,8 @@ pub struct State {
     /// The main toolbar's snap, which the editors' Main follows (spec: ui/global-snap.md).
     pub global_snap: crate::snap::Global,
     pub lune: crate::lune::Lune,
+    /// The clip to show in the ARA plugin just added to this mixer track (`crate::ara_ui`).
+    pub ara_show: Option<(u16, u64)>,
     /// The windows and the browser of the interface not in use.
     pub away: Option<crate::lune::Place>,
     pub pat_ui: crate::patterns::PatternUi,
@@ -1753,6 +1755,7 @@ impl App {
                 piano: PianoState::default(),
                 playlist: crate::playlist::PlaylistState { row_h: crate::lune::row_h(crate::lune::kept(), crate::playlist::ROW_H), tool: crate::lune::first_tool(crate::lune::kept()), ..Default::default() },
                 global_snap: Default::default(),
+                ara_show: None,
                 lune: crate::lune::Lune::load(),
                 away: None,
                 pat_ui: Default::default(),
@@ -1854,10 +1857,8 @@ impl App {
             device_opens: 0,
         };
         // The snap settings are program settings, kept in the user folder (spec: ui/global-snap.md §6).
-        let snap = crate::snap::load();
-        app.state.global_snap = snap.global;
-        app.state.piano.snap = snap.piano;
-        app.state.playlist.snap = snap.playlist;
+        let snap = crate::snap::load(app.state.lune.on);
+        crate::snap::apply(&mut app.state, snap);
         crate::project_info_ui::created(&mut app.state);
         app.mark_saved();
         if let Some(p) = path {
@@ -1902,6 +1903,9 @@ impl App {
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if ext == "mid" || ext == "midi" {
             return self.midi_file_chosen(path, false);
+        }
+        if ext == crate::aaf_ui::EXT {
+            return crate::aaf_ui::open(self, &path);
         }
         // A zipped project is unzipped beside itself, then its project file opens (`crate::zipped`).
         if ext == "zip" {
@@ -2203,6 +2207,7 @@ impl App {
                 self.offer_new_form();
             }
             Next::OpenDialog => self.open_dialog(),
+            Next::AafDialog => crate::aaf_ui::dialog(self),
             Next::Open(p) => self.open(p),
             Next::ImportMidi(p) => self.import_pending(p),
             Next::Revert(b) => self.revert_from(b),
@@ -2303,6 +2308,16 @@ impl App {
             Then::ExportZip => {
                 if let Some(p) = file {
                     crate::zipped_ui::export(self, p);
+                }
+            }
+            Then::OpenFst(n) => {
+                if let Some(p) = file {
+                    self.state.message = crate::fst_ui::chosen(self, n, p);
+                }
+            }
+            Then::ExportFlp => {
+                if let Some(p) = file {
+                    crate::flp_export::export(self, p);
                 }
             }
             Then::ExportReplace => self.export_replace(reply == crate::dialog::Reply::Button(crate::dialog::Answer::Yes)),
@@ -2534,7 +2549,7 @@ impl App {
     fn open_dialog(&mut self) {
         let start = self.state.session.path.as_ref().and_then(|p| p.parent().map(std::path::Path::to_path_buf));
         let dlg = crate::filedlg::FileDlg::new(crate::filedlg::Mode::Open, "Open project", "project", crate::dialog::Then::OpenProject)
-            .filter("ONIRIQUE Studio project", &["onir", "lemon", "flp", "zip"])
+            .filter("ONIRIQUE Studio project", &["onir", "lemon", "flp", "zip", crate::aaf_ui::EXT])
             .start(start.as_deref());
         self.file_dialog(dlg);
     }
@@ -2661,6 +2676,7 @@ impl App {
             self.sync_drums();
             self.sync_soundfont();
             self.sync_native();
+            crate::ara_ui::tick(self);
         }
         self.host(crate::control::host::sample_loads);
         // A native generator waits for its first check in a child process (`Plugins::instrument_ready`).
@@ -4825,7 +4841,10 @@ impl App {
         // A drop accepts an Info box or a browser folder cell being edited, as a click does.
         crate::project_info_ui::accept_info(&mut self.state);
         crate::search_folders::commit(&mut self.state);
-        if crate::project_files::is_project(&path) || ext == "zip" {
+        if crate::aaf_ui::is_luna(self, &path) {
+            return;
+        }
+        if crate::project_files::is_project(&path) || ext == "zip" || ext == crate::aaf_ui::EXT {
             return self.ask_discard("opening another project", crate::dialog::Next::Open(path));
         }
         // A MIDI file is imported as FILE ▸ Import ▸ MIDI file does (spec: ui/midi-files.md §10.6).
@@ -6824,7 +6843,7 @@ impl App {
     fn zoom_set(&mut self, t: Scroll, z: f32) {
         match t {
             Scroll::PianoX => self.state.piano.px_per_beat = z.clamp(6.0, 1600.0),
-            Scroll::PlaylistX => self.state.playlist_bar_w = z.clamp(4.0, 600.0),
+            Scroll::PlaylistX => self.state.playlist_bar_w = crate::playlist::zoom(z),
             _ => {}
         }
     }
@@ -8166,9 +8185,9 @@ impl App {
             // eases (`crate::smooth`): a notch during its ease zooms on from where it is going.
             _ if pl_area && (ctrl || (!shift && matches!(area, Some(Action::PlRuler | Action::PlMarkers)))) => {
                 let gx = self.pl_grid.map_or(481.0, |g| g.x);
-                let bar = (s.playlist_scroll.0 + x - gx) / s.playlist_bar_w;
-                s.playlist_bar_w = (zoom_from * 1.25f32.powf(dy + dx)).clamp(4.0, 600.0);
-                s.playlist_scroll.0 = (bar * s.playlist_bar_w - (x - gx)).max(0.0);
+                let bar = (f64::from(s.playlist_scroll.0) + f64::from(x - gx)) / f64::from(s.playlist_bar_w);
+                s.playlist_bar_w = crate::playlist::zoom(zoom_from * crate::playlist::zoom_step(zoom_from).powf(dy + dx));
+                s.playlist_scroll.0 = (bar * f64::from(s.playlist_bar_w) - f64::from(x - gx)).max(0.0) as f32;
                 Some(Win::Playlist)
             }
             // Shift+wheel over the track headers moves the selected track (spec: ui/playlist.md §6).
@@ -9957,6 +9976,7 @@ impl App {
             // Theme import (spec: ui/flstheme.md): pick a .flstheme, starting in FL's theme folder when installed.
             MenuCmd::Settings(tab) => self.open_settings(tab),
             MenuCmd::ExportZip => crate::zipped_ui::export_dialog(self),
+            MenuCmd::ExportFlp => crate::flp_export::dialog(self),
             MenuCmd::SessionApp => self.open_session_app(),
             MenuCmd::ExportGroups => crate::group_export::ask_folder(self),
             // ADD > Sampler: a new Lemon Sampler channel at the bottom of the rack (spec: ui/plugin-menu.md §1).
@@ -20803,13 +20823,13 @@ mod tests {
         let loud = |a: &App| os_engine::Engine::new(&crate::rack::play_project(&a.state), &mut os_engine::SampleLibrary::default(), 44100, PlayMode::Song).render_all(512).iter().any(|v| v.abs() > 0.01);
         let rows = |a: &App| crate::playlist::clips(&a.state.session).iter().map(|c| (c.track, matches!(c.source, os_model::ClipSource::Pattern(_)))).collect::<Vec<_>>();
         assert!(!loud(&app));
-        run(&mut app, TCmd::Freeze(0));
+        run(&mut app, TCmd::Freeze(0, crate::lune_tracks::ALL));
         let said = finish_playlist_render(&mut app);
         assert!(frozen(&app.state, 0), "{said}");
         assert_eq!(rows(&app), [(0, false)], "the render, on the instrument's track");
         assert!(loud(&app), "without the plugin");
         let file = app.state.session.project.channels.last().unwrap().sample_path.clone().unwrap();
-        run(&mut app, TCmd::Freeze(0));
+        run(&mut app, TCmd::Freeze(0, crate::lune_tracks::ALL));
         assert_eq!(rows(&app), [(0, true)]);
         assert!(!loud(&app));
         let _ = std::fs::remove_file(file);
@@ -21581,16 +21601,6 @@ mod tests {
             (x0 as u32..x1 as u32).find(|&x| self.shows(x as f32, y) > 0).expect("a clip on the row") as f32
         }
 
-        /// The last such column, one past it.
-        fn right_of(&self, x0: f32, x1: f32, y: f32) -> f32 {
-            (x0 as u32..x1 as u32).rfind(|&x| self.shows(x as f32, y) > 0).expect("a clip on the row") as f32 + 1.0
-        }
-
-        /// The first row in `y0..y1` with something on the empty playlist, in column `x`.
-        fn top_of(&self, y0: f32, y1: f32, x: f32) -> f32 {
-            (y0 as u32..y1 as u32).find(|&y| self.shows(x, y as f32) > 0).expect("a clip in the column") as f32
-        }
-
         /// A drag of clip 0 from (x, y) is under way.
         fn drag_move(&mut self, x: f32, y: f32, alt: bool) {
             let orig = vec![(0, crate::edit::playlist::clips(&self.app.state.session)[0])];
@@ -21746,10 +21756,10 @@ mod tests {
         crate::anim::set_clock(false);
     }
 
-    /// A scroll during a ripple or a clip's glide repaints: what they draw is no part of what the frame's pixels can
-    /// carry along. With neither, pixels move again.
+    /// A scroll during a ripple repaints: what it draws is no part of what the frame's pixels can carry along. Without
+    /// one, pixels move again.
     #[test]
-    fn a_scroll_repaints_under_a_ripple_and_a_glide() {
+    fn a_scroll_repaints_under_a_ripple() {
         use crate::playlist as pl;
         let Some(mut b) = ClipBench::new() else { return };
         let scrolled = |b: &mut ClipBench, what: &str| {
@@ -21777,156 +21787,66 @@ mod tests {
             b.step("the ripple after the scroll");
         }
         assert!(scrolled(&mut b, "a scroll after the ripple"), "with no ripple they are");
-        // The clip left is dragged a bar, and let go.
-        b.app.state.playlist_scroll = (0.0, 0.0);
-        b.set(vec![other]);
-        let r = b.g.clip_rect(&other);
-        b.drag_move(r.x + 10.0, r.y + 25.0, false);
-        b.app.mouse_move(r.x + 10.0 + b.g.bar_w, r.y + 25.0);
-        b.app.mouse_up();
-        b.step("the glide");
-        assert!(b.app.animating(), "it is on its way");
-        assert!(!scrolled(&mut b, "a scroll during the glide"), "a glide's pixels aren't moved");
-        while b.app.animating() {
-            b.step("the glide after the scroll");
-        }
         crate::anim::set_clock(false);
     }
 
-    /// A clip the magnet moved is there at once, and drawn on its way there, at every level but Off and with Smoothing
-    /// above 0 (spec: ui/animations.md §4.10; FL's jumps).
+    /// A clip the magnet moved is drawn there at once, as FL's: it steps, it does not slide.
     #[test]
-    fn snapped_clips_glide_to_their_place() {
-        use crate::anim::{set_level, Level};
+    fn snapped_clips_jump_to_their_place() {
         use crate::playlist as pl;
-        use crate::prefs::{set_slider, SMOOTHING};
         let Some(mut b) = ClipBench::new() else { return };
         let start = b.pattern_clip();
         let (r0, r1) = (b.g.clip_rect(&start), b.g.clip_rect(&os_model::Clip { position: 2 * b.bar, ..start }));
         let y = r0.y + 25.0;
-        let run = |b: &mut ClipBench| {
-            b.set(vec![start]);
-            b.drag_move(r0.x + 10.0, y, false);
-            b.app.mouse_move(r0.x + 10.0 + b.g.bar_w, y);
-            assert_eq!(pl::clips(&b.app.state.session)[0].position, 2 * b.bar, "the clip is there at once");
-            let seen = b.frames("the glide", |b| b.left_of(r0.x - 2.0, r1.right(), y));
-            b.app.mouse_up();
-            seen
-        };
-        for level in [Level::Playful, Level::Polished, Level::Subtle] {
-            set_level(level);
-            let seen = run(&mut b);
-            assert!(seen[0] > r0.x && seen[0] < r1.x, "{level:?}: on its way on the first frame: {seen:?}");
-            assert!(seen.windows(2).all(|w| w[1] >= w[0]), "{level:?}: toward its place: {seen:?}");
-            assert_eq!(*seen.last().unwrap(), r1.x, "{level:?}: and there: {seen:?}");
-            assert!((5..=13).contains(&seen.len()), "{level:?}: quickly: {seen:?}");
-        }
-        set_level(Level::Off);
-        assert_eq!(run(&mut b), [r1.x], "at Off it jumps");
-        set_level(Level::Playful);
-        set_slider(&SMOOTHING, 0);
-        assert_eq!(run(&mut b), [r1.x], "at Smoothing 0 it jumps");
-        set_slider(&SMOOTHING, 128);
+        b.set(vec![start]);
+        b.drag_move(r0.x + 10.0, y, false);
+        b.app.mouse_move(r0.x + 10.0 + b.g.bar_w, y);
+        assert_eq!(pl::clips(&b.app.state.session)[0].position, 2 * b.bar);
+        let seen = b.frames("the jump", |b| b.left_of(r0.x - 2.0, r1.right(), y));
+        b.app.mouse_up();
+        assert_eq!(seen, [r1.x]);
         crate::anim::set_clock(false);
     }
 
-    /// A clip that jumps further than it is wide passes over what the drag's own damage doesn't cover.
+    /// Ctrl and the left button on the ruler select the part to loop, with the clips in it; a click with Ctrl clears it.
+    /// Zoomed all the way in, single samples show and a place in the song stays under the mouse.
     #[test]
-    fn a_long_snap_paints_the_way() {
-        let Some(mut b) = ClipBench::new() else { return };
-        let start = os_model::Clip::new(0, b.bar / 4, 3, os_model::ClipSource::Pattern(1));
-        let r0 = b.g.clip_rect(&start);
-        let y = r0.y + 25.0;
-        b.set(vec![start]);
-        b.drag_move(r0.x + 2.0, y, false);
-        b.app.mouse_move(r0.x + 2.0 + 3.0 * b.g.bar_w, y);
-        let to = b.g.clip_rect(&crate::edit::playlist::clips(&b.app.state.session)[0]);
-        let seen = b.frames("the long glide", |b| b.left_of(r0.x, to.right() + 1.0, y));
-        b.app.mouse_up();
-        assert!(seen[0] > r0.right() && seen[0] < to.x - to.w, "the first frame is between the two: {seen:?} of {} to {}", r0.x, to.x);
-        crate::anim::set_clock(false);
-    }
-
-    /// With no magnet (Alt) a clip stays with the mouse sideways, with none of the delay a glide would give. A track is
-    /// always a step, so that still glides.
-    #[test]
-    fn a_clip_without_a_magnet_stays_with_the_mouse() {
-        use crate::playlist as pl;
-        let Some(mut b) = ClipBench::new() else { return };
-        let start = b.pattern_clip();
-        let r0 = b.g.clip_rect(&start);
-        let y = r0.y + 25.0;
-        b.set(vec![start]);
-        b.drag_move(r0.x + 10.0, y, true);
-        b.app.mouse_move(r0.x + 10.0 + 37.0, y);
-        let r1 = b.g.clip_rect(&pl::clips(&b.app.state.session)[0]);
-        assert!(r1.x > r0.x + 30.0, "it moved: {} to {}", r0.x, r1.x);
-        let seen = b.frames("the Alt drag", |b| b.left_of(r0.x - 2.0, r1.right(), y));
-        assert_eq!(seen, [r1.x.floor()], "it is under the mouse at once");
-        // Two tracks down.
-        let down = os_model::Clip { track: 5, ..pl::clips(&b.app.state.session)[0] };
-        let r2 = b.g.clip_rect(&down);
-        b.app.mouse_move(r0.x + 10.0 + 37.0, y + (r2.y - r1.y));
-        assert_eq!(pl::clips(&b.app.state.session)[0].track, 5, "it moved down");
-        let seen = b.frames("the Alt drag down", |b| b.top_of(r1.y - 2.0, r2.bottom(), r1.cx()));
-        b.app.mouse_up();
-        assert!(seen[0] > r1.y && seen[0] < r2.y, "on its way on the first frame: {seen:?} of {} to {}", r1.y, r2.y);
-        assert_eq!(*seen.last().unwrap(), r2.y, "and there: {seen:?}");
-        b.app.alt = false;
-        crate::anim::set_clock(false);
-    }
-
-    /// In a resize the edge the magnet moved is drawn on its way, and the other stays (spec: ui/animations.md §4.10).
-    #[test]
-    fn a_resized_clips_edge_glides() {
-        use crate::playlist::{self as pl, PlDrag};
-        let Some(mut b) = ClipBench::new() else { return };
-        let start = b.pattern_clip();
-        let r0 = b.g.clip_rect(&start);
-        let y = r0.y + 25.0;
-        let w = b.g.bar_w;
-        // The right edge a bar out.
-        b.set(vec![start]);
-        b.app.mouse_move(r0.right(), y);
-        b.app.drag = Some(Drag::Pl(PlDrag::ResizeR { x0: r0.right(), orig: vec![(0, start)] }));
-        b.app.mouse_move(r0.right() + w, y);
-        assert_eq!(pl::clips(&b.app.state.session)[0].length, 2 * b.bar, "the clip is that long at once");
-        let seen = b.frames("the right edge", |b| (b.left_of(r0.x - 2.0, r0.right() + w + 2.0, y), b.right_of(r0.x - 2.0, r0.right() + w + 2.0, y)));
-        b.app.mouse_up();
-        assert!(seen.iter().all(|e| e.0 == r0.x), "the left edge stays: {seen:?}");
-        assert!(seen[0].1 > r0.right() && seen[0].1 < r0.right() + w, "the right edge is on its way: {seen:?}");
-        assert_eq!(seen.last().unwrap().1, r0.right() + w, "and there: {seen:?}");
-        // The left edge half a bar in.
-        b.set(vec![start]);
-        b.app.mouse_move(r0.x, y);
-        b.app.drag = Some(Drag::Pl(PlDrag::ResizeL { x0: r0.x, orig: vec![(0, start)] }));
-        b.app.mouse_move(r0.x + w / 2.0, y);
-        assert_eq!(pl::clips(&b.app.state.session)[0].position, b.bar + b.bar / 2, "the clip starts there at once");
-        let seen = b.frames("the left edge", |b| (b.left_of(r0.x - 2.0, r0.right() + 2.0, y), b.right_of(r0.x - 2.0, r0.right() + 2.0, y)));
-        b.app.mouse_up();
-        assert!(seen.iter().all(|e| e.1 == r0.right()), "the right edge stays: {seen:?}");
-        assert!(seen[0].0 > r0.x && seen[0].0 < r0.x + w / 2.0, "the left edge is on its way: {seen:?}");
-        assert_eq!(seen.last().unwrap().0, r0.x + w / 2.0, "and there: {seen:?}");
-        crate::anim::set_clock(false);
-    }
-
-    /// A clip drawn with its edges elsewhere keeps its content where it is, as a resize does.
-    #[test]
-    fn a_clip_drawn_with_other_edges_keeps_its_content() {
+    fn the_playlist_loops_and_zooms_as_fls() {
         use crate::playlist as pl;
         use os_model::{Clip, ClipSource};
-        let Some(b) = ClipBench::new() else { return };
-        let s = &b.app.state;
-        let px = |ticks: f32| ticks * b.g.ppt;
-        let c = Clip { window: Some((192.0, 576.0)), ..Clip::new(b.bar, 384, 3, ClipSource::Pattern(1)) };
-        let drawn = pl::with_edges(&s.session, &b.g, &c, px(-96.0), 0.0);
-        assert_eq!((drawn.position, drawn.length, drawn.window), (b.bar - 96, 480, Some((96.0, 576.0))), "the left edge out");
-        let drawn = pl::with_edges(&s.session, &b.g, &c, px(96.0), 0.0);
-        assert_eq!((drawn.position, drawn.length, drawn.window), (b.bar + 96, 288, Some((288.0, 576.0))), "the left edge in");
-        let drawn = pl::with_edges(&s.session, &b.g, &c, 0.0, px(96.0));
-        assert_eq!((drawn.position, drawn.length, drawn.window), (b.bar, 480, Some((192.0, 672.0))), "the right edge out");
-        let drawn = pl::with_edges(&s.session, &b.g, &c, px(-384.0), 0.0);
-        assert_eq!((drawn.position, drawn.window.map(|w| w.0)), (b.bar - 384, Some(0.0)), "no further than the source's start");
+        let Ok(mut c) = Canvas::new(1920, 1080, 1.0) else { return };
+        let (mut app, _, g, bar) = ruler_app(&mut c);
+        pl::arr_mut(&mut app.state.session).clips.extend([0, 1, 4].map(|b| Clip::new(b * bar, bar, 3, ClipSource::Pattern(1))));
+        let ruler = hit_rect(&app, &Action::PlRuler);
+        let at = |t: u32| (g.x_of(t as f32) + 1.0, ruler.cy());
+        app.ctrl = true;
+        app.mouse_move(at(bar).0, at(bar).1);
+        app.mouse_down();
+        app.mouse_move(at(3 * bar).0, at(bar).1);
+        app.mouse_up();
+        assert_eq!((app.state.playlist.range, &app.state.playlist.sel[..]), (Some((bar, 3 * bar)), &[1][..]));
+        app.mouse_down();
+        app.mouse_up();
+        app.ctrl = false;
+        assert_eq!(app.state.playlist.range, None);
+
+        // Bar 60 in the middle of the view, then in by the wheel as far as it goes.
+        crate::prefs::set_slider(&crate::prefs::SMOOTHING, 0);
+        let t = 59 * bar + 7;
+        app.state.playlist_scroll.0 = t as f32 * g.ppt - 400.0;
+        let g = pl::PGeom::new(&app.state, g.grid);
+        app.mouse_move(g.x_of(t as f32), g.grid.y + 200.0);
+        let mut notches = 0;
+        while app.state.playlist_bar_w < 400_000.0 {
+            app.wheel(0.0, 1.0, false, true);
+            notches += 1;
+        }
+        assert!(notches < 30, "{notches}");
+        let g = pl::PGeom::new(&app.state, g.grid);
+        assert!((g.x_of(t as f32) - app.mouse.0).abs() < 60.0, "under the mouse: {} {}", g.x_of(t as f32), app.mouse.0);
+        assert_eq!(pl::grid_ticks(g.ppq, g.bar_w), 1, "a line a tick");
+        crate::prefs::set_slider(&crate::prefs::SMOOTHING, 128);
+        assert_eq!([600.0, 640.0, 2_000.0, 8_000.0].map(|w| pl::grid_ticks(96, w)), [24, 12, 6, 1]);
     }
 
     /// Double-clicking a clip flashes the clips sharing its source: up to a 60 % white tint and back over 400 ms,
@@ -22561,7 +22481,7 @@ mod tests {
         // End zooms on the selection (all clips when none is selected).
         app.state.playlist.sel = vec![pl::clips(&app.state.session).iter().position(|c| c.track == 0 && c.position == 2 * bar).unwrap()];
         app.key(&Key::Named(NamedKey::End), false, false);
-        assert!((app.state.playlist_bar_w - 600.0f32.min(grid.w)).abs() < 0.01, "one bar fills the view: {}", app.state.playlist_bar_w);
+        assert!((app.state.playlist_bar_w - grid.w).abs() < 0.01, "one bar fills the view: {}", app.state.playlist_bar_w);
         assert!((app.state.playlist_scroll.0 - 2.0 * app.state.playlist_bar_w).abs() < 0.01);
         assert_eq!(app.state.playlist.row_h, pl::ROW_MAX, "one selected track fills the view's height (up to the maximum)");
         app.state.playlist.row_h = pl::ROW_H;

@@ -230,13 +230,8 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     }
     // Clips reaching the painted part of the grid (a scrolled-in strip is a small part, see `App::playlist_scrolled`);
     // a clip draws inside its own rect.
-    let gliding = s.motion.borrow().clips_gliding();
-    let count = pl::clips(&s.session).len();
     for (i, c) in pl::clips(&s.session).iter().enumerate() {
-        let glide = if gliding { s.motion.borrow_mut().clip_glide(pl::glide_key(i, count)) } else { None };
-        if let Some(at) = glide {
-            clip_gliding(ui, s, &g, i, c, at);
-        } else if ui.c.visible(g.clip_rect(c).outset(2.0)) {
+        if ui.c.visible(g.clip_rect(c).outset(2.0)) {
             clip_paint(ui, s, &g, i, c);
         }
     }
@@ -767,7 +762,7 @@ fn start_bar(bars: &pl::Bars, start: Option<u32>) -> i32 {
 fn ruler_paint(ui: &mut Ui, s: &State, g: &PGeom, ruler: Rect, f: &FrameInfo) {
     let t = ui.t;
     ui.c.fill_rect(ruler, t.ruler);
-    ui.hit(ruler, Action::PlRuler, if s.lune.on { "Song position; drag along the LOOP row for the loop, click it for none" } else { "Song position (right-drag: time selection)" });
+    ui.hit(ruler, Action::PlRuler, if s.lune.on { "Song position; drag along the LOOP row for the loop, click it for none" } else { "Song position (Ctrl+drag or right-drag: the part to loop; Ctrl+click: none)" });
     ui.c.push_clip(ruler);
     let whole = ruler;
     let mut ruler = ruler;
@@ -808,8 +803,25 @@ fn ruler_paint(ui: &mut Ui, s: &State, g: &PGeom, ruler: Rect, f: &FrameInfo) {
     // not depend on the scroll position, or a scrolled ruler would differ from a repainted one.
     let t0 = ((g.scroll_x - 48.0) / g.ppt).max(0.0) as u32;
     let t1 = ((g.scroll_x + ruler.w) / g.ppt).max(0.0) as u32 + 1;
-    for (b, tick, _) in bars.lines(t0, t1) {
+    // Between the bars' numbers, once there is room: the beats, steps and ticks, as the clock counts them.
+    let within = pl::finest(g.ppq, g.bar_w, if s.lune.on { 64.0 } else { 72.0 });
+    let small = if f64::from(within) * g.ppt64() >= 64.0 { within } else { u32::MAX };
+    for (b, tick, len) in bars.lines(t0, t1) {
         let n = b - sb;
+        let mut at = if n >= 0 && small < len { tick + small * (t0.saturating_sub(tick) / small).max(1) } else { u32::MAX };
+        while at < (tick + len).min(t1) {
+            let (x, d) = (g.x_of(at as f32), at - tick);
+            ui.c.fill_rect(Rect::new(x, ruler.bottom() - 5.0, 1.0, 5.0), t.ruler_text.with_alpha(120));
+            let label = if s.lune.on {
+                let (beat, rest) = (d / g.ppq + 1, d % g.ppq);
+                if rest == 0 { format!("{}.{beat}", n + 1) } else { format!("{}.{beat}.{rest}", n + 1) }
+            } else {
+                let step = (g.ppq / 4).max(1);
+                format!("{}:{:02}:{:02}", n + 1, d / step + 1, d % step)
+            };
+            ui.c.text(Font::new(11), x + 3.0, ruler.bottom() - 15.0, t.ruler_text.with_alpha(150), &label);
+            at += small;
+        }
         if n < 0 || n % every != 0 {
             continue;
         }
@@ -934,7 +946,7 @@ fn lune_lane(ui: &mut Ui, s: &State, g: &PGeom, l: &super::lune::Rulers, f: &Fra
 /// The thin lines of the grid through a clip's body, on the quarters or their divisions, whichever has room.
 fn beat_lines(ui: &mut Ui, g: &PGeom, body: &Body) {
     let Some(area) = ui.c.paint_bounds() else { return };
-    let ppt = f64::from(g.ppt);
+    let ppt = g.ppt64();
     let ppq = f64::from(g.ppq.max(1));
     let Some(step) = [0.25, 0.5, 1.0, 4.0, 16.0].into_iter().map(|k| k * ppq).find(|t| t * ppt >= 7.0) else { return };
     let zero = g.x64(0.0);
@@ -1058,25 +1070,6 @@ fn grid_lines(ui: &mut Ui, s: &State, g: &PGeom, bars: &pl::Bars, sb: i32) {
 fn offset(c: Color, d: i16) -> Color {
     let f = |v: u8| (i16::from(v) + d).clamp(0, 255) as u8;
     Color { r: f(c.r), g: f(c.g), b: f(c.b), a: c.a }
-}
-
-/// A clip on its way to where the magnet put it: its left edge, right edge and top are `at` px from their places
-/// (spec: ui/animations.md §4.10). Only the drawing moves: the clip is already there.
-fn clip_gliding(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip, (left, right, down): (f32, f32, f32)) {
-    let r = g.clip_rect(c);
-    let drawn = Rect::span(r.x + left, r.right() + right, r.y + down, r.bottom() + down);
-    s.motion.borrow_mut().live(r.union(&drawn).outset(2.0).intersect(&g.grid));
-    if !ui.c.visible(drawn.outset(2.0)) {
-        return;
-    }
-    let mut at = g.clone();
-    at.scroll_y -= down;
-    if (left - right).abs() < 0.01 {
-        at.scroll_x -= left;
-        clip_paint(ui, s, &at, i, c);
-    } else {
-        clip_paint(ui, s, &at, i, &pl::with_edges(&s.session, g, c, left, right));
-    }
 }
 
 /// Deleted clips rippling away (spec: ui/animations.md §4.10): a rounded shape in the clip's title colour, lifted
@@ -1391,7 +1384,7 @@ fn pattern_notes(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, n: u16, body: Body
     // Only the notes reaching the painted part of the body.
     let Some(area) = ui.c.paint_bounds() else { return };
     let (x_min, x_max) = (area.x.max(br.x), area.right().min(br.right()));
-    let ppt = f64::from(g.ppt);
+    let ppt = g.ppt64();
     for note in &p.notes {
         let pos = f64::from(note.position);
         let len = f64::from(if note.length == 0 { step } else { note.length });
@@ -1425,7 +1418,7 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
     // ui/audio-clip-pitch-reverse.md "What the owner sees").
     let (w0, w1) = pl::window(&s.session, c);
     let rev = c.reversed();
-    let ppt = f64::from(g.ppt);
+    let ppt = g.ppt64();
     let ms_per_tick = pl::to_src(&s.session, c.source, 1.0) * pl::clip_pitch_speed(&s.session, c);
     // The sample's millisecond `d` px into the body, or `None` past the window.
     let at = move |d: f64| -> Option<f64> {
@@ -1465,11 +1458,25 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
         }
         k
     };
+    // Closer than the peaks tell, the samples themselves: a line through them.
+    let close = (px / ppt * ms_per_tick * frames_per_ms < w.per as f64).then(|| s.session.samples.close(&s.session.settings, &path)).flatten();
     // Peaks from `da` to `db` px into the body.
     let range = |da: f64, db: f64| -> Option<(f32, f32)> {
         let ms_a = at(da)?;
         let ms_b = at(db).unwrap_or(if rev { w0 } else { w1 });
         let (ms_a, ms_b) = (ms_a.min(ms_b), ms_a.max(ms_b));
+        if let Some(smp) = &close {
+            let (fa, fb) = ((ms_a * frames_per_ms).max(0.0), (ms_b * frames_per_ms).max(0.0));
+            let last = smp.left.len().min(smp.right.len()).checked_sub(1).filter(|&n| fa <= n as f64)?;
+            let v = |i: usize| (smp.left[i.min(last)] + smp.right[i.min(last)]) * 0.5;
+            let on = |f: f64| {
+                let (i, k) = (f as usize, f.fract() as f32);
+                v(i) * (1.0 - k) + v(i + 1) * k
+            };
+            let ends = [on(fa), on(fb)];
+            let within = (fa as usize + 1..=(fb as usize).min(last)).map(v);
+            return Some(within.chain(ends).fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x))));
+        }
         let fa = (ms_a * frames_per_ms).max(0.0) as usize / w.per;
         let fb = ((ms_b * frames_per_ms).max(0.0) as usize / w.per).max(fa + 1);
         if fa >= w.peaks.len() {
@@ -1494,9 +1501,10 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
             (yt, yb) = (yt.max(mid - amp), yb.min(mid + amp));
         }
         // Keep a hairline where the column is flat (a DC sample, silence).
-        if yb - yt < 0.7 {
+        let thin = if close.is_some() { 1.3 } else { 0.7 };
+        if yb - yt < thin {
             let m = (yt + yb) / 2.0;
-            (yt, yb) = (m - 0.35, m + 0.35);
+            (yt, yb) = (m - thin / 2.0, m + thin / 2.0);
         }
         let (yt, yb) = (pl::snap(yt), pl::snap(yb));
         let xm = pl::snap((x + px * 0.5).min(x1));
@@ -1684,7 +1692,7 @@ fn curve(ui: &mut Ui, s: &State, g: &PGeom, i: usize, c: &Clip, ch: u16, edges: 
     // The beat under content x (measured from the clip's start, as `pl::beat_at`).
     let (w0, _) = pl::window(&s.session, c);
     let clip_x = g.x64(f64::from(c.position));
-    let beat = |x: f64| w0 + (x - clip_x) / f64::from(g.ppt) / f64::from(g.ppq);
+    let beat = |x: f64| w0 + (x - clip_x) / g.ppt64() / f64::from(g.ppq);
     let point = |x: f64| (pl::snap(x), pl::value_y(body, a.value_at(beat(x)).unwrap_or(0.0)));
     let mut pts = Vec::new();
     let mut k = k0;

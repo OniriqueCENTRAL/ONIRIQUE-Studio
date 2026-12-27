@@ -440,6 +440,21 @@ pub fn stuck_text(n: usize) -> String {
     }
 }
 
+/// The Lemon effect that plays FL's effect `file`, and its state from FL's (`None`: it starts from its defaults).
+pub fn recreated(file: &str, fl: &[u8]) -> Option<(&'static str, Option<Vec<u8>>)> {
+    use crate::plugins::{recreation_of, recreation_state_from_fl, EDISON_FILE_NAME, EQ_FILE_NAME, LEMON_EQ, LOVE_PHILTER_FILE_NAME, MAXIMUS_FILE_NAME, PRESS, PULP_FILTER, TESLA};
+    Some(match file {
+        EQ_FILE_NAME => (LEMON_EQ, crate::plugins::eq_state_from_fl(fl)),
+        LOVE_PHILTER_FILE_NAME => (PULP_FILTER, crate::plugins::pulp_filter_state_from_fl(fl)),
+        MAXIMUS_FILE_NAME => (PRESS, crate::plugins::press_state_from_fl(fl)),
+        EDISON_FILE_NAME => (TESLA, tesla::plugin_state_from_edison(fl)),
+        _ => {
+            let lemon = recreation_of(file)?;
+            (lemon, recreation_state_from_fl(lemon, fl))
+        }
+    })
+}
+
 /// The member a node of the original's Patcher opens as, its plugin found among `effects` the way a plain mixer slot
 /// holding that plugin is played on opening (spec: plugins/patcher/state.md §7):
 /// 1. with the "installed native plugins first" setting, the installed native plugin (`App::host_native`);
@@ -454,28 +469,13 @@ pub fn stuck_text(n: usize) -> String {
 /// plain slot without a plugin instance (`os_engine::effects::from_slot`, Fruity Stereo Shaper) are not found here, as
 /// a container's members are plugin instances.
 fn member_of(n: &os_flp::patcher::Node, effects: &[crate::plugins::Available]) -> Member {
-    use crate::plugins::{recreation_of, recreation_state_from_fl, EDISON_FILE_NAME, EQ_FILE_NAME, LEMON_EQ, LOVE_PHILTER_FILE_NAME, MAXIMUS_FILE_NAME, PRESS, PULP_FILTER, TESLA};
     use crate::project_plugins::{find, find_native, native_first, switched_format};
     let (fl, file) = (n.state.as_slice(), n.plugin.as_str());
     let found = |i: usize, state: Vec<u8>| (effects[i].desc.uid(), effects[i].desc.name.clone(), state);
-    let lemon = match file {
-        EQ_FILE_NAME => Some(LEMON_EQ),
-        LOVE_PHILTER_FILE_NAME => Some(PULP_FILTER),
-        MAXIMUS_FILE_NAME => Some(PRESS),
-        EDISON_FILE_NAME => Some(TESLA),
-        _ => recreation_of(file),
-    };
     let wrapped = (file == os_flp::wrapper::WRAPPER).then(|| os_flp::wrapper::decode(fl)).flatten();
     let (uid, name, state) = if let Some(i) = find_native(effects, file).filter(|_| native_first()) {
         found(i, fl.to_vec())
-    } else if let Some((i, lemon)) = lemon.and_then(|l| Some((effects.iter().position(|a| a.desc.name == l)?, l))) {
-        let state = match file {
-            EQ_FILE_NAME => crate::plugins::eq_state_from_fl(fl),
-            LOVE_PHILTER_FILE_NAME => crate::plugins::pulp_filter_state_from_fl(fl),
-            MAXIMUS_FILE_NAME => crate::plugins::press_state_from_fl(fl),
-            EDISON_FILE_NAME => tesla::plugin_state_from_edison(fl),
-            _ => recreation_state_from_fl(lemon, fl),
-        };
+    } else if let Some((i, state)) = recreated(file, fl).and_then(|(l, state)| Some((effects.iter().position(|a| a.desc.name == l)?, state))) {
         // No state: the effect's defaults, as for a slot.
         found(i, state.unwrap_or_default())
     } else if let Some(r) = wrapped {

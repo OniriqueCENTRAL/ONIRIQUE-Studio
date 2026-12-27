@@ -1647,11 +1647,11 @@ pub struct App {
 /// Window-level requests the shell must carry out after an event.
 /// Playback starts from the song position (SONG) or the play-start marker (PAT), after a recording count-in of
 /// `bars` bars (spec: ui/recording.md §3); `sel` is the time selection that loops it. An empty arranger plays nothing
-/// as a song (unless one-click recording is starting).
+/// as a song (unless one-click recording is starting, or in Lune, where the time rolls all the same).
 pub fn play_in(ses: &mut crate::session::Session, sel: Option<(u32, u32)>, bars: u32) {
     let song = ses.song_mode();
     let audio_starting = ses.audio_rec.as_ref().is_some_and(|r| !r.ending());
-    if song && !audio_starting && ses.project.arrangement().is_none_or(|a| a.clips.is_empty()) {
+    if song && !audio_starting && !ses.rec.rolls && ses.project.arrangement().is_none_or(|a| a.clips.is_empty()) {
         ses.touched.views.push(crate::session::View::Message("The arranger is empty: nothing to play as a song".into()));
         ses.touched.repaint = true;
         return;
@@ -4897,7 +4897,8 @@ impl App {
     /// Song playback from `tick` (Song mode; spec: ui/playlist.md §7).
     pub fn play_song_from(&mut self, tick: u32) {
         self.state.set_song_mode(true);
-        if self.state.session.project.arrangement().is_none_or(|a| a.clips.is_empty()) {
+        self.ready_to_roll();
+        if !self.state.lune.on && self.state.session.project.arrangement().is_none_or(|a| a.clips.is_empty()) {
             // Nothing plays in SONG mode, so a pattern that was playing stops too.
             if self.state.session.transport.playing() {
                 self.state.session.transport.stop();
@@ -8651,6 +8652,7 @@ impl App {
 
     /// `start_playback` after a recording count-in of `bars` bars (spec: ui/recording.md §3).
     pub fn start_playback_counted(&mut self, bars: u32) {
+        self.ready_to_roll();
         let sel = self.selection_loop();
         self.host(|ses| play_in(ses, sel, bars));
     }

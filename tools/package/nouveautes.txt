@@ -1,6 +1,6 @@
 Un compte ONIRIQUE est demandé : le logiciel reste gratuit, mais il demande maintenant un compte ONIRIQUE, gratuit lui aussi. Au premier lancement, « Se connecter » ouvre ton navigateur et tu autorises l'ordinateur. Sans Internet, il s'ouvre encore 30 jours après la dernière vérification.
 En français : l'interface suit la langue de Windows. Réglages ▸ Général ▸ Langue pour choisir l'anglais ou le français. Quelques textes rares peuvent rester en anglais.
-Lune, refaite sur LUNA : les mêmes menus dans le même ordre, les barres REC, MIDI, EDIT et MIX, la console rangée par rangée, la colonne d'écoute, et les raccourcis de LUNA pour Windows (Help ▸ Show Keyboard Shortcuts...).
+Lune, refaite sur LUNA : les mêmes menus dans le même ordre, les barres REC, MIDI, EDIT et MIX, la console rangée par rangée, la colonne d'écoute, et les raccourcis de LUNA pour Windows (Help ▸ Show Keyboard Shortcuts...). Espace fait défiler le temps même sans clip, et après le dernier.
 Les gestes de LUNA dans Lune : glisser une piste pour la déplacer, Alt pour la dupliquer, Alt + clic sur S, M ou ● pour toutes les pistes, Ctrl + clic sur un insert pour l'éteindre, Alt au bord d'un clip pour l'étirer.
 Piste voix en un clic : menu AJOUT ▸ Piste voix. Égaliseur, compresseur, réverbe et delay réglés, piste armée et décompte allumé.
 Assembler tes prises : après un enregistrement en boucle, bouton PRISES, puis glisse sur le meilleur passage de chaque prise. Les morceaux sont recollés avec des fondus.

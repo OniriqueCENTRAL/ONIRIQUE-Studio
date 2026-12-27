@@ -162,6 +162,15 @@ impl App {
         sel
     }
 
+    /// Before a playback starts: whether the song rolls on past its end (`Rec::rolls`), which the engine reads at once.
+    pub fn ready_to_roll(&mut self) {
+        let rolls = self.state.lune.on && self.state.song_mode();
+        self.state.session.rec.rolls = rolls;
+        if rolls && self.selection_loop().is_none() {
+            os_session::transport::run_on_flag().store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// The time selection that loops playback (spec §5): the piano roll's in PAT mode while it is shown, the
     /// playlist's in SONG mode; one with no length does not count.
     pub fn selection_loop(&self) -> Option<(u32, u32)> {
@@ -361,6 +370,7 @@ impl App {
         self.track_rec_tick();
         self.state.session.rec.unit = unit(&self.state);
         let sel = self.sync_loop_range();
+        self.state.session.rec.rolls = self.state.lune.on && self.state.song_mode();
         if self.host(|ses| tick_in(ses, sel)) {
             self.act(crate::app::Action::Stop);
         }

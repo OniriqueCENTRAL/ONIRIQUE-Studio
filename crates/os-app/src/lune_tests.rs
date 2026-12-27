@@ -594,6 +594,32 @@ fn lune_opens_on_the_song() {
     end(&dir);
 }
 
+/// The time rolls with no clip and past the last one, as in LUNA, but not past the end of a loop; Studio's song ends.
+#[test]
+fn the_time_rolls_on() {
+    let (mut a, _c, dir) = app("rolls", 1200, 800);
+    let on = || os_session::transport::run_on_flag().load(std::sync::atomic::Ordering::Relaxed);
+    a.start_playback();
+    assert!(on());
+    a.record_tick();
+    assert!(on());
+    a.state.playlist.range = Some((0, 384));
+    a.record_tick();
+    assert!(!on(), "a loop");
+    a.act(Action::Stop);
+    a.state.playlist.range = None;
+    a.empty_project();
+    a.start_playback();
+    assert!(a.state.session.transport.playing() && on());
+    a.act(Action::Stop);
+    a.set_interface(STUDIO);
+    a.record_tick();
+    a.state.set_song_mode(true);
+    a.start_playback();
+    assert!(!a.state.session.transport.playing() && !on());
+    end(&dir);
+}
+
 /// COPY: a click takes an effect, the next ones put it where they are, in one undo step each.
 #[test]
 fn copy_puts_an_effect_elsewhere() {

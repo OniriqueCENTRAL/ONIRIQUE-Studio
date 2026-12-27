@@ -198,6 +198,9 @@ pub struct Rec {
     /// A pre-roll and a post-roll around what is recorded, until playback stops: only what is played from the first
     /// tick to the second is kept, and playback stops at the third.
     pub roll: Option<(u32, u32, u32)>,
+    /// The song rolls on past its last clip, and with no clip at all, unless a stretch of it loops: Lune's, as LUNA's.
+    /// Set before each call.
+    pub rolls: bool,
     /// The grid notes are quantized to when written: the interface's main snap, set before each call (None: as
     /// played).
     pub unit: Option<u32>,
@@ -436,7 +439,7 @@ pub fn tick_in(s: &mut Session, sel: Option<(u32, u32)>) -> bool {
         s.touched.repaint = true;
     }
     let run_on = s.rec.armed && !Opt::Loop.on(&s.settings);
-    crate::transport::run_on_flag().store(run_on, std::sync::atomic::Ordering::Relaxed);
+    crate::transport::run_on_flag().store(run_on || s.rec.rolls && sel.is_none(), std::sync::atomic::Ordering::Relaxed);
     let live = s.transport.playing() && !s.transport.paused();
     if let Some((_, b, stop)) = s.rec.roll {
         // What is held at the end of the stretch ends there.
